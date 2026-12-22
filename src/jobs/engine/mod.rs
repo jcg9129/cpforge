@@ -144,6 +144,8 @@ impl PhaseHooks for NoHooks {}
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Point {
     BeforeAdmission(u32),
+    PersistentEvidence(u32),
+    PersistentTranscriptReserved(u32),
     StressIterationAdmit(u64),
     StressRunAdmit(stress::IterationRunId),
     StressRetire {

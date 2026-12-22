@@ -1,5 +1,6 @@
 //! Main-engine integration for shared-root publication and admission.
 use super::*;
+use crate::jobs::engine::interactive_job::{TRANSCRIPT_REMOVAL_FAILURE, finish_evidence};
 use crate::jobs::persist::JobPersistence;
 use serde_json::Value as Json;
 use std::fs;
@@ -706,6 +707,321 @@ fn cancelled_validator_metadata_credit_wait_still_finalizes_its_record() {
                 assert_eq!(value["tests"][1]["verdict"]["reason"], "admission_closed");
                 drop(report);
                 drop(persistence);
+                released_budget(&budget).await;
+            });
+        },
+    );
+}
+
+fn transcript_size(directory: &Path) -> u64 {
+    ["meta.json", "events.jsonl", "s_to_i.bin", "i_to_s.bin"]
+        .into_iter()
+        .map(|name| fs::metadata(directory.join(name)).unwrap().len())
+        .sum()
+}
+
+#[test]
+fn finalized_passes_reuse_transcript_headroom_before_the_next_reservation() {
+    isolated(
+        "persistent_engine_tests::finalized_passes_reuse_transcript_headroom_before_the_next_reservation",
+        || {
+            run_test(move || async move {
+                let f = Fixture::new();
+                let scenarios = [
+                    "chatty", "chatty", "chatty", "chatty", "chatty", "chatty", "wa",
+                ];
+                let engine = engine(&f, "persistent", &scenarios, 5000);
+                let directory = engine.ready.dir.clone();
+                let budget = engine.ready.budget.clone();
+                let constrained = budget.clone();
+                let held = Arc::new(std::sync::Mutex::new(None));
+                let held_at_start = held.clone();
+                let observed = Arc::new(std::sync::Mutex::new(Vec::new()));
+                let observed_at_start = observed.clone();
+                let paths = directory.clone();
+                let engine = engine.observe(move |point| match point {
+                    Point::PersistentTranscriptReserved(position) => {
+                        if position == 0 {
+                            let usage = constrained.usage();
+                            // Beyond the live transcript reservation, leave room
+                            // for only two or three measured chatty traces, plus
+                            // the next I's ordinary admission and judge scratch.
+                            let spare = constrained.limit() - usage.reserved - usage.retained;
+                            *held_at_start.lock().unwrap() =
+                                Some(constrained.reserve(spare - (8 << 20)).unwrap());
+                        } else {
+                            assert!(!paths.join(format!("r{position:05}/transcript")).exists());
+                            assert!(!paths.join(format!("r{position:05}/judge/tout")).exists());
+                        }
+                        observed_at_start.lock().unwrap().push(position);
+                    }
+                    Point::PersistentEvidence(position) => {
+                        let trace = paths.join(format!("r{:05}/transcript", position + 1));
+                        assert!(transcript_size(&trace) >= 2 << 20);
+                    }
+                    _ => {}
+                });
+                let report = execute(engine).await;
+                let value = wire(&report);
+                assert_eq!(*observed.lock().unwrap(), (0..7).collect::<Vec<u32>>());
+                for test in &value["tests"].as_array().unwrap()[..6] {
+                    assert_eq!(test["verdict"]["kind"], "passed", "{value}");
+                    assert_eq!(test["session"]["transcript"]["kind"], "removed");
+                }
+                assert_eq!(value["tests"][6]["verdict"]["kind"], "wrong_answer");
+                assert_eq!(
+                    value["tests"][6]["session"]["transcript"]["kind"],
+                    "complete"
+                );
+                assert!(directory.join("r00007/transcript/meta.json").is_file());
+                assert!(directory.join("r00007/judge/tout").is_file());
+                assert!(
+                    !value["warnings"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .any(|warning| { warning["kind"] == "judge_scratch" })
+                );
+                drop(report);
+                held.lock().unwrap().take();
+                released_budget(&budget).await;
+            });
+        },
+    );
+}
+
+#[test]
+fn failing_middle_case_keeps_its_trace_and_only_prior_passes_are_removed() {
+    isolated(
+        "persistent_engine_tests::failing_middle_case_keeps_its_trace_and_only_prior_passes_are_removed",
+        || {
+            run_test(move || async move {
+                let f = Fixture::new();
+                let engine = engine(
+                    &f,
+                    "persistent",
+                    &["accepted", "accepted", "wa", "accepted"],
+                    2000,
+                );
+                let directory = engine.ready.dir.clone();
+                let budget = engine.ready.budget.clone();
+                let report = execute(engine).await;
+                let value = wire(&report);
+                for position in 0..2 {
+                    assert_eq!(value["tests"][position]["verdict"]["kind"], "passed");
+                    assert_eq!(
+                        value["tests"][position]["session"]["transcript"]["kind"],
+                        "removed"
+                    );
+                    assert!(
+                        !directory
+                            .join(format!("r{:05}/transcript", position + 1))
+                            .exists()
+                    );
+                }
+                assert_eq!(value["tests"][2]["verdict"]["kind"], "wrong_answer");
+                assert_eq!(
+                    value["tests"][2]["session"]["transcript"]["kind"],
+                    "complete"
+                );
+                assert!(directory.join("r00003/transcript/meta.json").is_file());
+                assert!(directory.join("r00003/judge/tout").is_file());
+                assert_eq!(value["tests"][3]["verdict"]["reason"], "session_ended");
+                assert!(!directory.join("r00004").exists());
+                drop(report);
+                released_budget(&budget).await;
+            });
+        },
+    );
+}
+
+#[test]
+fn cancellation_on_either_side_of_start_commit_preserves_only_provisional_evidence() {
+    isolated(
+        "persistent_engine_tests::cancellation_on_either_side_of_start_commit_preserves_only_provisional_evidence",
+        || {
+            run_test(move || async move {
+                for cutoff in [
+                    Point::BeforeAdmission(2),
+                    Point::AfterAdmission(2),
+                    Point::PersistentEvidence(0),
+                    Point::PersistentTranscriptReserved(1),
+                ] {
+                    let committed = matches!(
+                        cutoff,
+                        Point::PersistentEvidence(_) | Point::PersistentTranscriptReserved(_)
+                    );
+                    let f = Fixture::new();
+                    let engine = engine(&f, "persistent", &["accepted"; 3], 2000);
+                    let directory = engine.ready.dir.clone();
+                    let paths = directory.clone();
+                    let budget = engine.ready.budget.clone();
+                    let cancel = engine.cancellation();
+                    let seen = Arc::new(std::sync::atomic::AtomicBool::new(false));
+                    let seen_at_start = seen.clone();
+                    let engine = engine.observe(move |point| {
+                        if point == cutoff {
+                            let trace = paths.join("r00001/transcript");
+                            let removed = cutoff == Point::PersistentTranscriptReserved(1);
+                            assert_eq!(trace.exists(), !removed);
+                            if !removed {
+                                assert!(transcript_size(&trace) > 0);
+                                assert!(paths.join("r00001/judge/tout").is_file());
+                            }
+                            seen_at_start.store(true, std::sync::atomic::Ordering::SeqCst);
+                            cancel.request_cancel(CancelSource::Api);
+                        }
+                    });
+                    let report = execute(engine).await;
+                    assert!(seen.load(std::sync::atomic::Ordering::SeqCst));
+                    let value = wire(&report);
+                    let active = usize::from(committed);
+                    if committed {
+                        assert_eq!(value["tests"][0]["verdict"]["kind"], "passed");
+                        assert_eq!(
+                            value["tests"][0]["session"]["transcript"]["kind"],
+                            "removed"
+                        );
+                    } else {
+                        assert!(directory.join("r00001/transcript/meta.json").is_file());
+                        assert_ne!(
+                            value["tests"][0]["session"]["transcript"]["kind"],
+                            "removed"
+                        );
+                        if cutoff == Point::BeforeAdmission(2) {
+                            assert!(!directory.join("r00002").exists());
+                        }
+                    }
+                    assert_eq!(value["tests"][active]["verdict"]["kind"], "cancelled");
+                    assert_eq!(value["tests"][2]["verdict"]["reason"], "admission_closed");
+                    drop(report);
+                    released_budget(&budget).await;
+                }
+            });
+        },
+    );
+}
+
+#[test]
+fn failed_early_removal_keeps_its_charge_and_warning_without_stopping_the_session() {
+    isolated(
+        "persistent_engine_tests::failed_early_removal_keeps_its_charge_and_warning_without_stopping_the_session",
+        || {
+            run_test(move || async move {
+                for refuse in [false, true] {
+                    let f = Fixture::new();
+                    let engine = engine(&f, "persistent", &["accepted", "accepted", "wa"], 2000);
+                    let directory = engine.ready.dir.clone();
+                    let paths = directory.clone();
+                    let budget = engine.ready.budget.clone();
+                    let constrained = budget.clone();
+                    let held = Arc::new(std::sync::Mutex::new(None));
+                    let held_at_start = held.clone();
+                    let fault = directory.join("r00001/transcript");
+                    *TRANSCRIPT_REMOVAL_FAILURE.lock().unwrap() = Some(fault.clone());
+                    let engine = engine.observe(move |point| {
+                        if refuse && point == Point::PersistentEvidence(0) {
+                            let usage = constrained.usage();
+                            *held_at_start.lock().unwrap() = Some(
+                                constrained
+                                    .reserve(constrained.limit() - usage.reserved - usage.retained)
+                                    .unwrap(),
+                            );
+                        }
+                        if point == Point::PersistentTranscriptReserved(1) {
+                            held_at_start.lock().unwrap().take();
+                            assert!(paths.join("r00001/transcript/meta.json").is_file());
+                            // The independent tout removal still succeeds.
+                            assert!(!paths.join("r00001/judge/tout").exists());
+                            // Clear the fault: report assembly must reuse the failed
+                            // cleanup result, not retry and silently lose the warning.
+                            *TRANSCRIPT_REMOVAL_FAILURE.lock().unwrap() = None;
+                        }
+                    });
+                    let report = execute(engine).await;
+                    let value = wire(&report);
+                    assert_eq!(value["tests"][0]["verdict"]["kind"], "passed");
+                    assert_eq!(
+                        value["tests"][0]["session"]["transcript"]["kind"],
+                        "complete"
+                    );
+                    assert!(fault.join("meta.json").is_file());
+                    assert_eq!(
+                        value["tests"][1]["session"]["transcript"]["kind"],
+                        if refuse { "unavailable" } else { "removed" }
+                    );
+                    assert_eq!(value["tests"][1]["verdict"]["kind"], "passed");
+                    assert_eq!(value["tests"][2]["verdict"]["kind"], "wrong_answer");
+                    assert_eq!(
+                        value["tests"][2]["session"]["transcript"]["kind"],
+                        "complete"
+                    );
+                    let warnings: Vec<_> = value["warnings"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .filter(|warning| warning["kind"] == "judge_scratch")
+                        .collect();
+                    assert_eq!(warnings.len(), 1, "{value}");
+                    assert_eq!(warnings[0]["run"], "r00001");
+                    assert_eq!(warnings[0]["detail"], "transcript_kept");
+                    assert_eq!(
+                        warnings[0]["message"],
+                        "session transcript could not be removed or measured"
+                    );
+                    drop(report);
+                    released_budget(&budget).await;
+                }
+            });
+        },
+    );
+}
+
+#[test]
+fn failed_transcript_removal_releases_no_retained_bytes() {
+    isolated(
+        "persistent_engine_tests::failed_transcript_removal_releases_no_retained_bytes",
+        || {
+            run_test(move || async move {
+                let f = Fixture::new();
+                let engine = engine(&f, "persistent", &["accepted"], 2000);
+                let budget = engine.ready.budget.clone();
+                let directory = engine.ready.dir.join("removal-test/transcript");
+                fs::create_dir_all(&directory).unwrap();
+                let mut reservation = budget.reserve(128).unwrap();
+                fs::write(directory.join("events.jsonl"), [b'x'; 128]).unwrap();
+                reservation.commit(128).unwrap();
+                let baseline = budget.usage();
+                *TRANSCRIPT_REMOVAL_FAILURE.lock().unwrap() = Some(directory.clone());
+                let cleanup = finish_evidence(
+                    engine.ready.owner.clone(),
+                    budget.clone(),
+                    Some(128),
+                    directory.clone(),
+                    None,
+                    true,
+                )
+                .await;
+                assert!(cleanup.transcript_kept);
+                assert!(!cleanup.transcript_removed);
+                assert_eq!(budget.usage(), baseline);
+                assert_eq!(
+                    fs::metadata(directory.join("events.jsonl")).unwrap().len(),
+                    128
+                );
+                *TRANSCRIPT_REMOVAL_FAILURE.lock().unwrap() = None;
+                let cleanup = finish_evidence(
+                    engine.ready.owner.clone(),
+                    budget.clone(),
+                    Some(128),
+                    directory,
+                    None,
+                    true,
+                )
+                .await;
+                assert!(cleanup.transcript_removed);
+                assert_eq!(budget.usage().retained, baseline.retained - 128);
+                drop(engine);
                 released_budget(&budget).await;
             });
         },

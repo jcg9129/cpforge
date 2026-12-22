@@ -108,8 +108,11 @@ fn judge(args: &[String]) -> io::Result<i32> {
             if response != *b"hello\n" {
                 return Err(io::Error::other("dialogue"));
             }
-            if scenario == "chatty-wa" {
-                let bytes = [b'x'; 4096];
+            if matches!(scenario.as_str(), "chatty" | "chatty-wa") {
+                let mut bytes = [b'x'; 4096];
+                if scenario == "chatty" {
+                    bytes[4095] = b'\n';
+                }
                 for _ in 0..512 {
                     io::stdout().write_all(&bytes)?;
                     io::stdout().flush()?;

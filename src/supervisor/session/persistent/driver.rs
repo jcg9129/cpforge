@@ -435,7 +435,19 @@ impl Driver {
     /// and supply its judge result before calling again. Evidence can revise
     /// the preceding case during preparation; it is finalized only at admission.
     pub async fn run_next(&mut self) -> bool {
-        let admitted = self.run_next_inner().await;
+        self.run_next_committed(|_| async { true }).await
+    }
+
+    /// The callback runs exactly after the reconciled start commit. The prior
+    /// case is immutable now. It may reclaim its evidence before reserving the
+    /// new transcript; no transcript writer runs until the callback completes.
+    /// Empty transcript files wired before this point contain zero logical bytes.
+    pub async fn run_next_committed<F, W>(&mut self, committed: F) -> bool
+    where
+        F: FnOnce(Option<(&CaseExecution, &super::CaseState)>) -> W,
+        W: Future<Output = bool>,
+    {
+        let admitted = self.run_next_inner(committed).await;
         if let Some(mut writer) = self.transcript_writer.take() {
             let case = self.cases.last().expect("recorded case");
             writer.record_events(&case.record);
@@ -470,7 +482,11 @@ impl Driver {
         admitted
     }
 
-    async fn run_next_inner(&mut self) -> bool {
+    async fn run_next_inner<F, W>(&mut self, committed: F) -> bool
+    where
+        F: FnOnce(Option<(&CaseExecution, &super::CaseState)>) -> W,
+        W: Future<Output = bool>,
+    {
         self.reconcile().await;
         if self.lifecycle.next_position().is_none() {
             return false;
@@ -605,6 +621,105 @@ impl Driver {
         {
             self.infrastructure(InfrastructureKind::Transport, &error.to_string());
         }
+        let previous = position
+            .checked_sub(1)
+            .map(|previous| (&self.cases[previous], &self.lifecycle.cases()[previous]));
+        let work = committed(previous);
+        tokio::pin!(work);
+        let mut i_stopped = false;
+        // Settle this callback even after cancellation/infrastructure. The old
+        // verdict is final, and dropping an in-flight reservation/removal would
+        // lose its accounting result. New evidence belongs to the new case.
+        let record_transcript = loop {
+            tokio::select! { biased;
+                result = &mut work => break result,
+                _ = ready(&mut self.solution), if self.solution_exit.is_none() => {},
+                _ = tokio::time::sleep(TICK) => {},
+            }
+            // Unlike between-case staging, this wait owns a live I. Observe
+            // its exit and service its limits/cancellation while disk cleanup
+            // is pending, without forwarding any unrecorded dialogue.
+            if observe(
+                &mut interactor,
+                i_wall,
+                Role::I,
+                &mut self.cases.last_mut().expect("committed case").record,
+            )
+            .await
+            {
+                let exited_at = interactor
+                    .session_exit_observed()
+                    .unwrap_or_else(Instant::now);
+                if self
+                    .case_deadline
+                    .is_some_and(|deadline| exited_at >= deadline)
+                {
+                    self.stop_solution(StopCause::OwnLimit(OwnLimit::Wall));
+                }
+                self.case_deadline = None;
+            }
+            self.reconcile().await;
+            let now = Instant::now();
+            let idle = self
+                .idle
+                .is_some_and(|idle| now >= origin.checked_add(idle).unwrap_or(self.deadline))
+                && self.solution_exit.is_none()
+                && !self.solution_stopped
+                && !i_stopped
+                && !self
+                    .cases
+                    .last()
+                    .expect("committed case")
+                    .record
+                    .exited(Role::I);
+            if idle {
+                self.stop_solution(StopCause::Idle);
+            }
+            let mut cause = [
+                (now >= i_deadline).then_some(StopCause::OwnLimit(OwnLimit::Wall)),
+                interactor
+                    .session_memory_sample()
+                    .map(|_| StopCause::OwnLimit(OwnLimit::Memory)),
+                interactor
+                    .session_output_budget()
+                    .map(|_| StopCause::OwnLimit(OwnLimit::DialogueOutput)),
+                idle.then_some(StopCause::Idle),
+            ]
+            .into_iter()
+            .flatten()
+            .min();
+            if self.lifecycle.end_reason() == Some(EndReason::AdmissionClosed) {
+                cause = Some(self.global_teardown());
+            } else if self.solution_stopped || self.solution_failed() {
+                cause = cause
+                    .into_iter()
+                    .chain([StopCause::Teardown(Teardown::PeerDecided)])
+                    .min();
+            }
+            if let Some(cause) = cause {
+                let offset = if interactor.session_output_budget() == Some(s::Stream::Stderr) {
+                    i_stderr_cap.saturating_add(1)
+                } else {
+                    0
+                };
+                stop(
+                    &mut interactor,
+                    &mut self.cases.last_mut().expect("committed case").record,
+                    Role::I,
+                    cause,
+                    &mut i_stopped,
+                    offset,
+                );
+            }
+        };
+        if !record_transcript {
+            self.cases
+                .last_mut()
+                .expect("committed case")
+                .transcript
+                .status = super::super::TranscriptStatus::Unavailable;
+        }
+        let transcript_files = transcript_files.filter(|_| record_transcript);
         if let Some(files) = transcript_files {
             let (writer, directions) = super::super::transcript::Writer::start(
                 files,
@@ -619,7 +734,6 @@ impl Driver {
             self.transport.as_mut().unwrap().record(directions);
             self.transcript_writer = Some(writer);
         }
-        let mut i_stopped = false;
         loop {
             let exited = observe(
                 &mut interactor,

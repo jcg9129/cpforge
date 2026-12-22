@@ -18,6 +18,8 @@ struct CaseMember {
     transcript: Option<Reservation>,
     transcript_bytes: Option<u64>,
     transcript_warning: bool,
+    // Reuse the early result in report order, including failed removals.
+    cleanup: Option<EvidenceCleanup>,
 }
 
 struct PersistentPublication<'a, 'ctx, 'target> {
@@ -156,9 +158,14 @@ impl connected::PersistentObserver for PersistentPublication<'_, '_, '_> {
                     invalid_limit: None,
                 });
             }
-            item.transcript = self.context.budget.reserve(TRANSCRIPT_RESERVATION).ok();
-            if item.transcript.is_none() {
-                member.resources = None;
+            // The first case has no predecessor to reclaim. Later transcript
+            // reservations wait for the reconciled start commit: preparation
+            // can still revise the preceding verdict and must keep its trace.
+            if position == 0 {
+                item.transcript = self.context.budget.reserve(TRANSCRIPT_RESERVATION).ok();
+                if item.transcript.is_none() {
+                    member.resources = None;
+                }
             }
             case.transcript = Some((
                 run_directory(self.context.dir, &member.run).join("transcript"),
@@ -189,6 +196,46 @@ impl connected::PersistentObserver for PersistentPublication<'_, '_, '_> {
                 Some(reason) => Err(reason.into()),
                 None => Ok(()),
             }
+        })
+    }
+
+    fn committed<'a>(
+        &'a mut self,
+        position: usize,
+        previous: Option<&'a mut connected::JudgedPersistentCase>,
+    ) -> JobFuture<'a, bool> {
+        Box::pin(async move {
+            if let Some(previous) = previous {
+                if previous.result.verdict == r::SessionVerdict::Passed {
+                    let item = &mut self.cases[previous.position];
+                    let member = item.member.as_ref().expect("final I");
+                    #[cfg(any(test, feature = "storage-test-hooks"))]
+                    self.context
+                        .phase_point(Point::PersistentEvidence(previous.position as u32));
+                    item.cleanup = Some(
+                        finish_evidence(
+                            self.context.owner.clone(),
+                            self.context.budget.clone(),
+                            item.transcript_bytes,
+                            run_directory(self.context.dir, &member.run).join("transcript"),
+                            previous.tout.take(),
+                            true,
+                        )
+                        .await,
+                    );
+                }
+            }
+            let item = &mut self.cases[position];
+            if position != 0 {
+                // Removal confirms the disk bytes are gone before accounting
+                // releases them. Reserve only afterwards, preserving retained
+                // + reserved <= budget throughout, without borrowing headroom.
+                item.transcript = self.context.budget.reserve(TRANSCRIPT_RESERVATION).ok();
+            }
+            #[cfg(any(test, feature = "storage-test-hooks"))]
+            self.context
+                .phase_point(Point::PersistentTranscriptReserved(position as u32));
+            item.transcript.is_some()
         })
     }
 
@@ -569,6 +616,7 @@ impl Context<'_> {
                     transcript: None,
                     transcript_bytes: None,
                     transcript_warning: false,
+                    cleanup: None,
                 })
                 .collect(),
             admission_closed,
@@ -743,6 +791,9 @@ impl Context<'_> {
                 tests.push(test);
                 continue;
             };
+            // First-case preparation or interrupted physical publication can
+            // leave its reservation here. Settle it exactly once, including
+            // unstarted cases; later cases reserve only after a start commit.
             if let Some(reservation) = item.transcript.take() {
                 let (bytes, warning) = settle_transcript(
                     self.owner.clone(),
@@ -902,20 +953,25 @@ impl Context<'_> {
                 stderr: interactor.judge_stderr.clone(),
                 report: interactor.judge_evidence.as_ref().map(|e| e.report.clone()),
             };
-            let cleanup = finish_evidence(
-                self.owner.clone(),
-                self.budget.clone(),
-                item.transcript_bytes,
-                run_directory(self.dir, interactor.run.as_ref().expect("admitted I"))
-                    .join("transcript"),
-                projected
-                    .verdict
-                    .eq(&r::TestVerdict::Passed)
-                    .then(|| judged_case.tout.take())
-                    .flatten(),
-                projected.verdict == r::TestVerdict::Passed,
-            )
-            .await;
+            let cleanup = match item.cleanup.take() {
+                Some(cleanup) => cleanup,
+                None => {
+                    finish_evidence(
+                        self.owner.clone(),
+                        self.budget.clone(),
+                        item.transcript_bytes,
+                        run_directory(self.dir, interactor.run.as_ref().expect("admitted I"))
+                            .join("transcript"),
+                        projected
+                            .verdict
+                            .eq(&r::TestVerdict::Passed)
+                            .then(|| judged_case.tout.take())
+                            .flatten(),
+                        projected.verdict == r::TestVerdict::Passed,
+                    )
+                    .await
+                }
+            };
             if cleanup.transcript_removed {
                 session_report.transcript = r::SessionTranscript::Removed { format: None };
             }

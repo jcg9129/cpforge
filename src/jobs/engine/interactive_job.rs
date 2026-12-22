@@ -1567,12 +1567,12 @@ async fn settle_transcript(
     .unwrap_or((None, true))
 }
 #[derive(Default)]
-struct EvidenceCleanup {
-    transcript_removed: bool,
-    transcript_kept: bool,
-    tout_kept: bool,
+pub(super) struct EvidenceCleanup {
+    pub(super) transcript_removed: bool,
+    pub(super) transcript_kept: bool,
+    pub(super) tout_kept: bool,
 }
-async fn finish_evidence(
+pub(super) async fn finish_evidence(
     owner: crate::storage::job::JobOwner,
     budget: Arc<crate::storage::budget::JobBudget>,
     transcript: Option<u64>,
@@ -1620,7 +1620,21 @@ async fn finish_evidence(
     .await
     .unwrap_or(fallback)
 }
+// Path-scoped so concurrently running jobs cannot consume another test's fault.
+#[cfg(test)]
+pub(super) static TRANSCRIPT_REMOVAL_FAILURE: std::sync::Mutex<Option<std::path::PathBuf>> =
+    std::sync::Mutex::new(None);
+
 fn confirmed_removal(guard: &crate::storage::WorkspaceGuard<'_>, path: &Path) -> bool {
+    #[cfg(test)]
+    if TRANSCRIPT_REMOVAL_FAILURE
+        .lock()
+        .expect("removal fault")
+        .as_deref()
+        == Some(path)
+    {
+        return false;
+    }
     match crate::storage::remove_tree(guard, path) {
         Ok(removed) => removed.errors.is_empty() && removed.skipped.is_empty(),
         Err(error) => {

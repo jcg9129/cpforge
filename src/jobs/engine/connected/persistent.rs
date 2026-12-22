@@ -66,6 +66,17 @@ pub(in crate::jobs::engine) trait PersistentObserver {
         cancel: s::CancelToken,
     ) -> super::super::JobFuture<'a, Result<(), p::PreparationError>>;
 
+    /// Called only after the next start commits, with the preceding final
+    /// result recomputed from the reconciled lifecycle and evidence. Returns
+    /// whether the new transcript has a reservation and may start recording.
+    fn committed<'a>(
+        &'a mut self,
+        position: usize,
+        previous: Option<&'a mut JudgedPersistentCase>,
+    ) -> super::super::JobFuture<'a, bool>;
+
+    /// Physical I publication and transcript settlement, while its verdict
+    /// is still provisional throughout the next case's preparation.
     fn finalized<'a>(
         &'a mut self,
         position: usize,
@@ -110,7 +121,7 @@ pub(in crate::jobs::engine) async fn run_observed_persistent_session(
     let creator = spec.creator.clone();
     let cancel = spec.cancel.clone();
     let mut driver = p::Driver::start(spec).await;
-    let mut cases = Vec::new();
+    let mut cases: Vec<JudgedPersistentCase> = Vec::new();
     let mut scoring = Vec::new();
     for (position, mut config) in judging.into_iter().enumerate() {
         if driver.lifecycle().next_position().is_none() {
@@ -148,7 +159,31 @@ pub(in crate::jobs::engine) async fn run_observed_persistent_session(
         let Some((scratch, directory)) = scratch else {
             break;
         };
-        if !driver.run_next().await {
+        let observer_at_commit = &mut observer;
+        let cases_at_commit = &mut cases;
+        let scoring_at_commit = &scoring;
+        let admitted = driver
+            .run_next_committed(move |previous| {
+                let previous = previous.map(|(case, state)| {
+                    debug_assert!(state.final_verdict);
+                    let judged = cases_at_commit.last_mut().expect("previous judged case");
+                    judged.result = r::persistent_case_result(
+                        case.record.events(),
+                        state,
+                        case.solution_error.as_ref().map(BoundedText::as_str),
+                        *scoring_at_commit.last().expect("previous scoring"),
+                    );
+                    judged
+                });
+                async move {
+                    match observer_at_commit {
+                        Some(observer) => observer.committed(position, previous).await,
+                        None => true,
+                    }
+                }
+            })
+            .await;
+        if !admitted {
             break;
         }
         let position = driver.cases().len() - 1;

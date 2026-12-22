@@ -1369,7 +1369,25 @@ contract §6, not a reservation ceiling):
   transcript before admitting S. Refusal is `NotStarted{RetentionBudget}`
   like any admission reservation. At the session's resources-released
   milestone, or the replayed root's for playback, it is converted like a stream
-  reservation. Direct mode writes no transcript and reserves nothing for it.
+  reservation. A persistent session (§9a.1) reserves the same bound per case
+  and settles it to measured retained bytes after that case's writer joins.
+  At the next interactor's reconciled start commit, the preceding case's
+  verdict becomes final. If it is `passed`, remove its transcript under the
+  workspace lease and release its measured retained charge **before** reserving
+  the new case's transcript. Until that commit, including all preparation and
+  creation waits, keep the preceding trace charged and present. No new
+  transcript writer may start before its reservation succeeds; prewired empty
+  files contain zero logical bytes. If the deferred reservation is refused
+  after the new start has committed (for example, removal failed), that case
+  runs with `transcript.kind = "unavailable"`; it cannot revise the finalized
+  predecessor. Confirmed removal precedes release, which precedes reservation,
+  so `retained + reserved ≤ budget` holds at each step; pending removal never supplies speculative headroom. A measurement or removal
+  failure keeps the charge and the existing `JudgeScratch{TranscriptKept}`
+  warning. Keep the cleanup result for report assembly, without retrying it or
+  reordering warnings. Release the passed case's extracted `tout` at the same
+  point under the existing measured-removal rules. The last case and all cases
+  not `passed` retain session-end handling. Direct mode writes no transcript
+  and reserves nothing for it.
 - **File-based I/O** (§5.6): at a solution run's
   admission, together with its stream reservations, the job reserves the
   exact size of the frozen input when `io.input` is declared (the staged
@@ -2600,13 +2618,15 @@ tests have been added but not compiled or executed locally; no local build
 was performed. The offline wire/size oracle and process-ownership audit pass.
 
 Continuation 7 adds per-case format-3 recording through the existing bounded
-nonblocking sequencer and disk worker. A case reserves the existing transcript
-bound before I admission; after the worker joins, measurement settles the
-reservation to retained bytes. S remains supervised during writer finalization
-and retention measurement. Passing cases remove the directory and release
-its retained bytes. Interrupted transcript finalization or an incomplete
-boundary leaves a failed or gapped trace, never a complete playback source. Native compilation and
-Linux/macOS runtime verification remain required; no local build was run.
+nonblocking sequencer and disk worker. Each case reserves the existing
+transcript bound before recording begins; after the worker joins, measurement
+settles the reservation to retained bytes. S remains supervised during writer
+finalization and retention measurement. A passing case removes the directory and releases
+its retained bytes when its verdict becomes final at the next interactor's
+reconciled start commit, before that interactor's transcript reservation;
+the last case uses session-end retention. Interrupted transcript finalization
+or an incomplete boundary leaves a failed or gapped trace, never a complete
+playback source. Native compilation and Linux/macOS runtime verification remain required; no local build was run.
 Human output and History/transcript views are implemented; active Live rows
 still need membership/position integration.
 
@@ -2694,7 +2714,17 @@ in the trace after the bounded boundary drain; no later forward belongs to
 that case. It replaces the ordinary S→I `close{reason: eof}` and does not
 claim physical S stdout EOF. The count equals the case's report counter.
 Other format-2 ordering, hashing, cap, gap and completeness rules still apply.
-Passing cases delete their transcripts under the existing retention policy.
+A passing persistent case deletes its transcript and releases its measured
+retained bytes when its verdict becomes final at the next interactor's start
+commit, after reconciling S readiness, cancellation and infrastructure
+(§9a.1), before taking the new case's transcript reservation (§5.4). Preparation
+of that next interactor does not finalize the preceding verdict. Its extracted
+`tout` is released at the same point. Removal uses the workspace lease and the
+existing measured-removal rules: failure keeps the bytes charged and emits
+`JudgeScratch{TranscriptKept}` (or `StagedCopyKept` for `tout`), in case order in
+the final report; successful transcript removal reports `SessionTranscript::Removed`.
+The last case and every case not `passed` use session-end retention; a failing
+case keeps its transcript.
 
 Format-2 readers refuse format 3. The interactor-side reader accepts it,
 feeds only successful S→I prefixes, and closes the fresh I's stdin at
@@ -2939,6 +2969,17 @@ its partial copy removed by itself, the poller only settling credit and
 reservations; the `cwd/` step skipped), an output-file worker refused at
 admission, and cancellation during a blocked staged-input write (§5.6
 handoff).
+
+Persistent transcript retention also requires these Linux/macOS fixtures
+(report contract §9.6.4, J-P19–J-P22):
+
+| Fixture / interruption point | Required observation |
+|---|---|
+| Chatty accepted cases followed by a failing last case; budget headroom holds only two or three measured traces beyond one live reservation | Each case records a transcript; passed prefixes remove transcript and extracted `tout` at the next reconciled start commit, before its reservation; last failure retains format 3 |
+| Failing middle case | Earlier passed traces removed, failing trace retained, later members `not_run{session_ended}` |
+| Cancellation during next-I preparation/creation, before commit; cancellation during committed cleanup/reservation | Before commit the previous verdict can change and its trace stays; after commit it remains passed and can be removed; pending reservations settle or drop exactly once, budget returns to baseline at job end |
+| Failed early removal, then clear the fault before report assembly | Same `TranscriptKept` warning and case order, charge unchanged, trace present, no retry at report assembly; session continues; `tout` follows its independent removal result |
+| S failure, infrastructure, unverified containment or interrupted transcript measurement before the next start commit | No early deletion of provisional evidence; no new transcript reservation before commit; existing settlement fallback conservatively charges an unmeasured trace |
 
 ### 10.4 Memory accounting and limits
 

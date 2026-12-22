@@ -578,3 +578,42 @@ fn each_case_records_a_complete_format_three_trace_while_solution_stays_alive() 
         );
     });
 }
+
+#[test]
+fn committed_evidence_work_settles_after_cancellation_without_revising_the_predecessor() {
+    runtime(async {
+        let spec = spec(&["pong:3", "echo"], 3);
+        let cancel = spec.cancel.clone();
+        let completed = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let completed_at_commit = completed.clone();
+        let mut driver = Driver::start(spec).await;
+        assert!(driver.run_next().await);
+        accepted(&mut driver);
+        assert!(
+            driver
+                .run_next_committed(move |previous| {
+                    let (case, state) = previous.expect("first case finalized by second start");
+                    assert_eq!(case.position, 0);
+                    assert!(state.final_verdict);
+                    assert_eq!(state.disposition, Some(CaseDisposition::Accepted));
+                    async move {
+                        cancel.cancel();
+                        // Force the driver to supervise both live roots while keeping
+                        // ownership of an interrupted evidence/accounting operation.
+                        tokio::time::sleep(2 * TICK).await;
+                        completed_at_commit.store(true, Ordering::SeqCst);
+                        true
+                    }
+                })
+                .await
+        );
+        assert!(completed.load(Ordering::SeqCst));
+        let outcome = driver.finish().await;
+        assert_eq!(disposition(&outcome, 0), Some(CaseDisposition::Accepted));
+        assert_eq!(disposition(&outcome, 1), Some(CaseDisposition::Cancelled));
+        assert_eq!(
+            outcome.lifecycle.not_run(2),
+            Some(EndReason::AdmissionClosed)
+        );
+    });
+}
