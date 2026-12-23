@@ -77,7 +77,9 @@ prints the submission path and, for known sites, the judge's submit URL.
 `--copy` requests the primary file on your clipboard. Open the judge's page
 and submit that artifact. Your original `main.cpp` still has its include.
 
-The captures use the stand-in setup above:
+The captures use the stand-in setup above. The stand-in has no `version`
+probe, so cpf warns that the submission tool is unpinned; with your real
+inliner, add a probe so each version records which tool produced it:
 
 ![The original builds with the personal include path](images/generated/submit-local.svg)
 
