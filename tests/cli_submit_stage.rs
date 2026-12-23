@@ -681,3 +681,6 @@ mod tested;
 #[cfg(feature = "storage-test-hooks")]
 #[path = "cli_submit_stage/recovery.rs"]
 mod recovery;
+
+#[path = "cli_submit_stage/profile.rs"]
+mod profile;

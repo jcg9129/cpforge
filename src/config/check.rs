@@ -179,7 +179,7 @@ impl Validator<'_> {
                     let Some(row) = self.merged.at(&keys) else {
                         return false;
                     };
-                    let reset_blocks = stage.kind == StageKind::Build
+                    let reset_blocks = matches!(stage.kind, StageKind::Build | StageKind::Submit)
                         && input
                             .first()
                             .is_some_and(|s| s == "languages" || s == "sites")
@@ -514,10 +514,32 @@ impl Validator<'_> {
         }
     }
 
-    fn target(&mut self, target: &ComposedTarget) {
+    fn target(&mut self, target: &ComposedTarget, merged: &MergedConfig) {
         self.stage(&target.run);
         if let Some(submit) = &target.submit {
             self.stage(submit);
+            if let Some(profile) = submit.node.get("profile") {
+                if let Some(name) = profile.string() {
+                    if !merged.profile_names(&target.language).contains(name)
+                        && !self.blocked(submit, &[&["profile"]])
+                        && !self.unknown_definitions()
+                    {
+                        let names = merged.profile_names(&target.language);
+                        let mut message = format!(
+                            "{} for language {:?}",
+                            super::sites::unknown_name("profile", name, names.iter().copied()),
+                            target.language,
+                        );
+                        if names.is_empty() {
+                            message.push_str(&format!(
+                                "; define [languages.{}.profiles.{name}]",
+                                target.language,
+                            ));
+                        }
+                        self.error(profile.origin.clone(), message, None);
+                    }
+                }
+            }
         }
         if let Some(build) = &target.build {
             self.stage(build);
@@ -768,7 +790,10 @@ pub fn check(merged: &MergedConfig, selection: &Selection) -> CheckReport {
                         for profile in std::iter::once(None)
                             .chain(site_config.profile_names(name).into_iter().map(Some))
                         {
-                            validator.target(&stages::target(&site_config, name, profile, None));
+                            validator.target(
+                                &stages::target(&site_config, name, profile, None),
+                                &site_config,
+                            );
                         }
                     }
                 }
@@ -781,7 +806,7 @@ pub fn check(merged: &MergedConfig, selection: &Selection) -> CheckReport {
                 std::iter::once(None).chain(merged.profile_names(name).into_iter().map(Some))
             {
                 let target = stages::target(merged, name, profile, None);
-                validator.target(&target);
+                validator.target(&target, merged);
                 universe
                     .languages
                     .insert((name.clone(), profile.map(str::to_owned)), target);
@@ -883,7 +908,7 @@ pub fn check(merged: &MergedConfig, selection: &Selection) -> CheckReport {
             let target =
                 stages::target(merged, name, selection.profile.as_deref(), Some(selection));
             if !marked(merged, &language_inputs) {
-                validator.target(&target);
+                validator.target(&target, merged);
                 if let Some(value) = target
                     .run
                     .deferred

@@ -117,6 +117,8 @@ pub struct ComposedTarget {
     pub build_history: StageHistory,
     pub run: ComposedStage,
     pub submit: Option<Box<ComposedStage>>,
+    /// Includes resets that select source-copy mode.
+    pub submit_history: StageHistory,
     pub settings: TargetSettings,
     /// Global/problem build modifiers ignored for a build-free target.
     pub ignored: StageHistory,
@@ -464,32 +466,50 @@ pub(super) fn command(merged: &MergedConfig, name: &str, hook: bool) -> Composed
     finish(node, history, kind, explicit, vec![input], merged)
 }
 
-/// Submit has only a language row: profiles and global build/run modifiers
-/// never contribute to it. An inactive overlay-only table has no merged row.
-fn submit(merged: &MergedConfig, language: &str) -> Option<Box<ComposedStage>> {
-    let input = path(&["languages", language, "submit"]);
-    let row = merged.at(&["languages", language, "submit"])?;
-    let explicit = row.table()?.keys().cloned().collect();
-    let mut node = defaults(StageKind::Submit, false);
+/// Compose generic then matched-site language settings. Profiles and global
+/// build/run modifiers never contribute to the submit stage itself.
+fn submit(merged: &MergedConfig, language: &str) -> (Option<Box<ComposedStage>>, StageHistory) {
+    let mut inputs = vec![path(&["languages", language, "submit"])];
+    if let Some(site) = merged.matched_site.as_ref().and_then(EffectiveNode::string) {
+        inputs.push(path(&["sites", site, "languages", language, "submit"]));
+    }
+    let mut row = table("submit", NodeKind::Submit);
     let mut history = BTreeMap::new();
-    node_history(&node, &[], &mut history);
-    apply_row(&mut node, &mut history, merged, &input, ResetMode::Preserve);
-    // The defaults' container must not obscure the supplying table's location.
-    node.origin = row.origin.clone();
-    node.provenance = row.provenance.clone();
+    for input in &inputs {
+        apply_row(&mut row, &mut history, merged, input, ResetMode::Discard);
+    }
+    if history.is_empty() || row.boolean() == Some(false) {
+        return (None, history);
+    }
+    let explicit = row
+        .table()
+        .map(|t| t.keys().cloned().collect())
+        .unwrap_or_default();
+    let mut node = defaults(StageKind::Submit, false);
+    let mut defaults_history = BTreeMap::new();
+    node_history(&node, &[], &mut defaults_history);
+    merge_stage_row(
+        &mut node,
+        &mut defaults_history,
+        row,
+        history,
+        ResetMode::Preserve,
+    );
     if node.get("test").is_none() {
         let child = scalar("test", RawValue::Boolean(true), None);
-        node_history(&child, &path(&["test"]), &mut history);
+        node_history(&child, &path(&["test"]), &mut defaults_history);
         insert(&mut node, child);
     }
-    Some(Box::new(finish(
+    let stage = finish(
         node,
-        history,
+        defaults_history,
         StageKind::Submit,
         explicit,
-        vec![input],
+        inputs,
         merged,
-    )))
+    );
+    let history = stage.history.clone();
+    (Some(Box::new(stage)), history)
 }
 
 pub(super) fn output_submit(merged: &MergedConfig) -> Option<Box<ComposedStage>> {
@@ -776,6 +796,7 @@ pub(super) fn target(
             }
         }
     }
+    let (submit, submit_history) = submit(merged, language);
     ComposedTarget {
         language: language.into(),
         profile: profile.map(str::to_owned),
@@ -792,7 +813,8 @@ pub(super) fn target(
                 .cloned(),
             build_free: build.is_none(),
         },
-        submit: submit(merged, language),
+        submit,
+        submit_history,
         build,
         build_history,
         run,

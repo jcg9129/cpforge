@@ -114,7 +114,7 @@ version as `current`. Power loss: best effort (S §4).
 
 | Key | Type | Layers | Notes |
 |---|---|---|---|
-| `languages.<l>.submit` | submit table | 1, 2 | §3.2; a platform overlay site like `languages.<l>.run` (C §2) |
+| `languages.<l>.submit`, `sites.<site>.languages.<l>.submit` | submit table or `false` | 1, 2 | §3.2; a platform overlay site like `languages.<l>.run` (C §2) |
 | `submit.clipboard` | boolean | 1, 2 | default `false`; §9.3 |
 | `submit.test_dir` | config-relative path (C §4.2) | 1, 2 | base of the external test directory; default the OS temporary directory; §7.1 |
 
@@ -128,10 +128,18 @@ The stage fields of C §4.1 (`argv` or `shell`, `cwd`, `env`, `env_remove`,
 | `version` | table `{ argv, expect }` | absent (unpinned) | §3.3 |
 | `test` | boolean | `true` | `false`: the artifact is never built or tested (`tested = false`); for tools whose output the target's stages cannot build |
 | `judge` | string, a name (C §1.1 names) | the site name of a remote problem | the value of `{judge}` (§3.4) |
+| `profile` | string, a profile name (C §1.1 names) | absent | the artifact test's build and run profile (C §6.5); CLI `--profile` wins |
 
-- Merge: C §2 rules; the table merges key by key across layers and
-  overlays, the stage command (`argv`/`shell`) and `version` are
-  replace-as-unit.
+- Merge: C §2 / §6.6 rules; user generic → workspace generic → user site →
+  workspace site. The table merges key by key after each contribution's
+  platform overlays; the stage command (`argv`/`shell`) and `version` are
+  replace-as-unit. Site tables accept the same fields as generic tables.
+- `submit = false` is a deletion marker only in the generic or site language
+  form. It discards the inherited submit table, selecting source copy; a
+  site's reset affects that site's problems only. A later table starts fresh.
+- `profile` must exist for the language in the effective generic or matched
+  site's profiles (C45, C §6.6); an unknown reference is a phase-2 error with
+  a suggestion. Source copy ignores this key and builds nothing.
 - Phase 2: a present submit table needs exactly one complete `argv` or
   `shell` (else "submit stage has no command"). A table that is
   overlay-only and inactive on the platform is absent (C §2).
@@ -218,7 +226,8 @@ cpf submit-prep [--problem <p>] [--source-copy] [--no-test]
 - `--no-test`: stage mode without the artifact test (`tested = false`).
   With `--source-copy` it is accepted and changes nothing.
 - `--profile` selects the profile of the artifact test's build and run
-  stages (C §6.5); with source copy it is a usage error (2).
+  stages (C §6.5), overriding the submit table's `profile`; with source copy
+  it is a usage error (2).
 - `--judge` sets `{judge}`; with source copy it is a usage error (2).
 - `--copy` / `--no-copy` override `submit.clipboard` (clipboard, §9.3).
 - `--events`: stage mode only; with source copy (selected or forced) it is
@@ -228,7 +237,8 @@ cpf submit-prep [--problem <p>] [--source-copy] [--no-test]
 ### 4.2 Mode selection
 
 Stage mode iff `--source-copy` is absent and the target's language has an
-effective submit table on the validation platform (§3.2); otherwise source
+effective submit table after generic and matched-site merging (a winning
+`submit = false` means no table) on the validation platform (§3.2); otherwise source
 copy. The mode is decided after configuration phases 1–2 and before any
 other check. `cpf config show` reports the same decision.
 
@@ -408,8 +418,9 @@ following links (S §2 walker):
 Runs only when planned and the artifact was selected. Its layout and
 lifecycle are §7.
 
-- The **artifact build** is the target's effective build stage (with
-  `--profile`), with `{sources}`/`{source}` expanding to the paths in `D`
+- The **artifact build** is the target's effective build stage (with CLI
+  `--profile`, else the effective submit table's `profile`, else no profile),
+  with `{sources}`/`{source}` expanding to the paths in `D`
   of `sources` (in configured order) and `{artifact}`/`{artifact_dir}` to a
   fresh output root in the job (S §6.1 `builds/<rid>/`). A build-free
   target has none; its run stage's `{sources}`/`{source}` name the paths
@@ -1094,7 +1105,9 @@ Settled by the user:
   the Win32 clipboard API on Windows (no process, §9.3).
 - The external test directory defaults to the OS temporary directory.
 - `.cpforge/submit/` is gitignored.
-- The artifact test uses the same `--profile` as `cpf test`.
+- The artifact test uses CLI `--profile`, else the effective submit table's
+  `profile`, else the target's normal build/run stages. Reports and manifests
+  record the selected profile name.
 
 ## 17. File-set and two-pass submission amendment
 

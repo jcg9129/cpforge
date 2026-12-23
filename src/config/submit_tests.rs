@@ -338,3 +338,70 @@ version={argv=['distill'],expect='\p{Greek}+'}
         );
     }
 }
+
+#[test]
+fn submit_profile_names_and_false_are_allowed_only_in_language_submit_settings() {
+    for platform in platforms() {
+        for prefix in ["languages.cpp", "sites.local.languages.cpp"] {
+            let raw = layer(
+                &format!("[{prefix}]\nsubmit=false\n"),
+                LayerKind::Workspace,
+                platform,
+            );
+            assert!(raw.diagnostics.is_empty(), "{:?}", raw.diagnostics);
+            for value in ["'linux'", "'bad.name'", "''", "1", "false"] {
+                let raw = layer(
+                    &format!("[{prefix}.submit]\nargv=['inline']\nprofile={value}\n"),
+                    LayerKind::Workspace,
+                    platform,
+                );
+                assert!(
+                    raw.diagnostics
+                        .iter()
+                        .any(|d| d.origin.key_path == format!("{prefix}.submit.profile"))
+                );
+            }
+        }
+        for prefix in [
+            "languages.cpp.profiles.judge",
+            "sites.local.languages.cpp.profiles.judge",
+        ] {
+            let raw = layer(
+                &format!("[{prefix}]\nsubmit=false\n"),
+                LayerKind::Workspace,
+                platform,
+            );
+            assert!(!raw.diagnostics.is_empty());
+        }
+        let raw = layer("[config]\nsubmit=false\n", LayerKind::Problem, platform);
+        assert!(
+            raw.diagnostics
+                .iter()
+                .any(|d| d.origin.key_path == "config.submit")
+        );
+        let report = report(
+            "[languages.cpp.profiles.judge.build]\nargv=['cc']\n[languages.cpp.submit]\nargv=['inline']\nprofile='judg'\n",
+            platform,
+        );
+        assert!(
+            report
+                .diagnostics()
+                .iter()
+                .any(|d| d.origin.key_path == "languages.cpp.submit.profile"
+                    && d.message.contains("did you mean \"judge\""))
+        );
+    }
+}
+
+#[test]
+fn submit_profile_without_any_defined_profiles_suggests_where_to_define_one() {
+    let report = report(
+        "[languages.custom]\nsources=['main.txt']\n[languages.custom.run]\nargv=['runner','{source}']\n[languages.custom.submit]\nargv=['inline']\nprofile='judge'\n",
+        Platform::Linux,
+    );
+    assert!(report.diagnostics().iter().any(|d| {
+        d.origin.key_path == "languages.custom.submit.profile"
+            && d.message
+                .contains("define [languages.custom.profiles.judge]")
+    }));
+}

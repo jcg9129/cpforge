@@ -85,6 +85,7 @@ and the problem record, not to configuration.
 | `archive.on_existing` | `"error"`, `"reuse-identical"`, `"new"` | 1, 2 | §7.6 |
 | `archive.profiles.<p>.{keep, discard, cleanup}` | as the base keys | 1, 2 | §7.6; `<p>` a name (§1.1 names) |
 | `archive.quarantine.retention_days` | integer 0–36 500 | 1, 2 | §7.6 |
+| `languages.<l>.submit`, `sites.<site>.languages.<l>.submit` | submit table or `false` | 1, 2 | submission contract §3.2; site precedence §6.6 |
 | `submit.clipboard` | boolean | 1, 2 | default `false`; submission contract §9.3 |
 | `submit.test_dir` | config-relative path | 1, 2 | base of the external test directory; default the OS temporary directory; submission contract §7.1 |
 | `sites.<site>.languages.<l>.build`, `.run` | stage table (`build = false` allowed) | 1, 2 | §6.6; stages only, same overlay sites as their generic counterparts |
@@ -110,8 +111,8 @@ string), `artifacts` (§6.3; exactly one of `file = "<name>"` or `dir = true`
 with optional `required`), `template = { path }` (config-relative), `build`
 (stage table or `false`), `run` (stage table), `profiles.<p>` (table with
 optional `build`, a stage table or `false`, and `run`),
-`submit` (the submit table: stage fields plus `version = { argv, expect }`,
-`test`, `judge`; submission contract §§3.2–3.3), platform overlays (§2).
+`submit` (a submit table or `false`: stage fields plus `version = { argv, expect }`,
+`test`, `judge`, `profile`; submission contract §§3.2–3.3), platform overlays (§2).
 
 **Stage table** (build, run, global, profile and problem stages): `argv`,
 `shell = { interpreter, script, args }`, `cwd`, `env`, `env_remove`,
@@ -184,7 +185,11 @@ record in the same way (§9.2), with key path `stress.…`.
   false }` **unsets** `NAME`: it is absent from the final environment whatever
   the baseline had (§4.3). The tombstone survives merging until a later or
   more specific source sets `NAME` again. `limits = {}` clears all
-  limits. Deletion markers are valid only at these three places.
+  limits. `submit = false` under `languages.<l>` or
+  `sites.<site>.languages.<l>` removes an inherited submit table, selecting
+  source copy (submission §4.2). A later table starts fresh; removed command,
+  version and other fields do not return. Deletion markers are valid only
+  at these places; `submit = false` is forbidden in profiles and `[config]`.
 - **Platform overlays** exist only at `languages.<l>`, `languages.<l>.build`,
   `languages.<l>.run`, `languages.<l>.submit`, `languages.<l>.profiles.<p>`, `commands.<c>`, `[run]`
   and `[build]`. There the keys `unix`, `linux`, `macos`, `windows` are
@@ -194,7 +199,7 @@ record in the same way (§9.2), with key path `stress.…`.
   with replace-as-unit and deletion applied inside that computation; the
   result then merges with the next layer. So a later layer's generic value
   overrides an earlier layer's platform value.
-- The language, build/run and profile overlay sites above also exist beneath
+- The language, build/run/submit and profile overlay sites above also exist beneath
   `sites.<site>.languages.<l>` (§6.6), with exactly the same nesting rules.
   The `sites` and `sites.<site>` containers themselves have no overlays.
 - Overlay sites also include `config.build` and `config.run` (problem
@@ -822,7 +827,7 @@ configuration alone does not report it.
 
 ### 6.6 Per-site settings
 
-User and workspace files may configure build and run stages for a problem's
+User and workspace files may configure build, run and submit stages for a problem's
 judge, without per-problem settings or an extra CLI flag:
 
 ```toml
@@ -843,10 +848,13 @@ effective language definitions (built-in or user/workspace); an unknown
 language is a phase-2 error with a suggestion (`cp` → `cpp`). A site table
 does not define a new language.
 
-Only `build`, `run`, `profiles.<p>.build` and `profiles.<p>.run` are allowed
+Only `build`, `run`, `submit`, `profiles.<p>.build` and `profiles.<p>.run` are allowed
 under a site language, plus their §2 platform overlays. `build = false`
-keeps its reset meaning. Sources, extensions, artifacts, entry, template,
-submit, file roles, checkers, stress, commands, hooks and limits outside a
+keeps its reset meaning. `submit = false` removes the generic submit table
+for that site only; other sites retain stage mode. A submit table accepts
+all submission §3.2 fields, including `version`, `test`, `judge` and `profile`.
+Sources, extensions, artifacts, entry, template,
+file roles, checkers, stress, commands, hooks and limits outside a
 stage are phase-1 errors naming the key. All `sites` settings are forbidden
 in problem `[config]`; that layer already supplies its own modifiers.
 `sites.atcoder.language = "en"` / `"ja"` still selects the statement language
@@ -867,6 +875,16 @@ Within each precedence row, contributions merge in this order, low to high:
 | 4 selected profile | user generic profile → workspace generic profile → user site profile → workspace site profile |
 | 5 problem | unchanged: `[config]` modifiers |
 | 6 CLI | unchanged |
+
+The submit language row uses user generic → workspace generic → user site →
+workspace site, with the same platform composition. Submit commands and
+`version` replace as units; other fields merge. Submit has no profile row
+and no problem override. Its optional `profile` selects only the artifact
+test's build and run profile, with CLI `--profile` taking precedence. The
+profile must exist for that language in the effective generic or matched
+site profiles; an unknown name is a phase-2 error with a suggestion. Source
+copy ignores the table's profile and builds nothing. `config show --origin`
+shows the effective submit mode and its supplying table or reset.
 
 Site specificity wins over generic layer rank. The §2 platform computation
 runs **within each contribution first** (generic → unix → OS, inner-first),

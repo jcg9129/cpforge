@@ -6,6 +6,7 @@
 - [Work with problems](workspaces.md)
 - [Fetch problems](fetching.md)
 - [Run and test solutions](testing.md)
+- [Submit an inlined solution](submitting.md)
 - [Choose how to judge](judging.md)
 - [Test an interactive solution](interactive.md)
 - [Find a failing input](stress.md)

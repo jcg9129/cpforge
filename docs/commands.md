@@ -2267,13 +2267,15 @@ immutable version under `.cpforge/submit/<p>/`, with a `current`
 reference to the latest one (submission contract §8). It never submits
 anything.
 
-- **Source copy** (when the language has no `submit` stage, or with
+- **Source copy** (when the effective language has no `submit` stage,
+  including a generic or matched-site `submit = false`, or with
   `--source-copy`): the solution's files (`solution_files`, else the
   sources and support files of the solution target) are copied as they
   are, without building or testing (`untested`). An explicitly empty
   `solution_files` is refused: nothing to submit (7).
 - **Stage mode** is selected when the language has a
-  `[languages.<l>.submit]` stage (submission contract §3.2), unless
+  `[languages.<l>.submit]` or matched `[sites.<site>.languages.<l>.submit]`
+  stage (submission contract §3.2), unless
   `--source-copy` overrides it. The job captures the sources, probes the
   tool version when configured, runs the submit stage and validates its
   output. By default it builds and judges the artifact on every enabled
@@ -2284,6 +2286,16 @@ anything.
   `--no-test` or `test = false`, it publishes as `untested`; build and run
   stages are then not needed. A missing version probe produces a
   `tool_unpinned` warning.
+
+Submit tables merge in this order: user generic → workspace generic → user
+site → workspace site. Commands and `version` replace as units. A site's
+`submit = false` selects source copy there while other sites retain stage
+mode. `cpf config show --origin` reports the effective mode and its origin.
+The submit table's optional `profile = "judge"` selects the artifact test's
+build and run profile; CLI `--profile` overrides it. The profile must exist
+for the language in the effective generic or matched-site profiles; unknown
+names are phase-2 errors with suggestions. Source copy ignores the table's
+profile; CLI `--profile` with source copy remains a usage error.
 
 The artifact test uses a fresh directory outside the workspace containing
 only the artifact and provided files. Its source-consuming stage passes

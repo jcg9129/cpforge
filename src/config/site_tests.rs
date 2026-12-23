@@ -327,7 +327,6 @@ fn site_language_rejects_non_stage_settings_and_problem_layer_sites() {
         "artifacts",
         "entry",
         "template",
-        "submit",
         "support_files",
         "solution_files",
         "checker",
@@ -541,4 +540,178 @@ fn site_phase_two_checks_unselected_sites_and_problem_and_cli_rows_stay_above() 
             .typed,
         Some(TypedValue::Milliseconds(4000))
     );
+}
+
+#[test]
+fn submit_precedence_covers_every_subset_and_platform_overlay() {
+    for platform in [Platform::Linux, Platform::Macos, Platform::Windows] {
+        let os = match platform {
+            Platform::Linux => "linux",
+            Platform::Macos => "macos",
+            Platform::Windows => "windows",
+        };
+        for mask in 0..16 {
+            for overlays in [false, true] {
+                let mut user = String::new();
+                let mut workspace = String::new();
+                let mut expected = None;
+                for i in 0..4 {
+                    if mask & (1 << i) == 0 {
+                        continue;
+                    }
+                    let prefix = if i < 2 {
+                        "languages.cpp"
+                    } else {
+                        "sites.codeforces.languages.cpp"
+                    };
+                    let mut text = format!("[{prefix}.submit]\nargv=['winner{i}']\n");
+                    if overlays {
+                        text = format!(
+                            "[{prefix}.submit]\nargv=['base{i}']\n[{prefix}.submit.{os}]\nargv=['inner{i}']\n[{prefix}.{os}.submit]\nargv=['winner{i}']\n"
+                        );
+                    }
+                    if i % 2 == 0 {
+                        user.push_str(&text);
+                    } else {
+                        workspace.push_str(&text);
+                    }
+                    expected = Some(format!("winner{i}"));
+                }
+                let config = compose_config(
+                    &user,
+                    &workspace,
+                    &problem("codeforces:1950-a", ""),
+                    platform,
+                );
+                let target = target(&config, None);
+                assert_eq!(
+                    target.submit.as_deref().map(command),
+                    expected.as_deref(),
+                    "{platform:?} {mask} {overlays}"
+                );
+                if overlays && expected.is_some() {
+                    let argv = target.submit.as_ref().unwrap().node.get("argv").unwrap();
+                    assert!(argv.overlay.as_ref().unwrap().ends_with(&format!(".{os}")));
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn site_submit_merges_fields_and_replaces_commands_and_version_probes() {
+    let config = compose_config(
+        "[languages.cpp.submit]\nargv=['user']\ntest=false\njudge='generic'\nversion={argv=['user'],expect='user'}\n\
+         [sites.local.languages.cpp.submit]\nshell={interpreter=['sh','-c'],script='site'}\njudge='site'\nversion={argv=['site'],expect='site'}\n",
+        "[languages.cpp.submit]\nargv=['workspace']\ndeadline_s=3\n\
+         [sites.local.languages.cpp.submit]\nargv=['final']\nversion={argv=['final']}\n",
+        &problem("local:sum", ""),
+        Platform::Linux,
+    );
+    // A later incomplete version must not inherit the earlier expect field.
+    let report = check(
+        &config,
+        &Selection {
+            problem: true,
+            ..Selection::default()
+        },
+    );
+    assert!(
+        report
+            .diagnostics()
+            .iter()
+            .any(|d| d.message.contains("expect"))
+    );
+    let submit = report
+        .universe()
+        .selected
+        .as_ref()
+        .unwrap()
+        .submit
+        .as_ref()
+        .unwrap();
+    assert_eq!(command(submit), "final");
+    assert!(submit.node.get("shell").is_none());
+    assert!(submit.node.at(&["version", "expect"]).is_none());
+    assert_eq!(submit.node.get("judge").unwrap().string(), Some("site"));
+    assert_eq!(submit.node.get("test").unwrap().boolean(), Some(false));
+    assert_eq!(
+        submit.node.get("deadline_s").unwrap().typed,
+        Some(TypedValue::Milliseconds(3000))
+    );
+}
+
+#[test]
+fn submit_resets_disable_only_the_matched_site_and_reintroduction_starts_fresh() {
+    for platform in [Platform::Linux, Platform::Macos, Platform::Windows] {
+        let generic = "[languages.cpp.submit]\nargv=['generic']\njudge='generic'\ntest=false\nversion={argv=['generic'],expect='generic'}\n";
+        let reset = "[sites.local.languages.cpp]\nsubmit=false\n";
+        let local = problem("local:sum", "");
+        let config = compose_config(reset, generic, &local, platform);
+        let resolved = target(&config, None);
+        assert!(resolved.submit.is_none());
+        assert!(
+            resolved.submit_history[&Vec::new()]
+                .iter()
+                .any(|event| event.kind == EventKind::Reset)
+        );
+        let other = compose_config(reset, generic, &problem("atcoder:abc086_a", ""), platform);
+        assert_eq!(
+            command(target(&other, None).submit.as_ref().unwrap()),
+            "generic"
+        );
+        let workspace = format!("{generic}[sites.local.languages.cpp.submit]\nargv=['restored']\n");
+        let restored = target(&compose_config(reset, &workspace, &local, platform), None);
+        let submit = restored.submit.unwrap();
+        assert_eq!(command(&submit), "restored");
+        assert!(submit.node.get("judge").is_none());
+        assert!(submit.node.get("version").is_none());
+        assert_eq!(submit.node.get("test").unwrap().boolean(), Some(true));
+        let generic_reset =
+            compose_config(generic, "[languages.cpp]\nsubmit=false\n", &local, platform);
+        assert!(target(&generic_reset, None).submit.is_none());
+    }
+}
+
+#[test]
+fn submit_profile_references_use_generic_and_the_corresponding_sites_profiles() {
+    let user = "[languages.cpp.submit]\nargv=['inline']\nprofile='judge'\n\
+                [languages.cpp.profiles.judge.build]\nargv=['judge-cc']\n\
+                [sites.atcoder.languages.cpp.submit]\nprofile='sitejudge'\n\
+                [sites.atcoder.languages.cpp.profiles.sitejudge.build]\nargv=['site-cc']\n";
+    let config = compose_config(user, "", &problem("local:sum", ""), Platform::Linux);
+    target(&config, None); // Also validates the unselected AtCoder table.
+    let config = compose_config(
+        user,
+        "[sites.atcoder.languages.cpp.submit]\nprofile='sitejudg'\n",
+        &problem("local:sum", ""),
+        Platform::Linux,
+    );
+    let report = check(
+        &config,
+        &Selection {
+            problem: true,
+            ..Selection::default()
+        },
+    );
+    assert!(config.diagnostics.is_empty());
+    assert!(report.diagnostics().iter().any(|d| d.origin.key_path
+        == "sites.atcoder.languages.cpp.submit.profile"
+        && d.message.contains("did you mean \"sitejudge\"")));
+    let config = compose_config(
+        user,
+        "[sites.local.languages.cpp.submit]\nprofile='sitejudge'\n",
+        &problem("local:sum", ""),
+        Platform::Linux,
+    );
+    let report = check(
+        &config,
+        &Selection {
+            problem: true,
+            ..Selection::default()
+        },
+    );
+    assert!(report.diagnostics().iter().any(|d| d.origin.key_path
+        == "sites.local.languages.cpp.submit.profile"
+        && d.message.contains("unknown profile")));
 }

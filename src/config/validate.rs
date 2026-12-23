@@ -310,8 +310,10 @@ impl<'a> Validator<'a> {
                     active,
                     overlaid,
                 ),
-                "submit" if matches!(ctx, Context::Language) => {
-                    self.table(n, Context::Surface(Surface::SubmitStage), active, overlaid)
+                "submit" if matches!(ctx, Context::Language | Context::SiteLanguage) => {
+                    if !matches!(n.value, RawValue::Boolean(false)) {
+                        self.table(n, Context::Surface(Surface::SubmitStage), active, overlaid);
+                    }
                 }
                 "extensions" if matches!(ctx, Context::Language) => {
                     self.strings(n, StringRule::Extension, lexical, active)

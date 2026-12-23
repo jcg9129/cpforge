@@ -35,7 +35,8 @@ from docs_examples import (SUM_GOOD, SUM_BAD, WEIRD_GOOD as CPP_GOOD,
                            WEIRD_BAD as CPP_BAD, PRODUCT_GOOD, PRODUCT_BAD,
                            GENERATOR, CHECKER, VALIDATOR, GUESS_GOOD, GUESS_BAD,
                            INTERACTOR, ADAPTIVE_INTERACTOR, GENERATOR_CONFIG, STRESS_CONFIG,
-                           INTERACTIVE_CONFIG, ADAPTIVE_CONFIG, CHECKER_CONFIG, SITE_CONFIG)
+                           INTERACTIVE_CONFIG, ADAPTIVE_CONFIG, CHECKER_CONFIG, SITE_CONFIG,
+                           PERSONAL_HEADER, PERSONAL_SOURCE, STAND_IN_INLINER, SUBMIT_CONFIG)
 
 ROOT = Path(__file__).resolve().parents[1]
 MANIFEST = ROOT / "book/captures.toml"
@@ -474,6 +475,14 @@ def setup(recipe, root, cpf, env):
     write(problem, "tests/small.ans", "3\n")
     run(cpf, env, problem, "test", "register", "tests/small.in", "--answer", "tests/small.ans", "--id", "small")
     write(problem, "main.cpp", SUM_BAD if recipe == "ui" else SUM_GOOD)
+    if recipe == "submit":
+        # Outside the workspace, just like a library installed on this machine.
+        write(root, "personal-library/lib.hpp", PERSONAL_HEADER)
+        write(root, "inline.py", STAND_IN_INLINER)
+        write(problem, "main.cpp", PERSONAL_SOURCE)
+        settings = SUBMIT_CONFIG.replace("/home/you", str(root))
+        with (config / "config.toml").open("a") as file:
+            file.write("\n" + settings)
     if recipe == "checker":
         with (problem / "problem.toml").open("a") as file:
             file.write("\n" + CHECKER_CONFIG)

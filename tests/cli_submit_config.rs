@@ -510,3 +510,74 @@ fn multi_file_and_unknown_kinds_refuse_before_storage() {
         }
     }
 }
+
+#[test]
+fn site_submit_reset_reports_source_copy_and_its_origin_without_affecting_other_sites() {
+    let f = Fixture::new();
+    f.workspace(
+        "[languages.cpp.submit]\nargv=['inline']\n[sites.local.languages.cpp]\nsubmit=false\n",
+    );
+    let output = f.run(&["config", "show", "--origin"], 0);
+    let text = String::from_utf8(output.stdout).unwrap();
+    let mode = text
+        .lines()
+        .find(|line| line.starts_with("target.submit_mode ="))
+        .unwrap();
+    assert!(
+        mode.contains("source_copy")
+            && mode.contains("cpforge.toml")
+            && mode.contains("sites.local.languages.cpp.submit"),
+        "{text}"
+    );
+    assert!(text.contains("target.submit = false"), "{text}");
+    assert_eq!(
+        f.loaded().submit_mode(false).unwrap(),
+        SubmitMode::SourceCopy
+    );
+    let identity = cpforge::names::ProblemIdentity::parse("atcoder:abc086_a").unwrap();
+    let remote = format!("problems/{}/problem.toml", identity.name());
+    f.write(&remote, "schema=1\n[problem]\nid='atcoder:abc086_a'\nkind='batch'\n[config]\nlanguage='cpp'\nsources=['main.cpp']\n");
+    let before = tree(&f.0);
+    let output = Command::new(env!("CARGO_BIN_EXE_cpf"))
+        .current_dir(&f.0)
+        .arg("--config")
+        .arg(f.path("user/config.toml"))
+        .args([
+            "--problem",
+            "atcoder:abc086_a",
+            "config",
+            "show",
+            "--origin",
+        ])
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let text = String::from_utf8(output.stdout).unwrap();
+    assert!(text.contains("target.submit_mode = \"stage\""), "{text}");
+    assert_eq!(tree(&f.0), before);
+    let loaded = config::load_config(&ConfigRequest {
+        environment: Environment::default(),
+        config_path: Some(f.path("user/config.toml")),
+        current_dir: f.0.clone(),
+        workspace_root: Some(f.0.clone()),
+        problem_file: Some(f.path(&remote)),
+        ..ConfigRequest::default()
+    });
+    assert_eq!(loaded.submit_mode(false).unwrap(), SubmitMode::Stage);
+}
+
+#[test]
+fn unknown_submit_profile_is_a_phase_two_error_with_suggestion_before_admission() {
+    let f = Fixture::new();
+    f.stage(
+        &[],
+        "profile='judg'\n[languages.cpp.profiles.judge.build]\nargv=['cc']\n",
+    );
+    let output = f.run(&["submit-prep", "--json"], 7);
+    let text = stderr(&output);
+    assert!(
+        text.contains("languages.cpp.submit.profile") && text.contains("did you mean \"judge\""),
+        "{text}"
+    );
+    assert!(f.loaded().merged().diagnostics.is_empty());
+}

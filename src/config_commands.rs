@@ -472,6 +472,14 @@ fn set_stages(node: &mut EffectiveNode, target: &ComposedTarget) {
     insert(node, "run", target.run.node.clone());
     if let Some(submit) = &target.submit {
         insert(node, "submit", submit.node.clone());
+    } else if let Some(reset) = target.submit_history.get(&Vec::new()).and_then(|events| {
+        events
+            .iter()
+            .rev()
+            .filter_map(|event| event.value.as_ref())
+            .next()
+    }) {
+        insert(node, "submit", snapshot_node(reset));
     }
     let mut mode = empty("submit_mode");
     mode.value = EffectiveValue::Scalar(RawValue::String(
@@ -482,13 +490,11 @@ fn set_stages(node: &mut EffectiveNode, target: &ComposedTarget) {
         }
         .into(),
     ));
-    mode.provenance = Provenance::Derived {
-        inputs: target
-            .submit
-            .iter()
-            .map(|stage| stage.node.provenance.clone())
-            .collect(),
-    };
+    if let Some(submit) = node.get("submit") {
+        mode.origin = submit.origin.clone();
+        mode.provenance = submit.provenance.clone();
+        mode.overlay = submit.overlay.clone();
+    }
     insert(node, "submit_mode", mode);
     for (name, setting) in [
         ("sources", target.settings.sources.as_ref()),
@@ -933,11 +939,9 @@ impl Inspection {
             let mut path = prefix.clone();
             path.push("run".into());
             self.history(&path, &target.run.history);
-            if let Some(submit) = &target.submit {
-                let mut path = prefix.clone();
-                path.push("submit".into());
-                self.history(&path, &submit.history);
-            }
+            let mut path = prefix.clone();
+            path.push("submit".into());
+            self.history(&path, &target.submit_history);
             self.history(&prefix, &target.build_history);
             self.history(&prefix, &target.ignored);
         }
@@ -1114,9 +1118,7 @@ fn human_histories(loaded: &LoadedConfig, origin: bool, output: &mut String) {
             histories.push((format!("{name}.build"), &build.history));
         }
         histories.push((format!("{name}.run"), &target.run.history));
-        if let Some(submit) = &target.submit {
-            histories.push((format!("{name}.submit"), &submit.history));
-        }
+        histories.push((format!("{name}.submit"), &target.submit_history));
         histories.push((name.clone(), &target.build_history));
         histories.push((name, &target.ignored));
     }

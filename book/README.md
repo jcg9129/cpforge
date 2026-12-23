@@ -195,3 +195,11 @@ The switch picker has PTY regression checks using this same harness. With an
 existing UI-enabled executable, run `python3 scripts/test_switch_picker.py --cpf
 <path-to-cpf>` to check filtering, Enter selection and Esc/q cancellation, including
 the saved selection and active link.
+
+C50 adds `submit-local` and `submit-inline`. The `submit` recipe writes a tiny
+header outside the demo workspace and a Python stand-in that replaces its one
+include. It configures the generic submit table with `profile = "judge"`, whose
+build command has no personal include path. No real distill or personal library
+is needed. `submit-inline` shows the plain `cpf submit-prep` output.
+Generate and review these SVGs in CI under the no-local-Rust-build constraint
+above; they are not fabricated in the editing worktree.

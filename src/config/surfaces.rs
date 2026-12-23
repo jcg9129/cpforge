@@ -238,6 +238,7 @@ impl Validator<'_> {
             }
             (S::Atcoder, "language") => self.choice(n, &["en", "ja"]),
             (S::SubmitStage, "judge") => self.name(n, false),
+            (S::SubmitStage, "profile") => self.name(n, true),
             (S::Version, "argv") => {
                 self.strings(n, StringRule::Argv, platform, active);
                 if let RawValue::Array(values) = &mut n.value {

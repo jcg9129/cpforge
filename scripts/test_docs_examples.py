@@ -103,6 +103,63 @@ class GuideExampleTests(unittest.TestCase):
             config = tomllib.loads((root / 'config/cpforge/config.toml').read_text())
             self.assertEqual(config['sites']['atcoder']['languages']['cpp']['build']['argv'][1], '-std=gnu++20')
 
+    def test_submission_recipe_uses_a_stand_in_and_a_library_free_judge_profile(self):
+        chapter = (images.ROOT / 'book/src/submitting.md').read_text()
+        for snippet in (examples.PERSONAL_HEADER, examples.PERSONAL_SOURCE,
+                        examples.STAND_IN_INLINER, examples.SUBMIT_CONFIG):
+            self.assertIn(snippet, chapter)
+        self.assertIn('cpf submit-prep --copy', chapter)
+        items = {item['id']: item for item in images.captures()}
+        self.assertEqual(items['submit-local']['command'], 'cpf test')
+        self.assertEqual(items['submit-inline']['setup'], 'submit')
+        with tempfile.TemporaryDirectory(dir=images.ROOT) as temp:
+            root = Path(temp)
+            with patch.object(images, 'run') as run:
+                work = images.setup('submit', root, Path('cpf'),
+                                    {'XDG_CONFIG_HOME': str(root / 'config')})
+            self.assertIn(('test', 'register', 'tests/small.in', '--answer',
+                           'tests/small.ans', '--id', 'small'),
+                          [call.args[3:] for call in run.call_args_list])
+            config = tomllib.loads((root / 'config/cpforge/config.toml').read_text())
+            language = config['languages']['cpp']
+            self.assertEqual(language['submit']['profile'], 'judge')
+            self.assertTrue(any(arg.startswith('-I') for arg in language['build']['argv']))
+            self.assertFalse(any(arg.startswith('-I') for arg in language['profiles']['judge']['build']['argv']))
+            self.assertEqual((work / 'problems/local/sum/main.cpp').read_text(), examples.PERSONAL_SOURCE)
+            self.assertFalse((work / 'problems/local/sum/lib.hpp').exists())
+            self.assertEqual((root / 'personal-library/lib.hpp').read_text(), examples.PERSONAL_HEADER)
+            self.assertEqual((root / 'inline.py').read_text(), examples.STAND_IN_INLINER)
+
+    @unittest.skipUnless(shutil.which('g++'), 'g++ required for the inliner example')
+    def test_personal_library_build_and_complete_and_incomplete_inline(self):
+        with tempfile.TemporaryDirectory(dir=images.ROOT) as temp:
+            root = Path(temp)
+            library, workspace, artifact = (root / name for name in ('library', 'workspace', 'artifact'))
+            for directory in (library, workspace, artifact):
+                directory.mkdir()
+            (library / 'lib.hpp').write_text(examples.PERSONAL_HEADER)
+            source = workspace / 'main.cpp'
+            source.write_text(examples.PERSONAL_SOURCE)
+            helper = root / 'inline.py'
+            helper.write_text(examples.STAND_IN_INLINER)
+            binary = root / 'main'
+            def compile_source(path, *flags):
+                return subprocess.run(['g++', '-std=c++17', *flags, str(path), '-o', str(binary)],
+                                      capture_output=True, text=True, timeout=30)
+            self.assertEqual(compile_source(source, '-I' + str(library)).returncode, 0)
+            self.assertEqual(subprocess.check_output([binary], input=b'1 2\n', timeout=5), b'3\n')
+            inlined = artifact / 'main.cpp'
+            inlined.write_text(source.read_text())
+            incomplete = compile_source(inlined)
+            self.assertNotEqual(incomplete.returncode, 0)
+            self.assertIn('lib.hpp', incomplete.stderr)
+            subprocess.run(['python3', str(helper), str(inlined), str(source), str(library / 'lib.hpp')],
+                           check=True, timeout=5)
+            self.assertNotIn('#include "lib.hpp"', inlined.read_text())
+            self.assertEqual(compile_source(inlined).returncode, 0)
+            self.assertEqual(subprocess.check_output([binary], input=b'1 2\n', timeout=5), b'3\n')
+            self.assertEqual(source.read_text(), examples.PERSONAL_SOURCE)
+
     def test_saved_ids_execute_verbatim_but_titles_use_the_fixed_epoch(self):
         items = {item['id']: item for item in images.captures()}
         with tempfile.TemporaryDirectory(dir=images.ROOT) as temp:

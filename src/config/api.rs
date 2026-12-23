@@ -413,6 +413,7 @@ pub struct SubmitPlan {
     pub version: Option<Box<SubmitProbe>>,
     pub test: Sourced<bool>,
     pub judge: Option<Sourced<String>>,
+    pub profile: Option<Sourced<String>>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -492,6 +493,7 @@ impl SubmitPlan {
                     .expect("validated submit.test"),
             ),
             judge: submit.node.get("judge").map(string),
+            profile: submit.node.get("profile").map(string),
         }
     }
 }

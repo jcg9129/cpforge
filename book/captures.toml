@@ -565,3 +565,20 @@ keys = "weird"
 wait = "Filter: weird"
 contains = ["cses:1068", "Weird Algorithm"]
 absent = ["timus:1068", "atcoder:abc086_a"]
+
+[[capture]]
+id = "submit-local"
+columns = 100
+lines = 22
+setup = "submit"
+cwd = "."
+command = "cpf test"
+
+[[capture]]
+id = "submit-inline"
+columns = 100
+lines = 22
+setup = "submit"
+cwd = "."
+command = "cpf submit-prep"
+metrics = false

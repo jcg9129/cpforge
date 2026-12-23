@@ -128,10 +128,16 @@ fn preflight(
             "source-copy mode does not accept --profile, --judge or --events",
         ));
     }
-    if mode == SubmitMode::Stage && args.profile.is_some() {
-        request.profile = args.profile.clone();
-        loaded = config::load_config(&request);
-        loaded.target().map_err(config_error)?;
+    if mode == SubmitMode::Stage {
+        let table_profile = loaded
+            .submit()
+            .map_err(config_error)?
+            .and_then(|submit| submit.profile.map(|profile| profile.value));
+        request.profile = args.profile.clone().or(table_profile);
+        if request.profile.is_some() {
+            loaded = config::load_config(&request);
+            loaded.target().map_err(config_error)?;
+        }
     }
     let kind = loaded.problem_kind().map_err(config_error)?;
     if !matches!(kind, "batch" | "interactive" | "output_only" | "run_twice") {

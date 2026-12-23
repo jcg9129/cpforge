@@ -48,7 +48,7 @@ pub enum EventKind {
     Replace,
     /// An environment tombstone (`NAME = false`).
     Delete,
-    /// `build = false`; `removed` holds the discarded stage.
+    /// `build = false` or `submit = false`; `removed` holds the discarded stage.
     Reset,
     /// A value removed by a later replacement, reset or argv/shell switch,
     /// recorded at the removed value's own path.
@@ -163,7 +163,7 @@ pub struct EffectiveNode {
     pub origin: Origin,
     pub provenance: Provenance,
     pub overlay: Option<String>,
-    /// A build reset remains significant even after a later table reintroduces it.
+    /// A stage reset remains significant even after a later table reintroduces it.
     pub reset_occurred: bool,
     pub markers: Vec<InvalidMarker>,
     pub events: Vec<ProvenanceEvent>,
@@ -171,7 +171,7 @@ pub struct EffectiveNode {
     order: usize,
 }
 
-/// How `EffectiveNode::merge_from` treats a build reset in the higher node.
+/// How `EffectiveNode::merge_from` treats a stage reset in the higher node.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ResetMode {
     /// A higher node with `reset_occurred` replaces the lower one whole
@@ -596,7 +596,7 @@ pub enum NodeKind {
     Stage,
     /// A language or profile `build`: also a stage; `false` is a reset.
     Build,
-    /// A submit stage: ordinary stage merging plus an atomic version probe.
+    /// A submit stage: atomic version probe; `false` resets the whole table.
     Submit,
     /// An `env` map.
     Env,
@@ -701,7 +701,8 @@ fn node_from_raw(
         origin: raw.origin.clone(),
         provenance: provenance(&raw.origin, ctx.layer),
         overlay: ctx.overlay.map(str::to_owned),
-        reset_occurred: kind == NodeKind::Build && matches!(raw.value, RawValue::Boolean(false)),
+        reset_occurred: matches!(kind, NodeKind::Build | NodeKind::Submit)
+            && matches!(raw.value, RawValue::Boolean(false)),
         markers: vec![],
         events: vec![],
         kind,
