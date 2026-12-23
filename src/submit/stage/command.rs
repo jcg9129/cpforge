@@ -489,6 +489,15 @@ pub(crate) fn run(
     }
     if let Some(path) = &submission.path {
         crate::stderrln!("path: {}", path.display());
+        if matches!(submission.publication, Publication::Published { .. }) {
+            for line in crate::submit::other_file_lines(
+                path,
+                submission.primary.as_deref(),
+                &submission.files,
+            ) {
+                crate::stderrln!("{line}");
+            }
+        }
     }
     if let Some(url) = &submission.submit_url {
         crate::stderrln!("submit: {url}");

@@ -2267,6 +2267,14 @@ immutable version under `.cpforge/submit/<p>/`, with a `current`
 reference to the latest one (submission contract §8). It never submits
 anything.
 
+Human output prints `path: <absolute path>` for the primary file, then
+`also: <absolute path>` for each other published artifact in manifest order.
+It lists at most 16 other files, followed by `also: … and <n> more files in
+<files dir>` when needed. With no primary, `path:` names the version's
+`files/` directory and there are no `also:` lines. The submit URL, when
+known, follows these paths, then warnings. Machine output already includes
+`submission.files` (the first 16 artifacts) and `files_count`.
+
 - **Source copy** (when the effective language has no `submit` stage,
   including a generic or matched-site `submit = false`, or with
   `--source-copy`): the solution's files (`solution_files`, else the

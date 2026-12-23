@@ -15,18 +15,23 @@ Create `/home/you/personal-library/lib.hpp` (replace `/home/you` with your own
 absolute directory throughout):
 
 ```cpp
+// A tiny personal library.
 long long add(long long a, long long b) { return a + b; }
 ```
 
 Save this helper as `/home/you/inline.py`. It takes an output path, one source
-path and the header path:
+path, the header path and an optional second output path:
 
 ```text
 from pathlib import Path
 import sys
 
-output, source, header = map(Path, sys.argv[1:])
-output.write_text(source.read_text().replace('#include "lib.hpp"', header.read_text()))
+output, source, header, *second = map(Path, sys.argv[1:])
+inline = source.read_text().replace('#include "lib.hpp"', header.read_text())
+output.write_text("".join(line for line in inline.splitlines(keepends=True)
+                          if not line.lstrip().startswith("//")))
+if second:
+    second[0].write_text(inline)
 ```
 
 Add these tables to your user configuration (see [workspaces](workspaces.md)).
@@ -41,7 +46,7 @@ argv = ["g++", "-std=c++17", "-O2", "-I/home/you/personal-library", "{sources}",
 argv = ["g++", "-std=c++17", "-O2", "{sources}", "-o", "{artifact}"]
 
 [languages.cpp.submit]
-argv = ["python3", "/home/you/inline.py", "{submit_file}", "{solution_sources}", "/home/you/personal-library/lib.hpp"]
+argv = ["python3", "/home/you/inline.py", "{submit_file}", "{solution_sources}", "/home/you/personal-library/lib.hpp", "{submit_dir}/full.cpp"]
 profile = "judge"
 ```
 
@@ -51,6 +56,16 @@ inline that leaves `#include "lib.hpp"` behind now fails with `CE`, instead of
 passing because of the local `-I` flag. CLI `--profile <name>` overrides this
 setting. Keep judge build commands free of personal include paths, including
 in site overrides, and check inherited include environment variables too.
+
+## Keep a second output
+
+An inliner can write the code-removal result to `{submit_file}` and keep
+the full inline at `{submit_dir}/full.cpp`. The helper above stands in for
+code removal by stripping comment lines from the primary output. It writes
+the plain inline to the optional second path. cpf tests the primary and
+copies it with `--copy`; `full.cpp` stays untested in the same published
+version and is listed with `also:` after `path:`. You can open that second
+file if you sometimes want to submit the full inline instead.
 
 Use the local `sum` problem and registered `small` test from [testing](testing.md).
 Put this in its `main.cpp`; leave the header outside the workspace:

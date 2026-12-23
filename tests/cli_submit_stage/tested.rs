@@ -90,6 +90,134 @@ impl Tested {
 }
 
 #[test]
+fn second_output_is_listed_after_the_tested_primary_without_another_build() {
+    let t = Tested::new();
+    let output = t.f.run(&["--json"], &[("CPF_DISTILL_MODE", "second")], 0);
+    let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+    let submission = &report["submission"];
+    let id = submission["id"].as_str().unwrap();
+    let files = t.f.path(".cpforge/submit/p").join(id).join("files");
+    assert_eq!(
+        String::from_utf8(output.stderr).unwrap(),
+        format!(
+            "submission {id} (stage, tested)\npath: {}\nalso: {}\n",
+            files.join("main.cpp").display(),
+            files.join("full.cpp").display(),
+        )
+    );
+    assert_eq!(submission["tested"], true);
+    assert_eq!(submission["files_count"], 2);
+    assert_eq!(submission["files"][0]["path"]["head"]["utf8"], "full.cpp");
+    assert_eq!(submission["files"][1]["path"]["head"]["utf8"], "main.cpp");
+    let manifest = t.f.manifest(&report);
+    let artifacts = manifest["file"].as_array_of_tables().unwrap();
+    assert_eq!(artifacts.len(), 2);
+    assert_eq!(artifacts.get(0).unwrap()["path"].as_str(), Some("full.cpp"));
+    assert_eq!(artifacts.get(1).unwrap()["path"].as_str(), Some("main.cpp"));
+    assert!(
+        fs::read_to_string(files.join("full.cpp"))
+            .unwrap()
+            .contains("#error")
+    );
+    assert_eq!(report["executions"].as_array().unwrap().len(), 10);
+    assert_eq!(
+        report["executions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|execution| execution["stage"] == "build")
+            .count(),
+        2 // One solution build and one checker build, as with a single output.
+    );
+    t.tests(&report, "passed");
+    t.removed(&report);
+}
+
+#[test]
+fn several_stage_outputs_without_a_primary_only_print_the_files_directory() {
+    let t = Tested::new();
+    let config = fs::read_to_string(t.f.path("cpforge.toml"))
+        .unwrap()
+        .replace("{submit_file}", "{submit_dir}/main.cpp");
+    t.f.write("cpforge.toml", config);
+    let output = t.f.run(
+        &["--no-test", "--json"],
+        &[("CPF_DISTILL_MODE", "second")],
+        0,
+    );
+    let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+    let id = report["submission"]["id"].as_str().unwrap();
+    let files = t.f.path(".cpforge/submit/p").join(id).join("files");
+    assert_eq!(
+        String::from_utf8(output.stderr).unwrap(),
+        format!(
+            "submission {id} (stage, untested)\npath: {}\n",
+            files.display()
+        )
+    );
+    assert!(report["submission"]["primary"].is_null());
+    assert_eq!(report["submission"]["files_count"], 2);
+    assert_eq!(report["executions"].as_array().unwrap().len(), 2);
+}
+
+#[test]
+fn other_stage_files_are_bounded_and_follow_relative_path_byte_order() {
+    let t = Tested::new();
+    let output = t.f.run(
+        &["--no-test", "--json"],
+        &[("CPF_DISTILL_MODE", "extras")],
+        0,
+    );
+    let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+    let id = report["submission"]["id"].as_str().unwrap();
+    let files = t.f.path(".cpforge/submit/p").join(id).join("files");
+    let mut expected = format!(
+        "submission {id} (stage, untested)\npath: {}\n",
+        files.join("main.cpp").display()
+    );
+    for index in 0..16 {
+        expected.push_str(&format!(
+            "also: {}\n",
+            files
+                .join("extra")
+                .join(format!("f{index:02}.cpp"))
+                .display()
+        ));
+    }
+    expected.push_str(&format!(
+        "also: … and 4 more files in {}\n",
+        files.display()
+    ));
+    assert_eq!(String::from_utf8(output.stderr).unwrap(), expected);
+    assert_eq!(report["submission"]["files_count"], 21);
+    assert_eq!(
+        t.f.manifest(&report)["file"]
+            .as_array_of_tables()
+            .unwrap()
+            .len(),
+        21
+    );
+}
+
+#[cfg(feature = "storage-test-hooks")]
+#[test]
+fn unpublished_outputs_do_not_get_also_lines() {
+    let t = Tested::new();
+    let output = t.f.run(
+        &["--no-test", "--json"],
+        &[
+            ("CPF_DISTILL_MODE", "second"),
+            ("CPF_STORAGE_SUBMIT_EXISTS", "3"),
+        ],
+        8,
+    );
+    let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(report["submission"]["publication"]["kind"], "not_published");
+    assert_eq!(report["submission"]["files_count"], 2);
+    assert!(!String::from_utf8_lossy(&output.stderr).contains("also:"));
+}
+
+#[test]
 fn inline_artifact_passes_checker_and_leaky_artifact_fails_at_the_seam() {
     let t = Tested::new();
     let report = t.report(&[], 0);

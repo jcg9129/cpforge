@@ -251,6 +251,13 @@ fn preflight(
     );
     crate::stderrln!("submission {} (source_copy, untested)", outcome.manifest.id);
     crate::stderrln!("path: {}", outcome.path.display());
+    for line in other_file_lines(
+        &outcome.path,
+        outcome.manifest.primary(),
+        &outcome.manifest.files,
+    ) {
+        crate::stderrln!("{line}");
+    }
     if let Some(url) = &url {
         crate::stderrln!("submit: {url}");
     }
@@ -270,6 +277,36 @@ fn preflight(
     }
     let status = outcome.exit();
     Ok(clipboard.map_or(status, |attempt| attempt.finish(status)))
+}
+
+/// Published artifacts are listed in manifest order, relative to the primary.
+fn other_file_lines(path: &Path, primary: Option<&str>, files: &[records::File]) -> Vec<String> {
+    let Some(primary) = primary else {
+        return Vec::new();
+    };
+    let files_dir = path
+        .ancestors()
+        .nth(primary.split('/').count())
+        .expect("published primary beneath files directory");
+    let mut others = files.iter().filter(|file| file.path != primary);
+    let mut lines: Vec<_> = others
+        .by_ref()
+        .take(16)
+        .map(|file| {
+            format!(
+                "also: {}",
+                records::relative(files_dir, &file.path).display()
+            )
+        })
+        .collect();
+    let remaining = others.count();
+    if remaining != 0 {
+        lines.push(format!(
+            "also: … and {remaining} more files in {}",
+            files_dir.display()
+        ));
+    }
+    lines
 }
 
 // Keep resolved stages boxed while carrying frozen phase-3 evidence into a job.

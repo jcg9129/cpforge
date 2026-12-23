@@ -665,8 +665,14 @@ raw bytes, Windows WTF-16LE), as R §3.3 does for JSON.
 
 On stderr (R §8): `submission <vid> (<mode>, tested|untested)`, `path:
 <absolute path>` (the primary file, else the version's `files/`
-directory), `submit: <url>` when known (§9.4), then warnings. Paths are
-native, Windows without the verbatim prefix (S §2).
+directory), then one `also: <absolute path>` per other artifact file of a
+published version with a primary file. The `also:` lines follow manifest
+order (relative-path byte order in stage mode), with at most 16 files
+listed; if more remain, append `also: … and <n> more files in <files dir>`
+with the omitted count and the absolute version's `files/` directory.
+Without publication or a primary file, print no `also:` lines. Next comes
+`submit: <url>` when known (§9.4), then warnings. Paths are native,
+Windows without the verbatim prefix (S §2).
 
 ### 9.2 Machine output
 

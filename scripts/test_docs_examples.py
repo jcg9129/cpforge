@@ -112,6 +112,12 @@ class GuideExampleTests(unittest.TestCase):
         items = {item['id']: item for item in images.captures()}
         self.assertEqual(items['submit-local']['command'], 'cpf test')
         self.assertEqual(items['submit-inline']['setup'], 'submit')
+        capture = images.screen_text((images.OUTPUT / 'submit-inline.svg').read_text())
+        files = ('/tmp/cpf-demo/demo/.cpforge/submit/sum/'
+                 'v-20261223T120000000Z-1a2b3c4d/files/')
+        self.assertEqual(capture[1:3], ['path: ' + files + 'main.cpp',
+                                       'also: ' + files + 'full.cpp'])
+        self.assertTrue(capture[3].startswith('cpf: warning:'))
         with tempfile.TemporaryDirectory(dir=images.ROOT) as temp:
             root = Path(temp)
             with patch.object(images, 'run') as run:
@@ -123,6 +129,7 @@ class GuideExampleTests(unittest.TestCase):
             config = tomllib.loads((root / 'config/cpforge/config.toml').read_text())
             language = config['languages']['cpp']
             self.assertEqual(language['submit']['profile'], 'judge')
+            self.assertEqual(language['submit']['argv'][-1], '{submit_dir}/full.cpp')
             self.assertTrue(any(arg.startswith('-I') for arg in language['build']['argv']))
             self.assertFalse(any(arg.startswith('-I') for arg in language['profiles']['judge']['build']['argv']))
             self.assertEqual((work / 'problems/local/sum/main.cpp').read_text(), examples.PERSONAL_SOURCE)
@@ -158,6 +165,26 @@ class GuideExampleTests(unittest.TestCase):
             self.assertNotIn('#include "lib.hpp"', inlined.read_text())
             self.assertEqual(compile_source(inlined).returncode, 0)
             self.assertEqual(subprocess.check_output([binary], input=b'1 2\n', timeout=5), b'3\n')
+            self.assertEqual(source.read_text(), examples.PERSONAL_SOURCE)
+
+    def test_inliner_keeps_a_second_unstripped_output(self):
+        with tempfile.TemporaryDirectory(dir=images.ROOT) as temp:
+            root = Path(temp)
+            helper, source, header, primary, full = (root / name for name in
+                                                    ('inline.py', 'source.cpp', 'lib.hpp',
+                                                     'main.cpp', 'full.cpp'))
+            helper.write_text(examples.STAND_IN_INLINER)
+            source.write_text(examples.PERSONAL_SOURCE)
+            header.write_text(examples.PERSONAL_HEADER)
+            subprocess.run(['python3', '-B', str(helper), str(primary), str(source),
+                            str(header), str(full)], check=True, timeout=5)
+            plain = examples.PERSONAL_SOURCE.replace('#include "lib.hpp"',
+                                                     examples.PERSONAL_HEADER)
+            self.assertEqual(full.read_text(), plain)
+            self.assertEqual(primary.read_text(), ''.join(
+                line for line in plain.splitlines(keepends=True)
+                if not line.lstrip().startswith('//')))
+            self.assertNotEqual(primary.read_bytes(), full.read_bytes())
             self.assertEqual(source.read_text(), examples.PERSONAL_SOURCE)
 
     def test_saved_ids_execute_verbatim_but_titles_use_the_fixed_epoch(self):

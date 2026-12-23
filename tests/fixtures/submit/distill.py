@@ -68,7 +68,16 @@ def main():
         time.sleep(30)
     if mode == "renamed":
         output = output.with_name("sol.cpp")
-    output.write_text("".join(map(source, inputs)))
+    inline = "".join(map(source, inputs))
+    output.write_text(inline)
+    if mode == "second":
+        output.with_name("full.cpp").write_text(
+            inline + "\n#error The secondary output must stay untested\n")
+    if mode == "extras":
+        for index in reversed(range(20)):
+            destination = output.parent / "extra" / f"f{index:02}.cpp"
+            destination.parent.mkdir(exist_ok=True)
+            destination.write_text(inline)
     if mode == "collision":
         output.with_name("grader.cpp").write_text("foreign\n")
     return 0

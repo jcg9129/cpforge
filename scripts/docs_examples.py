@@ -210,13 +210,17 @@ argv = ["g++", "-std=gnu++23", "-g", "-DONLINE_JUDGE", "-D_GLIBCXX_ASSERTIONS", 
 '''
 
 # The guide uses a local header and inliner instead of any personal dependency.
-PERSONAL_HEADER = "long long add(long long a, long long b) { return a + b; }\n"
+PERSONAL_HEADER = "// A tiny personal library.\nlong long add(long long a, long long b) { return a + b; }\n"
 PERSONAL_SOURCE = SUM_GOOD.replace('#include <iostream>\n', '#include <iostream>\n#include "lib.hpp"\n').replace('a + b', 'add(a, b)')
 STAND_IN_INLINER = '''from pathlib import Path
 import sys
 
-output, source, header = map(Path, sys.argv[1:])
-output.write_text(source.read_text().replace('#include "lib.hpp"', header.read_text()))
+output, source, header, *second = map(Path, sys.argv[1:])
+inline = source.read_text().replace('#include "lib.hpp"', header.read_text())
+output.write_text("".join(line for line in inline.splitlines(keepends=True)
+                          if not line.lstrip().startswith("//")))
+if second:
+    second[0].write_text(inline)
 '''
 SUBMIT_CONFIG = '''[languages.cpp.build]
 argv = ["g++", "-std=c++17", "-O2", "-I/home/you/personal-library", "{sources}", "-o", "{artifact}"]
@@ -225,6 +229,6 @@ argv = ["g++", "-std=c++17", "-O2", "-I/home/you/personal-library", "{sources}",
 argv = ["g++", "-std=c++17", "-O2", "{sources}", "-o", "{artifact}"]
 
 [languages.cpp.submit]
-argv = ["python3", "/home/you/inline.py", "{submit_file}", "{solution_sources}", "/home/you/personal-library/lib.hpp"]
+argv = ["python3", "/home/you/inline.py", "{submit_file}", "{solution_sources}", "/home/you/personal-library/lib.hpp", "{submit_dir}/full.cpp"]
 profile = "judge"
 '''

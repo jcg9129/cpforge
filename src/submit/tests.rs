@@ -4,6 +4,28 @@ use records::{File, Manifest};
 use sha2::{Digest, Sha256};
 
 #[test]
+fn other_files_use_the_version_root_when_the_primary_is_nested() {
+    let files_dir = PathBuf::from("workspace").join("version").join("files");
+    let files: Vec<_> = ["Z.cpp", "nested/main.cpp", "nested/é.cpp"]
+        .into_iter()
+        .map(|path| File {
+            path: path.into(),
+            sha256: "0".repeat(64),
+            bytes: 0,
+        })
+        .collect();
+    let path = records::relative(&files_dir, "nested/main.cpp");
+    assert_eq!(
+        other_file_lines(&path, Some("nested/main.cpp"), &files),
+        [
+            format!("also: {}", files_dir.join("Z.cpp").display()),
+            format!("also: {}", files_dir.join("nested").join("é.cpp").display()),
+        ]
+    );
+    assert!(other_file_lines(&files_dir, None, &files).is_empty());
+}
+
+#[test]
 fn source_copy_document_matches_independent_vector() {
     let id = "v-20261124T153012345Z-1a2b3c4d";
     let outcome = Outcome {
