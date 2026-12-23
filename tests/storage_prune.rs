@@ -247,7 +247,7 @@ fn newer_metadata_is_protected_at_job_and_run_depths() {
     )
     .unwrap();
     fs::create_dir(fixture.job(3).join("run-a")).unwrap();
-    fs::write(fixture.job(3).join("run-a/spec.json"), r#"{"schema":2}"#).unwrap();
+    fs::write(fixture.job(3).join("run-a/spec.json"), r#"{"schema":3}"#).unwrap();
     fs::create_dir(fixture.job(4).join("run-b")).unwrap();
     fs::write(fixture.job(4).join("run-b/record.json"), r#"{"schema":2}"#).unwrap();
     // Supported schemas need no current format's fields for pruning.
@@ -257,6 +257,8 @@ fn newer_metadata_is_protected_at_job_and_run_depths() {
         r#"{"schema":1,"anything":[]}"#,
     )
     .unwrap();
+    fs::create_dir(fixture.job(6).join("run-d")).unwrap();
+    fs::write(fixture.job(6).join("run-d/spec.json"), r#"{"schema":2}"#).unwrap();
     // Same names outside the record positions (child output) are not records.
     fs::create_dir_all(fixture.job(7).join("run-c/cwd")).unwrap();
     fs::write(
@@ -270,7 +272,7 @@ fn newer_metadata_is_protected_at_job_and_run_depths() {
     assert_eq!(selection.report.protected.len(), 4);
     for (n, protected) in (1..=4).zip(&selection.report.protected) {
         assert_eq!(protected.job, id(n));
-        assert_eq!(protected.schema, if n == 2 { 3 } else { 2 });
+        assert_eq!(protected.schema, if n == 2 || n == 3 { 3 } else { 2 });
         assert!(fixture.job(n).is_dir());
     }
     assert_reclaimed(&reclaim(&selection.runs_dir));

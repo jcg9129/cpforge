@@ -552,11 +552,27 @@ pub(super) fn target(
         let row2 = path(&[key]);
         let row3 = path(&["languages", language, key]);
         let row4 = profile.map(|p| path(&["languages", language, "profiles", p, key]));
+        let site = merged.matched_site.as_ref().and_then(EffectiveNode::string);
+        let site3 = site.map(|site| path(&["sites", site, "languages", language, key]));
+        let site4 = site.zip(profile).map(|(site, profile)| {
+            path(&[
+                "sites",
+                site,
+                "languages",
+                language,
+                "profiles",
+                profile,
+                key,
+            ])
+        });
+        let rows: Vec<_> = std::iter::once(row3)
+            .chain(site3)
+            .chain(row4)
+            .chain(site4)
+            .collect();
         let row5 = path(&["config", key]);
-        let mut inputs = vec![row2.clone(), row3.clone()];
-        if let Some(p) = &row4 {
-            inputs.push(p.clone());
-        }
+        let mut inputs = vec![row2.clone()];
+        inputs.extend(rows.iter().cloned());
         if problem {
             inputs.push(row5.clone());
         }
@@ -575,30 +591,21 @@ pub(super) fn target(
             surviving.origin.key_path = format!("{}.{}", surviving.origin.key_path, key);
         }
         let mut surviving_history = BTreeMap::new();
-        apply_row(
-            &mut surviving,
-            &mut surviving_history,
-            merged,
-            &row3,
-            ResetMode::Discard,
-        );
-        if let Some(p) = &row4 {
+        for row in &rows {
             apply_row(
                 &mut surviving,
                 &mut surviving_history,
                 merged,
-                p,
+                row,
                 ResetMode::Discard,
             );
         }
         let exists = kind != StageKind::Build || {
             surviving.table().is_some()
-                && (merged.at(&["languages", language, key]).is_some()
-                    || profile.is_some_and(|p| {
-                        merged
-                            .at(&["languages", language, "profiles", p, key])
-                            .is_some()
-                    }))
+                && rows.iter().any(|row| {
+                    let keys: Vec<_> = row.iter().map(String::as_str).collect();
+                    merged.at(&keys).is_some()
+                })
         };
         if !exists {
             build_history = surviving_history;

@@ -245,6 +245,64 @@ enum ValidatedStage<'a> {
 }
 
 impl StagePlan {
+    /// Supplying key paths for persisted execution evidence. Values and source
+    /// spans are omitted; repeated origins are recorded once in stable order.
+    pub(crate) fn configuration_origins(&self) -> Vec<Origin> {
+        let mut origins = vec![
+            self.cwd.origin.clone(),
+            self.deadline.milliseconds.origin.clone(),
+            self.stdout.bytes.origin.clone(),
+            self.stderr.bytes.origin.clone(),
+        ];
+        match &self.command {
+            StageCommand::Argv(argv) => {
+                origins.extend(argv.iter().map(|value| value.origin.clone()))
+            }
+            StageCommand::Shell {
+                interpreter,
+                script,
+                args,
+            } => {
+                origins.push(interpreter.program.origin.clone());
+                origins.extend(interpreter.args.iter().map(|value| value.origin.clone()));
+                origins.push(script.origin.clone());
+                origins.extend(args.iter().map(|value| value.origin.clone()));
+            }
+        }
+        for edit in &self.environment {
+            match edit {
+                EnvEdit::Remove(name) | EnvEdit::Unset(name) => origins.push(name.origin.clone()),
+                EnvEdit::Set { name, value } => {
+                    origins.push(name.origin.clone());
+                    origins.push(value.origin.clone());
+                }
+            }
+        }
+        for limit in [
+            &self.limits.address_space,
+            &self.limits.job_commit,
+            &self.limits.cgroup_memory,
+            &self.limits.sampled_memory,
+            &self.limits.cgroup_pids,
+            &self.limits.cpu_time,
+        ]
+        .into_iter()
+        .flatten()
+        {
+            origins.push(limit.origin.clone());
+        }
+        origins.sort_by(|a, b| {
+            (&a.file, &a.key_path, a.line, a.col).cmp(&(&b.file, &b.key_path, b.line, b.col))
+        });
+        origins.dedup_by(|a, b| {
+            a.file == b.file && a.key_path == b.key_path && a.line == b.line && a.col == b.col
+        });
+        for origin in &mut origins {
+            origin.span = None;
+        }
+        origins
+    }
+
     /// Every cwd except the fresh run directory is shared (§4.2).
     pub fn shared_cwd(&self) -> bool {
         !matches!(self.cwd.value, Cwd::Run)
@@ -1309,6 +1367,7 @@ pub fn load_config(request: &ConfigRequest) -> LoadedConfig {
                 problem_stress: None,
                 problem_outputs: None,
                 problem_kind: None,
+                problem_identity: None,
                 diagnostics: vec![Diagnostic {
                     severity: Severity::Error,
                     message: error.to_string(),

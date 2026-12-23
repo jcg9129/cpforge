@@ -35,7 +35,7 @@ from docs_examples import (SUM_GOOD, SUM_BAD, WEIRD_GOOD as CPP_GOOD,
                            WEIRD_BAD as CPP_BAD, PRODUCT_GOOD, PRODUCT_BAD,
                            GENERATOR, CHECKER, VALIDATOR, GUESS_GOOD, GUESS_BAD,
                            INTERACTOR, ADAPTIVE_INTERACTOR, GENERATOR_CONFIG, STRESS_CONFIG,
-                           INTERACTIVE_CONFIG, ADAPTIVE_CONFIG, CHECKER_CONFIG)
+                           INTERACTIVE_CONFIG, ADAPTIVE_CONFIG, CHECKER_CONFIG, SITE_CONFIG)
 
 ROOT = Path(__file__).resolve().parents[1]
 MANIFEST = ROOT / "book/captures.toml"
@@ -400,6 +400,14 @@ def setup(recipe, root, cpf, env):
     # Match the quick start's one-time setting, preserving init's workspace config.
     config = Path(env["XDG_CONFIG_HOME"]) / "cpforge"
     write(config, "config.toml", 'schema = 1\ndefault_language = "cpp"\n')
+    if recipe == "sites":
+        with (config / "config.toml").open("a") as file:
+            file.write(SITE_CONFIG)
+        # Real offline placeholder creation makes no HTTP requests.
+        for url in ("https://codeforces.com/problemset/problem/1950/A",
+                    "https://atcoder.jp/contests/abc086/tasks/abc086_a"):
+            run(cpf, env, work, "fetch", url, "--offline", "--create-on-failure", expected=9)
+        return work
     if recipe.startswith("quick"):
         run(cpf, env, work, "fetch", "https://cses.fi/problemset/task/1068")
         run(cpf, env, work, "switch", "cses:1068")

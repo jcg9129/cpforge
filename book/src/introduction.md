@@ -1,17 +1,16 @@
 # Start here
 
-Explore the commands for testing solutions on your machine:
+cpf keeps your competitive programming solutions and tests in one workspace:
 
-```sh
-cpf --help
-```
+- [Fetch problems and samples](fetching.md) from supported judges.
+- [Organise solutions](workspaces.md) with language settings and build profiles.
+- [Build, run and test](testing.md) against samples and your own cases.
+- [Use checkers and interactive judges](judging.md) for problems with special judging.
+- [Find failing inputs](stress.md) with a generator and reference solution.
 
-![Commands available in cpf](images/generated/help.svg)
-
-You keep solutions, samples and your own tests in a workspace. You fetch a
-problem, select it, write a solution and run `cpf test`. You can also use a
-checker, test an interactive solution or search for a failing input with a
-reference solution. `cpf ui` puts these tasks in a terminal interface.
+[Start with your first solution](quick-start.md), or explore the chapters
+from the sidebar. [The terminal interface](terminal.md) brings these tasks
+together; the [reference chapter](reference.md) includes `cpf --help`.
 
 Use Linux or macOS for builds and runs. Windows has no job commands yet.
 It can manage workspace records, but build, test, run and stress jobs refuse

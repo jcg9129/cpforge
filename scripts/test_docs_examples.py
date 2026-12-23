@@ -83,6 +83,25 @@ class GuideExampleTests(unittest.TestCase):
         self.assertEqual(items['interactive-register']['command'],
                          'cpf test register tests/hidden.in --id hidden')
 
+    def test_site_configuration_matches_chapter_and_uses_offline_placeholders(self):
+        chapter = (images.ROOT / 'book/src/workspaces.md').read_text()
+        self.assertIn(examples.SITE_CONFIG.strip(), chapter)
+        items = {item['id']: item for item in images.captures()}
+        for id_ in ('site-codeforces', 'site-atcoder', 'site-debug'):
+            self.assertEqual(items[id_]['setup'], 'sites')
+            self.assertIn('config show --origin', items[id_]['command'])
+        self.assertIn('--profile debug', items['site-debug']['command'])
+        with tempfile.TemporaryDirectory(dir=images.ROOT) as temp:
+            root = Path(temp)
+            with patch.object(images, 'run') as run:
+                images.setup('sites', root, Path('cpf'), {'XDG_CONFIG_HOME': str(root / 'config')})
+            calls = [call.args[3:] for call in run.call_args_list]
+            self.assertEqual(len(calls), 3)
+            for call in calls[1:]:
+                self.assertEqual(call[-2:], ('--offline', '--create-on-failure'))
+            config = tomllib.loads((root / 'config/cpforge/config.toml').read_text())
+            self.assertEqual(config['sites']['atcoder']['languages']['cpp']['build']['argv'][1], '-std=gnu++20')
+
     def test_saved_ids_execute_verbatim_but_titles_use_the_fixed_epoch(self):
         items = {item['id']: item for item in images.captures()}
         with tempfile.TemporaryDirectory(dir=images.ROOT) as temp:

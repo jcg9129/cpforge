@@ -89,3 +89,8 @@ remain declarative and are identified by the separate deferred records.
 Invalid configuration and discovery or selection failures in machine mode use
 the existing `error` document with class `config`, exit 7 and bounded diagnostics.
 A write or flush failure selects status 11 through the shared delivery path.
+
+For a selected problem, `config show` also includes `matched_site`. Site
+stages retain their supplying `sites.<site>.languages.<language>...` paths
+in `--origin` output. Job execution specs persist these paths in spec schema
+2's `configuration_origins`; the spec reader also accepts legacy schema 1.

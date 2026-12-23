@@ -298,6 +298,8 @@ impl EffectiveNode {
 #[derive(Clone, Debug, PartialEq)]
 pub struct MergedConfig {
     pub platform: Platform,
+    /// Site from the currently loaded durable problem identity.
+    pub matched_site: Option<EffectiveNode>,
     pub root: EffectiveNode,
     pub diagnostics: Vec<Diagnostic>,
     /// Local problem metadata, used only for the effective-kind rules.
@@ -581,6 +583,8 @@ impl<'a> Stage<'a> {
 pub enum NodeKind {
     /// The document root of a layer.
     Root,
+    Sites,
+    Site,
     /// The problem row `config`.
     Problem,
     Languages,
@@ -616,6 +620,9 @@ impl NodeKind {
     }
     fn child(self, key: &str) -> Self {
         match (self, key) {
+            (Self::Root, "sites") => Self::Sites,
+            (Self::Sites, _) => Self::Site,
+            (Self::Site, "languages") => Self::Languages,
             (Self::Root, "languages") => Self::Languages,
             (Self::Root, "commands") => Self::Commands,
             (Self::Root, "config") => Self::Problem,
@@ -1267,6 +1274,8 @@ fn empty_root() -> EffectiveNode {
 }
 
 /// Compose platform branches within each layer, then merge layers 0 -> 3.
+/// Retain site rows separately and match the current durable identity; target
+/// composition applies site rows after their generic language/profile rows.
 /// Includes embedded layer 0 unless explicitly supplied. Equal-rank layers keep
 /// input order; discovery normally supplies exactly one user layer.
 ///
@@ -1294,6 +1303,7 @@ pub fn compose(layers: &[RawLayer], platform: Platform) -> MergedConfig {
     let mut unknown_inputs = vec![];
     let mut layer_files = BTreeMap::new();
     let mut problem_kind = None;
+    let mut matched_site = None;
     for layer in ordered {
         layer_files.insert(layer.file.clone(), layer.kind);
         assert_eq!(
@@ -1315,6 +1325,12 @@ pub fn compose(layers: &[RawLayer], platform: Platform) -> MergedConfig {
                 overlay: None,
             };
             let mut order = 0;
+            matched_site = layer.problem_identity.as_deref().and_then(|raw| {
+                let site = raw.string()?.split_once(':')?.0;
+                let mut node = node_from_raw(raw, NodeKind::Other, ctx, "site", 0);
+                node.value = EffectiveValue::Scalar(RawValue::String(site.into()));
+                Some(node)
+            });
             problem_kind = layer
                 .problem_kind
                 .as_ref()
@@ -1408,6 +1424,7 @@ pub fn compose(layers: &[RawLayer], platform: Platform) -> MergedConfig {
     super::stress::inherit_entries(&mut merged.root);
     MergedConfig {
         platform,
+        matched_site,
         root: merged.root,
         diagnostics,
         problem_kind,

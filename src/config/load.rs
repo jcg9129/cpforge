@@ -274,6 +274,7 @@ fn finish(
         problem_stress: None,
         problem_outputs: None,
         problem_kind: None,
+        problem_identity: None,
         diagnostics: vec![],
     };
     let mut diagnostic = Diagnostic {
@@ -309,6 +310,11 @@ fn finish(
                 let RawValue::Table(mut entries) = root.value else {
                     unreachable!()
                 };
+                result.problem_identity = entries
+                    .get("problem")
+                    .and_then(|p| p.get("id"))
+                    .cloned()
+                    .map(Box::new);
                 result.problem_kind = entries
                     .get("problem")
                     .and_then(|p| p.get("kind"))

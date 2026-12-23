@@ -1278,6 +1278,7 @@ fn unreadable_input_suppresses_references_but_independent_errors_continue() {
         problem_stress: None,
         problem_outputs: None,
         problem_kind: None,
+        problem_identity: None,
         diagnostics: vec![Diagnostic {
             severity: Severity::Error,
             message: "cannot read configuration: permission denied".into(),
@@ -1587,6 +1588,7 @@ fn unreadable_problem_file_leaves_the_target_unresolved() {
         problem_stress: None,
         problem_outputs: None,
         problem_kind: None,
+        problem_identity: None,
         diagnostics: vec![Diagnostic {
             severity: Severity::Error,
             message: "cannot read problem: permission denied".into(),

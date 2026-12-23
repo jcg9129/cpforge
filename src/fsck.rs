@@ -700,6 +700,9 @@ impl Inspection<'_, '_> {
                                 Err(e) => self.note(path, format!("malformed: {e}")),
                             }
                         }
+                        Some(2) if path.file_name().is_some_and(|name| name == "spec.json") => {
+                            self.note(path, "valid schema 2");
+                        }
                         Some(1) => self.note(path, "valid schema 1"),
                         Some(schema) if schema > 1 => {
                             self.note(path, format!("too_new: schema {schema}; kept"))

@@ -5,7 +5,7 @@
 //!
 //! E §2 and §6 define spec/record contents and limits, but do not prescribe
 //! JSON nested object spellings. Spec and record files are versioned internal
-//! metadata without a report `document` kind; they follow declaration order,
+//! metadata (spec schema 2, record schema 1) without a report `document` kind; they follow declaration order,
 //! with report vocabulary for shared variants. Config tables live under
 //! `config`, preserving effective key order.
 //! These encodings do not compute or change the independent binary spec digest.

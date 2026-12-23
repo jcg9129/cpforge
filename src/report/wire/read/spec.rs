@@ -33,10 +33,33 @@ fn native(hash: &mut Sha256, value: &Value) -> Result<()> {
 }
 
 pub(crate) fn spec_digest(spec: &Value) -> Result<[u8; 32]> {
-    if member(spec, "schema")?.as_u64() != Some(1)
+    let schema = member(spec, "schema")?.as_u64();
+    if !matches!(schema, Some(1 | 2))
         || string(member(spec, "platform")?)? != if cfg!(windows) { "windows" } else { "unix" }
     {
         return Err(Error("invalid spec envelope"));
+    }
+    match (schema, spec.get("configuration_origins")) {
+        (Some(1), None) => {}
+        (Some(2), Some(origins)) => {
+            for origin in array(origins)? {
+                let file = member(origin, "file")?;
+                let encoded = serde_json::to_vec(file).map_err(|_| Error("invalid origin file"))?;
+                super::super::decode_native(&encoded)?;
+                string(member(origin, "key")?)?;
+                for field in ["line", "col"] {
+                    let value = member(origin, field)?;
+                    if !value.is_null()
+                        && value
+                            .as_u64()
+                            .is_none_or(|value| value == 0 || value > u64::from(u32::MAX))
+                    {
+                        return Err(Error("invalid configuration origin position"));
+                    }
+                }
+            }
+        }
+        _ => return Err(Error("invalid spec configuration origins")),
     }
     let mut hash = Sha256::new();
     text(&mut hash, member(spec, "stage")?)?;

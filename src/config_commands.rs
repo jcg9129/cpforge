@@ -641,6 +641,28 @@ fn effective_tree(loaded: &LoadedConfig) -> EffectiveNode {
         .cloned()
         .unwrap_or_else(|| empty("languages"));
     if let EffectiveValue::Table(table) = &mut languages.value {
+        // A site may introduce a profile without a generic profile table.
+        for (name, language) in table.iter_mut() {
+            if let Some(profiles) = loaded
+                .merged()
+                .site_language(name)
+                .and_then(|n| n.get("profiles"))
+                .and_then(EffectiveNode::table)
+            {
+                if let EffectiveValue::Table(fields) = &mut language.value {
+                    let target = fields
+                        .entry("profiles".into())
+                        .or_insert_with(|| empty("profiles"));
+                    if let EffectiveValue::Table(target) = &mut target.value {
+                        for (name, profile) in profiles {
+                            target
+                                .entry(name.clone())
+                                .or_insert_with(|| profile.clone());
+                        }
+                    }
+                }
+            }
+        }
         for ((language, profile), target) in &loaded.universe().languages {
             let Some(node) = table.get_mut(language) else {
                 continue;
@@ -661,6 +683,9 @@ fn effective_tree(loaded: &LoadedConfig) -> EffectiveNode {
         }
     }
     insert(&mut root, "languages", languages);
+    if let Some(site) = &loaded.merged().matched_site {
+        insert(&mut root, "matched_site", site.clone());
+    }
     let mut commands = empty("commands");
     for (name, stage) in &loaded.universe().commands {
         insert(&mut commands, name, stage.node.clone());

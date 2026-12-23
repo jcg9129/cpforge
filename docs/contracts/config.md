@@ -87,6 +87,8 @@ and the problem record, not to configuration.
 | `archive.quarantine.retention_days` | integer 0–36 500 | 1, 2 | §7.6 |
 | `submit.clipboard` | boolean | 1, 2 | default `false`; submission contract §9.3 |
 | `submit.test_dir` | config-relative path | 1, 2 | base of the external test directory; default the OS temporary directory; submission contract §7.1 |
+| `sites.<site>.languages.<l>.build`, `.run` | stage table (`build = false` allowed) | 1, 2 | §6.6; stages only, same overlay sites as their generic counterparts |
+| `sites.<site>.languages.<l>.profiles.<p>.build`, `.run` | stage table (`build = false` allowed) | 1, 2 | §6.6; selected profile, same overlay sites as generic profiles |
 | `sites.atcoder.language` | `"en"` or `"ja"` | 1, 2 | default `"en"`; sites contract §8.4 |
 | `http.offline` | boolean | 1, 2 | default `false`; `--offline` sets it for one invocation; sites contract §6 |
 | `http.cache_dir` | absolute path string | 1 | permit directory base (sites contract §4.1); `CPF_CACHE_DIR` wins. Not layer 2: a workspace value would split the per-host permit between workspaces |
@@ -191,6 +193,9 @@ record in the same way (§9.2), with key path `stress.…`.
   with replace-as-unit and deletion applied inside that computation; the
   result then merges with the next layer. So a later layer's generic value
   overrides an earlier layer's platform value.
+- The language, build/run and profile overlay sites above also exist beneath
+  `sites.<site>.languages.<l>` (§6.6), with exactly the same nesting rules.
+  The `sites` and `sites.<site>` containers themselves have no overlays.
 - Overlay sites also include `config.build` and `config.run` (problem
   layer). An overlay table holds what its site may hold except further
   overlay keys: `languages.cpp.windows.run` and
@@ -221,8 +226,8 @@ Deletion markers survive composition: an `env` tombstone stays until a
 higher source sets the name again, and is then shown with both origins.
 
 **Build stage existence.** Only rows 3 and 4 decide whether a build stage
-exists. Their contributions are applied in the order row 3 layers 0 → 2,
-then row 4 layers 0 → 2; `build = false` is a **reset**: it discards every
+exists. Their contributions are applied in the §6.6 order within row 3,
+then within row 4; `build = false` is a **reset**: it discards every
 row-3/4 contribution before it, and a later build table starts a fresh
 stage from its own fields, so fields discarded by the reset do not return.
 The merged contribution keeps the fact that a reset occurred, so a reset
@@ -573,8 +578,8 @@ Lowest → highest; within each row, layers merge per §2:
 |---|---|
 | 1 | built-in stage defaults (execution contract §5.5 caps, §7.1 deadlines) |
 | 2 | global stage tables `[build]`, `[run]` |
-| 3 | `languages.<l>.build` / `.run` |
-| 4 | the selected profile `languages.<l>.profiles.<p>.build` / `.run` |
+| 3 | `languages.<l>.build` / `.run`, then matching site language stages (§6.6) |
+| 4 | the selected profile `languages.<l>.profiles.<p>.build` / `.run`, then matching site profile stages (§6.6) |
 | 5 | problem stage overrides `[config.build]`, `[config.run]` |
 | 6 | CLI flags (`--deadline`; `--profile` selects row 4) |
 
@@ -813,6 +818,76 @@ an importer writes the file roles into the record first). Importers that
 supply a contestant stub write the stub there instead of the template: one
 producer per destination, never a second write. Checking
 configuration alone does not report it.
+
+### 6.6 Per-site settings
+
+User and workspace files may configure build and run stages for a problem's
+judge, without per-problem settings or an extra CLI flag:
+
+```toml
+[sites.codeforces.languages.cpp.build]
+argv = ["g++-14", "-std=gnu++23", "-O2", "-DONLINE_JUDGE", "{sources}", "-o", "{artifact}"]
+
+[sites.atcoder.languages.cpp.build]
+argv = ["/opt/gcc/bin/g++", "-std=gnu++20", "-O2", "-I/opt/ac-library", "{sources}", "-o", "{artifact}"]
+
+[sites.codeforces.languages.cpp.profiles.debug.build]
+argv = ["g++-14", "-std=gnu++23", "-g", "-fsanitize=address,undefined", "-DONLINE_JUDGE", "{sources}", "-o", "{artifact}"]
+```
+
+`<site>` is `local` or a site token from the sites contract's identity
+registry, including recognised sites without parsers. Unknown tokens are
+phase-1 errors with a "did you mean" suggestion. `<l>` must exist in the
+effective language definitions (built-in or user/workspace); an unknown
+language is a phase-2 error with a suggestion (`cp` → `cpp`). A site table
+does not define a new language.
+
+Only `build`, `run`, `profiles.<p>.build` and `profiles.<p>.run` are allowed
+under a site language, plus their §2 platform overlays. `build = false`
+keeps its reset meaning. Sources, extensions, artifacts, entry, template,
+submit, file roles, checkers, stress, commands, hooks and limits outside a
+stage are phase-1 errors naming the key. All `sites` settings are forbidden
+in problem `[config]`; that layer already supplies its own modifiers.
+`sites.atcoder.language = "en"` / `"ja"` still selects the statement language
+(sites §8.4), independently of the nested `languages` table. Existing site
+settings retain their meanings.
+
+Match on the **durable identity**, on every resolution: `codeforces:1950A`
+selects `codeforces`; `local:sum` selects `local`. Nothing is copied into
+`problem.toml`. Fetching a placeholder retains its identity and site.
+Contests and bulk operations resolve separately for each member problem.
+Without a selected or prospective problem there is no matched site.
+
+Within each precedence row, contributions merge in this order, low to high:
+
+| Row | Contributions |
+|---|---|
+| 3 language | built-in → user generic → workspace generic → user site → workspace site |
+| 4 selected profile | user generic profile → workspace generic profile → user site profile → workspace site profile |
+| 5 problem | unchanged: `[config]` modifiers |
+| 6 CLI | unchanged |
+
+Site specificity wins over generic layer rank. The §2 platform computation
+runs **within each contribution first** (generic → unix → OS, inner-first),
+then the contributions above merge with the existing replace-as-unit rules.
+A stage command (`argv` or `shell`) replaces as a whole. A generic profile
+command therefore replaces a site language command; a matching site profile
+can replace it again. When that site profile is absent, the generic profile
+applies. Without a profile, only the language row applies.
+
+Built checker, validator, interactor, generator and brute roles use rows
+1–3, including the matched site's language stages (§9.1.2). For example,
+a C++ checker on an AtCoder problem uses the AtCoder C++ build.
+
+`cpf config show --origin` displays `matched_site` and the supplying site
+key paths with their file/overlay provenance. Effective stages retain the
+same origin representation for consumers. Reports reference execution specs;
+spec metadata schema 2 adds `configuration_origins` with supplying file/key
+paths and line/column (execution §2). Readers retain schema-1 support; the
+job-report envelope stays at schema 2. Status fingerprints and build-cache recipes use the
+effective inputs as before: changing only a site command changes them;
+identical effective commands can share cache entries. cpf ships no judge
+presets because judge compilers change; copy the judge's published flags.
 
 ## 7. Deadlines, limits, retention
 
@@ -1378,7 +1453,7 @@ resolved like the target's, with these differences:
 
 - **Built role**: the build stage is the language's build stage composed
   from §6.1 rows 1–3 only (no profile row 4, no problem row 5, no CLI row
-  6); `{sources}` / `{source}` expand to the role's captured sources
+  6), including the matched site language settings (§6.6); `{sources}` / `{source}` expand to the role's captured sources
   (§9.1.3), `{artifact}` / `{artifact_dir}` to the role build's fresh
   output root (storage contract §6.1), `{entry}` to the role's effective
   entry. A language without a build stage gives a build-free role (no

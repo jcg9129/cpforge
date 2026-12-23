@@ -14,6 +14,7 @@ pub(super) enum Surface {
     Http,
     Sites,
     Atcoder,
+    Site,
     Check,
     Scoring,
     Groups,
@@ -112,10 +113,35 @@ impl Validator<'_> {
         } else {
             Platform::Linux
         };
+        if matches!(surface, S::Sites) {
+            if key != "local" && !crate::names::SITES.contains(&key) {
+                let message = super::super::sites::unknown_name(
+                    "site",
+                    key,
+                    crate::names::SITES.iter().copied().chain(["local"]),
+                );
+                self.reject(n, message);
+            } else {
+                self.table(
+                    n,
+                    Context::Surface(if key == "atcoder" {
+                        S::Atcoder
+                    } else {
+                        S::Site
+                    }),
+                    active,
+                    overlaid,
+                );
+            }
+            return;
+        }
+        if matches!(surface, S::Atcoder | S::Site) && key == "languages" {
+            self.table(n, Context::SiteLanguages, active, overlaid);
+            return;
+        }
         let nested = match (surface, key) {
             (S::Archive, "profiles") => Some(S::ArchiveProfiles),
             (S::Archive, "quarantine") => Some(S::Quarantine),
-            (S::Sites, "atcoder") => Some(S::Atcoder),
             (S::SubmitStage, "version") => Some(S::Version),
             (S::Outputs, "submit") => Some(S::SubmitStage),
             (S::Check, "checker" | "validator") => Some(S::Role),

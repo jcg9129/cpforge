@@ -1,5 +1,6 @@
 use super::*;
 use crate::{jobs::engine as e, report as r, supervisor as p};
+use serde_json::json;
 use sha2::{Digest, Sha256};
 use std::ffi::{OsStr, OsString};
 use std::path::PathBuf;
@@ -689,6 +690,7 @@ fn spec_record_manifest_and_global_config_mapping() {
         events: false,
     };
     let spec = Spec {
+        configuration_origins: Vec::new(),
         stage_input: None,
         output_file: None,
         platform: "unix",
@@ -706,11 +708,55 @@ fn spec_record_manifest_and_global_config_mapping() {
         measure: vec![],
     };
     let encoded = encode_spec(&spec).unwrap();
-    assert!(encoded.starts_with(b"{\"schema\":1,\"platform\":\"unix\","));
+    assert!(encoded.starts_with(b"{\"schema\":2,\"platform\":\"unix\","));
+    let mut sourced_spec = spec.clone();
+    sourced_spec
+        .configuration_origins
+        .push(crate::config::Origin {
+            file: "user.toml".into(),
+            key_path: "sites.atcoder.languages.cpp.run.argv[0]".into(),
+            line: Some(7),
+            col: Some(1),
+            span: None,
+        });
+    let sourced = read::read_json(&encode_spec(&sourced_spec).unwrap()).unwrap();
+    assert_eq!(
+        sourced["configuration_origins"][0]["key"],
+        "sites.atcoder.languages.cpp.run.argv[0]"
+    );
+    assert_eq!(sourced["configuration_origins"][0]["line"], 7);
+    sourced_spec.configuration_origins[0].line = Some(0);
+    assert!(encode_spec(&sourced_spec).is_err());
     let value = read::read_json(&encoded).unwrap();
     assert!(value.get("document").is_none());
     assert_eq!(value["os"], std::env::consts::OS);
     assert_eq!(value["arch"], std::env::consts::ARCH);
+    assert_eq!(value["schema"], 2);
+    assert_eq!(value["configuration_origins"], json!([]));
+    // Provenance is metadata, outside the execution digest. Schema-1 specs
+    // retain their original framing and remain readable.
+    let mut current = value.clone();
+    current["platform"] = json!(if cfg!(windows) { "windows" } else { "unix" });
+    let digest = read::spec_digest(&current).unwrap();
+    current["configuration_origins"] = json!([{
+        "file": {"utf8":"user.toml"},
+        "key":"sites.atcoder.languages.cpp.run.argv[0]",
+        "line":7, "col":1
+    }]);
+    assert_eq!(read::spec_digest(&current).unwrap(), digest);
+    current["configuration_origins"][0]["line"] = json!(0);
+    assert!(read::spec_digest(&current).is_err());
+    current
+        .as_object_mut()
+        .unwrap()
+        .remove("configuration_origins");
+    assert!(read::spec_digest(&current).is_err());
+    current["schema"] = json!(1);
+    assert_eq!(read::spec_digest(&current).unwrap(), digest);
+    current["configuration_origins"] = json!([]);
+    assert!(read::spec_digest(&current).is_err());
+    current["schema"] = json!(3);
+    assert!(read::spec_digest(&current).is_err());
     assert_eq!(value["program"]["bytes_b64"], "YQo=");
     assert_eq!(value["stdout"]["budget"], u64::MAX.to_string());
     let summary = small_summary();
@@ -889,6 +935,7 @@ fn spec_and_record_size_limits_are_enforced() {
         events: false,
     };
     let mut spec = Spec {
+        configuration_origins: Vec::new(),
         stage_input: None,
         output_file: None,
         platform: "unix",

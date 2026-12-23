@@ -17,7 +17,9 @@
 //! inner-first, and merges in layer order. Parse files for that same platform:
 //! inactive paths deliberately have no platform-specific interpretation.
 //! `MergedConfig::language`, `Language::profile`, global stages and `problem`
-//! keep precedence rows separate. `check(&merged, &Selection)` composes all
+//! keep precedence rows separate. The current problem identity supplies
+//! `matched_site`; site language/profile stages follow their generic rows
+//! during target and role composition. `check(&merged, &Selection)` composes all
 //! languages/profiles, commands, named hook commands and the selected problem,
 //! then returns all phase-1/2 diagnostics and the inspectable universe. Defaults
 //! retain BuiltIn/Derived provenance; `ComposedStage::explicitly_set` distinguishes
@@ -90,6 +92,7 @@ mod judging;
 mod load;
 pub(crate) mod output_only;
 pub(crate) mod run_twice;
+mod sites;
 mod stages;
 mod stress;
 mod subtasks;
@@ -244,6 +247,8 @@ pub struct RawLayer {
     pub problem_stress: Option<Box<RawNode>>,
     pub problem_outputs: Option<Box<RawNode>>,
     pub problem_kind: Option<Box<RawNode>>,
+    /// Durable identity, retained even when the problem has no config table.
+    pub problem_identity: Option<Box<RawNode>>,
     pub diagnostics: Vec<Diagnostic>,
 }
 
@@ -397,3 +402,6 @@ mod judging_tests;
 
 #[cfg(test)]
 mod submit_tests;
+
+#[cfg(test)]
+mod site_tests;

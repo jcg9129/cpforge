@@ -4,7 +4,10 @@ The combined cache, file-set, shrinking, transcript-playback and two-pass
 amendment specifies release behavior; its fixture rows are requirements,
 not a claim of implementation.
 
-Status: job-report schema 2 (2026-12-18), retaining schema-1 readers.
+Status: job-report schema 2 (2026-12-18), retaining schema-1 readers. Execution
+spec metadata uses schema 2 (C45), retaining schema-1 readers and adding
+configuration-origin file/key/position evidence (execution contract §2).
+The job-report envelope is unchanged.
 Schema 1 includes every gate-2 addition (Appendix A); §4.17 lists the
 complete job-report schema-2 delta. Fetch uses schema 3 (C42, 2026-12-22),
 retaining schema-1/2 readers; status and ls use schema 2

@@ -247,7 +247,8 @@ limits = { cgroup_memory = "512MiB", cgroup_pids = 256, cpu_time = 2 } # Linux
 ```
 
 Global/language build and run stages can also declare `limits`; built judge
-roles inherit their language stages. `--deadline <duration>` overrides only
+roles inherit their language stages, including the problem’s matched site
+settings; see [per-site settings](contracts/config.md#66-per-site-settings). `--deadline <duration>` overrides only
 the solution run deadline, not builds or judges. Memory values accept positive
 integer bytes or integer size strings (`KiB`/`MiB`/`GiB`/`TiB`,
 `kB`/`MB`/`GB`/`TB`), rounded up to a page. `cpu_time` is integer seconds

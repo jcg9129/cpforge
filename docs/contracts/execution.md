@@ -153,6 +153,19 @@ length-prefixed, fields in declaration order. `spec.json` encodes native
 values as report contract §3.3 `ns`; `spec_digest` is unaffected (it is
 computed over this binary encoding). Each run's `spec.json` also records
 `os` and `arch` next to `platform`, using `std::env::consts::OS` and `ARCH`.
+Spec metadata schema 2 (C45) also records `configuration_origins`, a stable,
+deduplicated array of `{ file: ns, key: string, line: u32?, col: u32? }` for
+effective command, cwd, environment, deadline, caps and limit settings.
+The key is the original supplying configuration path, including a site,
+profile or platform branch. Positions are 1-based; generated defaults and
+CLI settings may have null positions. Source spans and values are omitted.
+These origins are inspection evidence and do not enter the binary execution
+digest, status fingerprints or build-cache keys. Writers emit spec schema 2;
+readers accept legacy schema 1 without this member and schema 2 with it.
+Future spec versions remain protected from pruning. Run records remain
+schema 1 and the job-report envelope remains schema 2; reports reference the
+spec through their existing execution artifact reference.
+
 These identify the host of the selected solution run for preserved transcript
 playback (C §9.6), including portable programs. The binary digest appends
 these two strings, in `os`, `arch` order, after all execution fields, each

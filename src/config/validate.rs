@@ -17,6 +17,10 @@ enum Context {
     Problem,
     Languages,
     Language,
+    SiteLanguages,
+    SiteLanguage,
+    SiteProfiles,
+    SiteProfile,
     Profiles,
     Profile,
     Commands,
@@ -145,11 +149,13 @@ impl<'a> Validator<'a> {
             }
         }
         for (key, field) in t.iter_mut() {
-            let site = matches!(ctx, Context::Language | Context::Profile)
-                || matches!(
-                    ctx,
-                    Context::Stage { overlays: true, .. } | Context::Surface(Surface::SubmitStage)
-                );
+            let site = matches!(
+                ctx,
+                Context::Language | Context::Profile | Context::SiteLanguage | Context::SiteProfile
+            ) || matches!(
+                ctx,
+                Context::Stage { overlays: true, .. } | Context::Surface(Surface::SubmitStage)
+            );
             if syntax::overlay(key)
                 && (site || (overlaid && !matches!(ctx, Context::Env | Context::Commands)))
             {
@@ -273,13 +279,15 @@ impl<'a> Validator<'a> {
                     _ => self.unknown(n),
                 }
             }
-            Context::Languages | Context::Profiles | Context::Commands => {
+            Context::Languages | Context::Profiles | Context::Commands | Context::SiteLanguages | Context::SiteProfiles => {
                 let reserved = !matches!(ctx, Context::Commands);
                 if !syntax::name_valid(key, reserved) {
                     self.error(n, "invalid configuration name (expected a letter followed by ASCII letters, digits, - or _) or reserved overlay name");
                 }
                 let next = match ctx {
                     Context::Languages => Context::Language,
+                    Context::SiteLanguages => Context::SiteLanguage,
+                    Context::SiteProfiles => Context::SiteProfile,
                     Context::Profiles => Context::Profile,
                     _ => Context::Stage {
                         command: true,
@@ -289,13 +297,13 @@ impl<'a> Validator<'a> {
                 };
                 self.table(n, next, active, overlaid);
             }
-            Context::Language | Context::Profile => match key {
+            Context::Language | Context::Profile | Context::SiteLanguage | Context::SiteProfile => match key {
                 "build" if matches!(n.value, RawValue::Boolean(false)) => {}
                 "build" | "run" => self.table(
                     n,
                     Context::Stage {
                         command: false,
-                        overlays: matches!(ctx, Context::Language),
+                        overlays: matches!(ctx, Context::Language | Context::SiteLanguage),
                         policy: false,
                     },
                     active,
@@ -316,6 +324,9 @@ impl<'a> Validator<'a> {
                 }
                 "template" if matches!(ctx, Context::Language) => {
                     self.table(n, Context::Template, active, overlaid)
+                }
+                "profiles" if matches!(ctx, Context::SiteLanguage) => {
+                    self.table(n, Context::SiteProfiles, active, overlaid)
                 }
                 "profiles" if matches!(ctx, Context::Language) => {
                     self.table(n, Context::Profiles, active, overlaid)

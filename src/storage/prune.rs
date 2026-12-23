@@ -402,7 +402,10 @@ fn metadata_schema(guard: &WorkspaceGuard<'_>, path: &Path) -> Result<Option<u64
                 Err(_) => return Ok(None),
             };
             // JSON document versions are independent of job.toml.
-            let supported = if path.file_name().is_some_and(|n| n == "report.json") {
+            let supported = if path
+                .file_name()
+                .is_some_and(|n| n == "report.json" || n == "spec.json")
+            {
                 2
             } else {
                 1

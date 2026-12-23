@@ -41,6 +41,7 @@ impl ExecutionSpec {
             });
         }
         wire::Spec {
+            configuration_origins: self.resolved.plan.configuration_origins(),
             stage_input: self.stage_input.clone(),
             output_file: self.output_file.clone(),
             platform: super::super::persist::platform(),

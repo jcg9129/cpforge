@@ -10,11 +10,11 @@ use std::time::Duration;
 
 // Spec and record files are E §2/§6 metadata, not report §3 documents:
 // neither has a document kind in the report contract's schema-1 inventory.
-fn metadata(platform: &str, mut fields: Vec<(&'static str, Value)>) -> Result<Value> {
+fn metadata(schema: u32, platform: &str, mut fields: Vec<(&'static str, Value)>) -> Result<Value> {
     if !matches!(platform, "unix" | "windows") {
         return Err(Error("invalid platform"));
     }
-    let mut members = vec![("schema", n(1)), ("platform", s(platform))];
+    let mut members = vec![("schema", n(schema)), ("platform", s(platform))];
     members.append(&mut fields);
     Ok(Value::Object(members))
 }
@@ -29,6 +29,7 @@ pub enum SpecStdin {
 }
 #[derive(Clone, Debug)]
 pub struct Spec {
+    pub configuration_origins: Vec<crate::config::Origin>,
     pub stage_input: Option<p::StagedInput>,
     pub output_file: Option<p::OutputFileSpec>,
     pub platform: &'static str,
@@ -81,12 +82,55 @@ pub fn encode_spec(v: &Spec) -> Result<Vec<u8>> {
     if v.wall_deadline.is_zero() {
         return Err(Error("spec deadline must be positive"));
     }
+    if v.configuration_origins
+        .iter()
+        .flat_map(|origin| [origin.line, origin.col])
+        .flatten()
+        .any(|position| position == 0 || u32::try_from(position).is_err())
+    {
+        return Err(Error("invalid configuration origin position"));
+    }
     bounded(
         &metadata(
+            2,
             v.platform,
             vec![
                 ("os", s(std::env::consts::OS)),
                 ("arch", s(std::env::consts::ARCH)),
+                (
+                    "configuration_origins",
+                    Value::Array(
+                        v.configuration_origins
+                            .iter()
+                            .map(|origin| {
+                                obj([
+                                    ("file", ns(&native_bytes(origin.file.as_os_str()))),
+                                    ("key", s(&origin.key_path)),
+                                    (
+                                        "line",
+                                        origin
+                                            .line
+                                            .map(|line| {
+                                                n(u32::try_from(line)
+                                                    .expect("validated origin line"))
+                                            })
+                                            .unwrap_or(Value::Null),
+                                    ),
+                                    (
+                                        "col",
+                                        origin
+                                            .col
+                                            .map(|col| {
+                                                n(u32::try_from(col)
+                                                    .expect("validated origin column"))
+                                            })
+                                            .unwrap_or(Value::Null),
+                                    ),
+                                ])
+                            })
+                            .collect(),
+                    ),
+                ),
                 ("stage", stage(v.stage)),
                 ("program", ns(&native_bytes(v.program.as_os_str()))),
                 ("args", array(&v.args, |v| ns(&native_bytes(v)))),
@@ -336,6 +380,7 @@ pub fn encode_record(v: &Record<'_>) -> Result<Vec<u8>> {
     };
     bounded(
         &metadata(
+            1,
             v.platform,
             vec![
                 ("spec", spec),

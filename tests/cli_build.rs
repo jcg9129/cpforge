@@ -572,6 +572,70 @@ mod execution {
     }
 
     #[test]
+    fn site_commands_change_cache_keys_and_persist_effective_specs() {
+        let w = Workspace::new(Some("cpp"));
+        let compiler = if cfg!(target_os = "macos") {
+            "g++-14"
+        } else {
+            "g++"
+        };
+        let mut keys = Vec::new();
+        for flag in ["-DCPF_SITE=1", "-DCPF_SITE=2", "-DCPF_SITE=1"] {
+            w.write("cpforge.toml", &format!(
+                "schema=1\n[sites.local.languages.cpp.build]\nargv=['{compiler}','-std=gnu++23','{flag}','{{sources}}','-o','{{artifact}}']\n"
+            ));
+            let output = w.run(&["build", "--cache", "--json"]);
+            status(&output, 0);
+            let report = document(&output);
+            let key = report["build"]["cache"]["key"].as_str().unwrap().to_owned();
+            if keys.is_empty() || flag.ends_with('2') {
+                assert_eq!(report["build"]["cache"]["hit"], false);
+                let job = w
+                    .path(".cpforge/runs")
+                    .join(report["job"]["id"].as_str().unwrap());
+                let spec: Value =
+                    serde_json::from_slice(&fs::read(job.join("r00000/spec.json")).unwrap())
+                        .unwrap();
+                assert_eq!(spec["schema"], 2);
+                assert!(
+                    spec["configuration_origins"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .any(|origin| {
+                            origin["key"].as_str().is_some_and(|key| {
+                                key.starts_with("sites.local.languages.cpp.build.argv")
+                            })
+                        }),
+                    "{spec}"
+                );
+                assert!(
+                    spec["args"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .any(|arg| arg["utf8"] == flag),
+                    "{spec}"
+                );
+            } else {
+                assert_eq!(report["build"]["cache"]["hit"], true);
+            }
+            keys.push(key);
+        }
+        assert_ne!(keys[0], keys[1]);
+        assert_eq!(keys[0], keys[2]);
+        // Equal effective commands share a cache entry across contribution paths.
+        w.write("cpforge.toml", &format!(
+            "schema=1\n[languages.cpp.build]\nargv=['{compiler}','-std=gnu++23','-DCPF_SITE=1','{{sources}}','-o','{{artifact}}']\n"
+        ));
+        let output = w.run(&["build", "--cache", "--json"]);
+        status(&output, 0);
+        let report = document(&output);
+        assert_eq!(report["build"]["cache"]["key"], keys[0]);
+        assert_eq!(report["build"]["cache"]["hit"], true);
+    }
+
+    #[test]
     fn actual_copy_bytes_leave_persistence_headroom_on_miss_and_hit() {
         let w = Workspace::new(Some("cpp"));
         w.write(

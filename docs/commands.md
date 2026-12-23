@@ -65,7 +65,8 @@ entries in the other layout remain findings.
 `add` creates `problems/<name>` (flat) or `problems/local/<name>` (site)
 with identity `local:<name>`. Local problem and contest names allow at most
 60 bytes in site layout and 64 bytes in flat layout. `--language` records the
-language and selects its configured template. Omitted language uses the
+language and selects its configured template. Build/run stages may vary by
+the problem identity’s site; see [per-site settings](contracts/config.md#66-per-site-settings). Omitted language uses the
 effective default when available; a source is created only with a template.
 `--contest` also registers contest membership; `--label` requires it and
 otherwise no label is recorded. `current` prints the selected identity,

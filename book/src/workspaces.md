@@ -67,3 +67,58 @@ Then `add --language cpp` copies your template to the configured source
 path. Named language profiles let you choose build variants with `--profile`.
 See the [language and template rules](https://github.com/jcg9129/cpforge/blob/main/docs/contracts/config.md#6-languages-and-targets).
 Next, [fetch problems](fetching.md) or [register tests](testing.md).
+
+## Build like your judge
+
+Put judge-specific flags in your **user configuration** (the same file where
+you set `default_language`). These examples use `g++`; choose the compiler
+and flags that your judge currently publishes:
+
+```toml
+[sites.codeforces.languages.cpp.build]
+argv = ["g++", "-std=gnu++23", "-O2", "-DONLINE_JUDGE", "{sources}", "-o", "{artifact}"]
+
+[sites.atcoder.languages.cpp.build]
+argv = ["g++", "-std=gnu++20", "-O2", "-DATCODER", "{sources}", "-o", "{artifact}"]
+
+[sites.codeforces.languages.cpp.profiles.debug.build]
+argv = ["g++", "-std=gnu++23", "-g", "-DONLINE_JUDGE", "-D_GLIBCXX_ASSERTIONS", "{sources}", "-o", "{artifact}"]
+```
+
+cpf ships no judge presets because judges change compilers. Copy the judge's
+published flags, including any required library include paths. These portable
+examples demonstrate the configuration; check your judge's current settings.
+
+A problem with identity `codeforces:1950A` automatically uses the Codeforces
+build, and `atcoder:abc086_a` uses AtCoder's. Local problems match `local`.
+Fetching a placeholder keeps its identity and site. A contest resolves each
+member's configuration independently. No per-problem table or site flag is needed.
+
+Inspect the selected problem to see the effective command and its origin
+(the captures below filter that output to the matched site and build argv):
+
+```sh
+cpf --problem codeforces:1950A config show --origin
+cpf --problem atcoder:abc086_a config show --origin
+cpf --problem codeforces:1950A config show --origin --profile debug
+```
+
+![Codeforces build and its configuration origin](images/generated/site-codeforces.svg)
+
+![AtCoder build and its configuration origin](images/generated/site-atcoder.svg)
+
+![Codeforces debug profile and its configuration origin](images/generated/site-debug.svg)
+
+Look for `matched_site = "codeforces"` (or `"atcoder"`) and the build's
+`sites.codeforces.languages.cpp.build.argv` origin. With `--profile debug`,
+the origin names `sites.codeforces.languages.cpp.profiles.debug.build.argv`.
+A generic profile command replaces the site's base command; define a site
+profile when that profile also needs judge flags.
+
+Within the language row, user generic settings are followed by workspace
+generic settings, user site settings, then workspace site settings. The
+profile row uses the same order. A workspace site table can override your
+user site table. Platform overlays work as usual within each contribution.
+Only build/run stages and their profiles belong under site languages;
+sources, templates and submission settings stay in the generic language table.
+C++ checker and other role programs use the problem's site build too.

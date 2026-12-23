@@ -737,3 +737,50 @@ fn doctor_reports_tool_owned_layout_without_a_configuration_key() {
     f.write("cpforge.toml", "[workspace]\nlayout='site'\n");
     f.run(&["config", "check"], 7);
 }
+
+#[test]
+fn show_matched_site_and_site_profile_origins() {
+    let f = Fixture::new(true);
+    f.problem("A", "language='cpp'");
+    f.write("user/cpforge/config.toml", "schema=1\n[sites.local.languages.cpp.build]\nargv=['site-compiler']\n[sites.local.languages.cpp.profiles.site_debug.build]\nargv=['site-debug-compiler']\n");
+    let output = f.run(
+        &[
+            "--problem",
+            "A",
+            "config",
+            "show",
+            "--origin",
+            "--profile",
+            "site_debug",
+            "--json",
+        ],
+        0,
+    );
+    let doc = json(&output);
+    assert_eq!(doc["config"]["matched_site"], "local");
+    assert_eq!(
+        doc["config"]["target"]["build"]["argv"][0]["utf8"],
+        "site-debug-compiler"
+    );
+    assert_eq!(
+        doc["config"]["languages"]["cpp"]["profiles"]["site_debug"]["build"]["argv"][0]["utf8"],
+        "site-debug-compiler"
+    );
+    let human = text(&f.run(
+        &[
+            "--problem",
+            "A",
+            "config",
+            "show",
+            "--origin",
+            "--profile",
+            "site_debug",
+        ],
+        0,
+    ));
+    assert!(human.contains("matched_site = \"local\""), "{human}");
+    assert!(
+        human.contains("sites.local.languages.cpp.profiles.site_debug.build.argv"),
+        "{human}"
+    );
+}

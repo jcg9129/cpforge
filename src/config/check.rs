@@ -180,8 +180,12 @@ impl Validator<'_> {
                         return false;
                     };
                     let reset_blocks = stage.kind == StageKind::Build
-                        && input.first().is_some_and(|s| s == "languages")
-                        && higher.first().is_some_and(|s| s == "languages")
+                        && input
+                            .first()
+                            .is_some_and(|s| s == "languages" || s == "sites")
+                        && higher
+                            .first()
+                            .is_some_and(|s| s == "languages" || s == "sites")
                         && row.reset_occurred
                         && (j > i
                             || row.events.iter().any(|event| {
@@ -729,15 +733,53 @@ pub fn check(merged: &MergedConfig, selection: &Selection) -> CheckReport {
     };
     super::output_only::validate(&mut validator);
     universe.stress = super::stress::validate(&mut validator, selection, universe.check.as_deref());
+    if let Some(sites) = merged.at(&["sites"]).and_then(EffectiveNode::table) {
+        for (site, node) in sites {
+            if let Some(languages) = node.get("languages").and_then(EffectiveNode::table) {
+                for (name, node) in languages {
+                    if merged.language(name).is_none()
+                        && !validator.unknown_definitions()
+                        && !marked(merged, &[path(&["sites", site, "languages", name])])
+                    {
+                        validator.error(
+                            node.origin.clone(),
+                            super::sites::unknown_name(
+                                "language",
+                                name,
+                                merged
+                                    .languages()
+                                    .into_iter()
+                                    .flat_map(|languages| languages.keys().map(String::as_str)),
+                            ),
+                            None,
+                        );
+                    }
+                    // Unselected site settings must also pass phase 2. Compose
+                    // against the same effective language definitions and rows.
+                    if merged.language(name).is_some()
+                        && merged.matched_site.as_ref().and_then(EffectiveNode::string)
+                            != Some(site.as_str())
+                    {
+                        let mut site_config = merged.clone();
+                        let mut matched = node.clone();
+                        matched.value =
+                            EffectiveValue::Scalar(super::RawValue::String(site.clone()));
+                        site_config.matched_site = Some(matched);
+                        for profile in std::iter::once(None)
+                            .chain(site_config.profile_names(name).into_iter().map(Some))
+                        {
+                            validator.target(&stages::target(&site_config, name, profile, None));
+                        }
+                    }
+                }
+            }
+        }
+    }
     if let Some(languages) = merged.languages() {
         for name in languages.keys() {
-            let language = merged.language(name).expect("language map member");
-            for profile in std::iter::once(None).chain(
-                language
-                    .profiles()
-                    .into_iter()
-                    .flat_map(|p| p.keys().map(|p| Some(p.as_str()))),
-            ) {
+            for profile in
+                std::iter::once(None).chain(merged.profile_names(name).into_iter().map(Some))
+            {
                 let target = stages::target(merged, name, profile, None);
                 validator.target(&target);
                 universe
@@ -826,7 +868,7 @@ pub fn check(merged: &MergedConfig, selection: &Selection) -> CheckReport {
     if let Some(name) = selected_language {
         if let Some(language) = merged.language(name) {
             if let Some(profile) = &selection.profile {
-                if language.profile(profile).is_none()
+                if !merged.profile_names(name).contains(profile.as_str())
                     && !marked(merged, &language_inputs)
                     && !validator.unknown_definitions()
                     && !marked(merged, &[path(&["languages", name, "profiles", profile])])
@@ -898,12 +940,9 @@ pub fn check(merged: &MergedConfig, selection: &Selection) -> CheckReport {
             // A check covers every profile, composed for this problem. The
             // language-only universe above intentionally excludes config.run.
             if selection.operation == Operation::Check {
-                let language = merged
-                    .language(&target.language)
-                    .expect("selected language");
-                for profile in language.profiles().into_iter().flat_map(|p| p.keys()) {
+                for profile in merged.profile_names(&target.language) {
                     let mut profile_selection = selection.clone();
-                    profile_selection.profile = Some(profile.clone());
+                    profile_selection.profile = Some(profile.to_owned());
                     let target = stages::target(
                         merged,
                         &target.language,

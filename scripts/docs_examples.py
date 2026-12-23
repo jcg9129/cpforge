@@ -196,3 +196,15 @@ kind = "checker"
 checker = { sources = ["checker.cpp"], language = "cpp", profile = "testlib" }
 validator = { sources = ["validator.cpp"], language = "cpp", profile = "simple" }
 '''
+
+
+# Portable examples; users copy their judge's current published compiler flags.
+SITE_CONFIG = '''[sites.codeforces.languages.cpp.build]
+argv = ["g++", "-std=gnu++23", "-O2", "-DONLINE_JUDGE", "{sources}", "-o", "{artifact}"]
+
+[sites.atcoder.languages.cpp.build]
+argv = ["g++", "-std=gnu++20", "-O2", "-DATCODER", "{sources}", "-o", "{artifact}"]
+
+[sites.codeforces.languages.cpp.profiles.debug.build]
+argv = ["g++", "-std=gnu++23", "-g", "-DONLINE_JUDGE", "-D_GLIBCXX_ASSERTIONS", "{sources}", "-o", "{artifact}"]
+'''

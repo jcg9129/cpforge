@@ -432,6 +432,7 @@ mod tests {
                 events: false,
             };
             let spec = wire::Spec {
+                configuration_origins: Vec::new(),
                 stage_input: None,
                 output_file: None,
                 platform: if cfg!(windows) { "windows" } else { "unix" },

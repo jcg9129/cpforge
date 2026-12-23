@@ -180,3 +180,11 @@ Main pushes deploy to https://jcg9129.github.io/cpforge/ after all checks pass.
 Pull requests, g2 branches and manual dispatches build and check only. Fork
 pull requests need no write permissions. No change to the main CI lanes is
 required.
+
+
+C45 adds `site-codeforces`, `site-atcoder` and `site-debug`. Their `sites`
+recipe creates real placeholders with offline fetch and explicit
+`--create-on-failure`, then inspects the user site settings without running
+a compiler. The `sed` filter retains the matched site, effective
+build argv and each argument's origin. Generate and review these SVGs in CI
+under the same no-local-cpf constraint as the first branch run above.

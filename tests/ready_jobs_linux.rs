@@ -309,7 +309,7 @@ fn managed_two_test_job_persists_reports_and_capture_files() {
         for run in ["r00000", "r00001", "r00002"] {
             let spec = fs::read(dir.join(run).join("spec.json")).unwrap();
             let record = fs::read(dir.join(run).join("record.json")).unwrap();
-            assert_eq!(wire::read::read_json(&spec).unwrap()["schema"], 1);
+            assert_eq!(wire::read::read_json(&spec).unwrap()["schema"], 2);
             assert_eq!(wire::read::read_json(&record).unwrap()["schema"], 1);
             assert!(dir.join(run).join("out/stdout").is_file());
             assert!(dir.join(run).join("out/stderr").is_file());

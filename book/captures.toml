@@ -494,3 +494,30 @@ setup = "interactive-adaptive-bad"
 cwd = "."
 command = "cpf test --case adaptive"
 exit = 1
+
+[[capture]]
+id = "site-codeforces"
+columns = 110
+lines = 30
+setup = "sites"
+cwd = "."
+command = "cpf --problem codeforces:1950A config show --origin > site-config.txt && sed -n '/^matched_site =/p; /^target.build.argv =/p; /^# target.build.argv/p' site-config.txt"
+metrics = false
+
+[[capture]]
+id = "site-atcoder"
+columns = 110
+lines = 30
+setup = "sites"
+cwd = "."
+command = "cpf --problem atcoder:abc086_a config show --origin > site-config.txt && sed -n '/^matched_site =/p; /^target.build.argv =/p; /^# target.build.argv/p' site-config.txt"
+metrics = false
+
+[[capture]]
+id = "site-debug"
+columns = 110
+lines = 30
+setup = "sites"
+cwd = "."
+command = "cpf --problem codeforces:1950A config show --origin --profile debug > site-config.txt && sed -n '/^matched_site =/p; /^target.build.argv =/p; /^# target.build.argv/p' site-config.txt"
+metrics = false

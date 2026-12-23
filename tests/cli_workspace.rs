@@ -84,7 +84,10 @@ impl Workspace {
         self.write(&["problems", name, "tests.toml"], "schema = 1\n[[test]]\nid = 'one'\ninput = 'tests/one.in'\norigin = 'custom'\nenabled = true\n");
     }
     fn fact(&self) {
-        let dir = self.path(&["problems", "A"]);
+        self.fact_for("A");
+    }
+    fn fact_for(&self, name: &str) {
+        let dir = self.path(&["problems", name]);
         let target = load_config(&ConfigRequest {
             environment: Environment {
                 home: Some(self.path(&["user"])),
@@ -130,7 +133,7 @@ impl Workspace {
             capture_check: CaptureCheck::Checked,
         };
         self.write(
-            &[".cpforge", "facts", "A", "solution.toml"],
+            &[".cpforge", "facts", name, "solution.toml"],
             record.encode(),
         );
     }
@@ -2272,5 +2275,68 @@ fn fsck_never_traverses_junctions_in_reserved_trees_in_either_mode() {
         assert!(String::from_utf8_lossy(&output.stderr).contains("link cannot be probed"));
         assert!(!workspace.path(&[".cpforge", "job-seq"]).exists());
         assert_eq!(fs::read(outside.join("sentinel")).unwrap(), b"protected");
+    }
+}
+
+#[test]
+fn status_fingerprints_changes_in_site_configuration() {
+    let workspace = Workspace::new();
+    let python = if cfg!(windows) { "python" } else { "python3" };
+    workspace.fact();
+    assert_eq!(comparison(&workspace.status()), "unchanged");
+    workspace.write(
+        &["cpforge.toml"],
+        format!("schema=1\ndefault_language='python'\n[sites.local.languages.python.run]\nargv=['{python}','-B','-u','{{source}}']\n"),
+    );
+    assert_eq!(comparison(&workspace.status()), "source_changed");
+    workspace.write(
+        &["cpforge.toml"],
+        format!("schema=1\ndefault_language='python'\n[sites.local.languages.python.run]\nargv=['{python}','-B','{{source}}']\n"),
+    );
+    // Moving an identical command to a site table does not change inputs.
+    assert_eq!(comparison(&workspace.status()), "unchanged");
+}
+
+#[test]
+fn mixed_site_contest_and_bulk_status_resolve_each_member_independently() {
+    let workspace = Workspace::new();
+    let remote = cpforge::names::ProblemIdentity::parse("cses:1068").unwrap();
+    let name = remote.name().as_str();
+    workspace.problem(name);
+    workspace.write(
+        &["problems", name, "problem.toml"],
+        "schema=1\n[problem]\nid='cses:1068'\n",
+    );
+    workspace.write(
+        &["contests", "mixed", "contest.toml"],
+        "schema=1\n[[problem]]\nid='cses:1068'\n[[problem]]\nid='local:A'\n",
+    );
+    let settings = |local, cses| {
+        format!(
+            "schema=1\ndefault_language='python'\n[sites.local.languages.python.run]\nenv={{JUDGE_VARIANT='{local}'}}\n[sites.cses.languages.python.run]\nenv={{JUDGE_VARIANT='{cses}'}}\n"
+        )
+    };
+    workspace.write(&["cpforge.toml"], settings(1, 1));
+    workspace.fact();
+    workspace.fact_for(name);
+    for (local, cses) in [(2, 1), (1, 2)] {
+        workspace.write(&["cpforge.toml"], settings(local, cses));
+        for selection in ["contest:mixed", "--all"] {
+            let output = workspace.ok(&["status", selection, "--json"]);
+            let doc: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+            let problems = doc["problems"].as_array().unwrap();
+            assert_eq!(problems.len(), 2);
+            for (identity, changed) in [("local:A", local == 2), ("cses:1068", cses == 2)] {
+                let problem = problems.iter().find(|p| p["problem"] == identity).unwrap();
+                assert_eq!(
+                    problem["targets"][0]["comparison"],
+                    if changed {
+                        "source_changed"
+                    } else {
+                        "unchanged"
+                    }
+                );
+            }
+        }
     }
 }
