@@ -251,8 +251,8 @@ pub enum Command {
     },
     /// Change the saved problem selection.
     Switch {
-        /// Existing problem name, identity, or <contest>/<label> reference.
-        reference: String,
+        /// Existing name, identity, key, URL, short name, . or <contest>/<label>; omit for a picker.
+        reference: Option<String>,
     },
     /// Open the selected problem's solution files in your editor.
     Edit {
@@ -417,7 +417,7 @@ pub struct FetchArgs {
     #[arg(hide = true, value_name = "EXTRA-TARGET")]
     pub extra_references: Vec<String>,
     /// Show fetch history without locking or networking
-    #[arg(long, conflicts_with_all = ["only", "all_in_section", "disable_removed", "offline", "json", "create_on_failure", "from_html"])]
+    #[arg(long, conflicts_with_all = ["only", "all_in_section", "disable_removed", "offline", "json", "create_on_failure", "from_html", "switch", "no_switch"])]
     pub history: bool,
     /// Select a contest label or CSES task number (repeatable)
     #[arg(long, value_name = "LABEL-OR-NUMBER")]
@@ -437,6 +437,12 @@ pub struct FetchArgs {
     /// Parse a page saved in your browser with Save as → Web page, HTML only; use - for stdin.
     #[arg(long, value_name = "PATH", conflicts_with_all = ["history", "only", "all_in_section", "create_on_failure"])]
     pub from_html: Option<PathBuf>,
+    /// Select the fetched problem (requires exactly one selected member).
+    #[arg(long, conflicts_with = "no_switch")]
+    pub switch: bool,
+    /// Override fetch.switch for this invocation.
+    #[arg(long)]
+    pub no_switch: bool,
     /// Write the fetch document to stdout
     #[arg(long)]
     pub json: bool,

@@ -90,6 +90,7 @@ and the problem record, not to configuration.
 | `sites.<site>.languages.<l>.build`, `.run` | stage table (`build = false` allowed) | 1, 2 | §6.6; stages only, same overlay sites as their generic counterparts |
 | `sites.<site>.languages.<l>.profiles.<p>.build`, `.run` | stage table (`build = false` allowed) | 1, 2 | §6.6; selected profile, same overlay sites as generic profiles |
 | `sites.atcoder.language` | `"en"` or `"ja"` | 1, 2 | default `"en"`; sites contract §8.4 |
+| `fetch.switch` | boolean | 1, 2 | default `false`; select a usable single-member fetch through `switch`; `--no-switch` overrides it; rejected in problem layers |
 | `http.offline` | boolean | 1, 2 | default `false`; `--offline` sets it for one invocation; sites contract §6 |
 | `http.cache_dir` | absolute path string | 1 | permit directory base (sites contract §4.1); `CPF_CACHE_DIR` wins. Not layer 2: a workspace value would split the per-host permit between workspaces |
 | `hooks.on_switch`, `hooks.after_test` | array of command names | 1, 2 | §8.3 |

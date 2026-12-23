@@ -1388,3 +1388,147 @@ fn label_references_report_invalid_member_problems_and_preserve_the_workspace() 
 
 #[path = "cli_selection/active.rs"]
 mod active;
+
+fn remote(workspace: &Workspace, identity: &str, title: &str) {
+    let identity = cpforge::names::ProblemIdentity::parse(identity).unwrap();
+    let name = identity.name().as_str();
+    fs::create_dir_all(workspace.path(format!("problems/{name}"))).unwrap();
+    workspace.metadata(
+        name,
+        &format!("schema=1\n[problem]\nid='{identity}'\ntitle='{title}'\n"),
+    );
+}
+
+#[test]
+fn urls_use_pure_site_resolution_and_require_an_existing_problem() {
+    let workspace = Workspace::new();
+    for (url, id) in [
+        (
+            "https://atcoder.jp/contests/abc086/tasks/abc086_a",
+            "atcoder:abc086_a",
+        ),
+        ("http://cses.fi/problemset/task/1068/", "cses:1068"),
+        (
+            "https://codeforces.com/contest/1950/problem/A",
+            "codeforces:1950-a",
+        ),
+        (
+            "https://acm.timus.ru/problem.aspx?num=1000&space=1&locale=en",
+            "timus:1000",
+        ),
+        (
+            "https://acm.hdu.edu.cn/showproblem.php?pid=1000",
+            "hdu:1000",
+        ),
+    ] {
+        let error = selection::lookup(&workspace.0, url)
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains(id), "{error}");
+        assert!(error.contains(&format!("cpf fetch {url}")), "{error}");
+        remote(&workspace, id, "Example");
+        assert_eq!(
+            selection::lookup(&workspace.0, url)
+                .unwrap()
+                .identity
+                .to_string(),
+            id
+        );
+        let output = workspace.run("", &["switch", url]);
+        assert_eq!(output.status.code(), Some(0), "{output:?}");
+        assert_eq!(output.stdout, format!("{id}\n").as_bytes());
+        let output = workspace.run("", &["current", "--problem", url]);
+        assert_eq!(output.status.code(), Some(0), "{output:?}");
+        assert_eq!(output.stdout, format!("{id}\n").as_bytes());
+    }
+    for url in [
+        "https://example.com/problem/1068",
+        "https://atcoder.jp/users/tourist",
+        "https://acm.hdu.edu.cn/",
+    ] {
+        failure(&workspace.run("", &["switch", url]), 8, &[url, "not found"]);
+    }
+    let contest = "https://atcoder.jp/contests/abc086";
+    failure(
+        &workspace.run("", &["switch", contest]),
+        8,
+        &["contest URL", "problem"],
+    );
+    fs::create_dir_all(workspace.path("contests/atcoder-abc086")).unwrap();
+    fs::write(
+        workspace.path("contests/atcoder-abc086/contest.toml"),
+        "schema=1\n[contest]\nid='atcoder:abc086'\n[[problem]]\nid='atcoder:abc086_a'\nlabel='A'\n",
+    )
+    .unwrap();
+    let output = workspace.run("", &["status", contest]);
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+    assert!(String::from_utf8_lossy(&output.stdout).contains("atcoder:abc086_a"));
+}
+
+#[test]
+fn short_names_are_whole_native_ids_with_existing_forms_first() {
+    let workspace = Workspace::new();
+    remote(&workspace, "atcoder:abc086_a", "Product");
+    remote(&workspace, "codeforces:1950-a", "Stair Peak or Neither");
+    for reference in ["abc086_a", "ABC086_A", "1950-a"] {
+        let output = workspace.run("", &["switch", reference]);
+        assert_eq!(output.status.code(), Some(0), "{output:?}");
+    }
+    for reference in ["abc086", "086_a", "1950", "950-a"] {
+        failure(
+            &workspace.run("", &["switch", reference]),
+            8,
+            &["not found"],
+        );
+    }
+    remote(&workspace, "cses:1068", "Weird Algorithm");
+    remote(&workspace, "timus:1068", "Sum");
+    for args in [
+        vec!["switch", "1068"],
+        vec!["current", "--problem", "1068"],
+        vec!["config", "show", "--problem", "1068"],
+    ] {
+        failure(
+            &workspace.run("", &args),
+            2,
+            &[
+                "1068 matches cses:1068 (Weird Algorithm), timus:1068 (Sum); use one of these identities",
+            ],
+        );
+    }
+    workspace.problem("1068");
+    selected(&workspace.run("", &["switch", "1068"]), "1068");
+    // An exact native match wins before folded matches from other sites.
+    remote(&workspace, "spoj:TEST", "Life the Universe and Everything");
+    remote(&workspace, "kattis:test", "Test");
+    assert_eq!(
+        selection::lookup(&workspace.0, "TEST")
+            .unwrap()
+            .identity
+            .to_string(),
+        "spoj:TEST"
+    );
+    failure(
+        &workspace.run("", &["switch", "Test"]),
+        2,
+        &["kattis:test (Test), spoj:TEST (Life the Universe and Everything)"],
+    );
+}
+
+#[test]
+fn switch_picker_requires_terminals_before_workspace_lookup() {
+    let workspace = Workspace::new();
+    workspace.problem("sum");
+    workspace.saved("sum");
+    let before = fs::read(workspace.path(".cpforge/state.toml")).unwrap();
+    let output = workspace.run("", &["switch"]);
+    assert_eq!(output.status.code(), Some(2), "{output:?}");
+    assert!(
+        String::from_utf8_lossy(&output.stderr).contains("cpf switch needs a problem reference")
+    );
+    assert!(output.stdout.is_empty());
+    assert_eq!(
+        before,
+        fs::read(workspace.path(".cpforge/state.toml")).unwrap()
+    );
+}

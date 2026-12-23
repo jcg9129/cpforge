@@ -1034,7 +1034,30 @@ lookup:
   ambiguous label is that error. A label never falls back to a problem
   name or to another contest.
 
-Every failure (an unknown contest, a contest entry or `contest.toml` that
+Additional reference forms share the same existing-entry lookup:
+
+- **http(s) URL**: resolve with the site's pure `resolve(url)` (§8.1 of the
+  sites contract), then look up its derived identity. This performs no request
+  and creates nothing. Contest URLs select existing contests only where a
+  contest reference is accepted; a problem-only command refuses a contest URL.
+  Unsupported URLs or recognised sites without a problem form use the existing
+  not-found refusal. A missing supported problem names the derived identity and
+  adds `cpf fetch <url>` as a hint. `fetch <url>` retains its fetching meaning.
+- **short name**: a bare reference that has not matched an existing local name
+  or durable key, and is neither an identity, `.`, nor contest/label, matches the
+  whole native id after `site:` across valid workspace problems. Try exact
+  spelling first; only if there are no exact matches try case-insensitively.
+  One match resolves through its identity; several refuse with **usage exit 2**,
+  listing every identity and title sorted by identity, then
+  `use one of these identities`. No prefix or substring matching.
+
+Precedence is: `.` (invocation selection); URL; explicit identity or
+contest/label; existing local name or key; exact native id; case-insensitive
+native id. Existing lookup refusals (including collisions and malformed
+metadata) never fall through to short names. A local `1068` wins over remote
+native ids `1068`.
+
+Except for short-name ambiguity (usage exit 2), every failure (an unknown contest, a contest entry or `contest.toml` that
 is not valid, no record with the label, the named problem missing or
 invalid) is an error naming the reference and the cause (failure class
 `workspace`, exit 8). A bare remote key such as `atcoder-abc086_a` keeps resolving as before.
@@ -1086,7 +1109,26 @@ resolved). Hooks (`on_switch`) run after a
 successful switch once hooks exist (configuration contract §8.3); they are
 not part of this transaction.
 
-No command updates the saved selection implicitly (`add` and jobs do not).
+**`cpf switch` without a reference** opens the UI picker only with the `ui`
+feature and terminals on stdin and stderr. It lists valid existing problems by
+latest completed run or fetch attempt (descending), then problem name. Each row
+shows identity, title and workflow status. Typing filters identity, title and
+tags; Up/Down moves; Enter resolves the chosen identity again through normal
+`switch` under the lock. Esc/q returns the existing cancellation status (6)
+without changing selection. Without the feature or terminals, usage exit 2:
+`cpf switch needs a problem reference`, listing accepted forms.
+
+**Switch on fetch:** `fetch --switch` requires exactly one selected member,
+including after contest/section `--only` filtering; a larger selection is usage
+exit 2 before any problem transaction. After a committed or unchanged successful
+single-problem fetch (including saved HTML), run the same switch operation,
+active-link update and hooks. A failed fetch does not switch. A placeholder
+**created** on failure does switch because it is usable; fetch retains its
+partial result. A failed refetch leaving an existing placeholder does not switch.
+User/workspace `fetch.switch = true` enables switching for single-member fetches
+by default and leaves multi-member fetches unchanged; `--no-switch` overrides it.
+
+`add` and jobs do not update the saved selection.
 A job resolves its problem once; a later switch does not retarget it.
 Atomic replacement lets a concurrent reader see the old or the new
 selection; it does not give a snapshot of other metadata.

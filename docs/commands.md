@@ -19,7 +19,7 @@ cpf --version
   restrained ANSI color; clap help/usage/errors follow the same choice.
   Machine output and all files remain uncolored.
 - `--problem <ref>` selects one problem for the invocation: name,
-  `local:<name>`, `site:<native>` or `<contest>/<label>`. Otherwise selection
+  `local:<name>`, `site:<native>`, key, URL, unique native id, `.`, or `<contest>/<label>`. Otherwise selection
   uses the current problem directory, then the saved `switch` selection.
 - `--config <file>` replaces the default user configuration for this
   invocation and disables hooks; workspace/problem layers still apply.
@@ -38,7 +38,7 @@ cpf init [<path>]
 cpf layout [site|flat] [--apply]
 cpf add <name> [--contest <name>] [--label <label>] [--language <language>]
 cpf current [--path]
-cpf switch <reference>
+cpf switch [<reference>]
 cpf edit [<problem>] [--path]
 ```
 
@@ -71,7 +71,7 @@ effective default when available; a source is created only with a template.
 `--contest` also registers contest membership; `--label` requires it and
 otherwise no label is recorded. `current` prints the selected identity,
 or its absolute directory with `--path`. `switch` saves an existing
-problem reference (name, identity or contest/label) and runs configured
+problem reference (see the grammar below) and runs configured
 selection hooks. With `[workspace] active` configured, it also creates or
 atomically re-points that relative editing link before hooks, including on a
 repeated switch (an atomic swap of the old and new link; the link never points
@@ -82,6 +82,34 @@ that active links are not supported yet. `current --path` still prints the real
 directory. Archive cleanup removes only a link matching the removed problem;
 restore leaves it absent. `fsck --apply` repairs it against the saved selection,
 and `doctor` shows its state. `gitignore` includes the configured link path.
+
+Problem references resolve in this order: `.` uses the invocation selection;
+http(s) URLs use the site's pure URL resolver; explicit identities and
+`<contest>/<label>` use their existing exact rules; bare local names and durable
+keys take precedence over short names. Otherwise a bare reference matches the
+whole native id (the part after `site:`) of every workspace problem, first
+exactly, then case-insensitively if there are no exact matches. A unique match
+selects it; multiple matches refuse with exit 2, listing every candidate
+identity and title in identity order. Prefixes and substrings never match.
+For example, `1068` may select `cses:1068`; if `timus:1068` also exists:
+`1068 matches cses:1068 (Weird Algorithm), timus:1068 (Sum); use one of these identities`.
+A local problem named `1068` wins over both.
+
+URL references only select existing workspace entries: there is no request or
+creation. A supported problem URL missing locally names the derived identity
+and suggests `cpf fetch <url>`. Unsupported URLs and recognised sites without
+a problem form report that the problem was not found. A contest URL selects
+the existing contest where contests are accepted (including `status`, tags
+and `archive`); problem-only commands refuse it clearly. `fetch <url>` still
+fetches from the URL.
+
+With no reference, `cpf switch` opens a full-screen picker when stdin and
+stderr are terminals and the `ui` feature is built. Rows show identity, title
+and status, ordered by latest run or fetch activity, then name. Type to filter
+identity, title and tags; Up/Down moves, Enter selects through the normal switch
+path, and Esc/q cancels with the existing cancellation status (6), leaving the
+selection unchanged. Without terminals or the feature, it fails with usage
+status 2: `cpf switch needs a problem reference`, followed by accepted forms.
 
 **Editing in one place.** Set `active` in the workspace's `cpforge.toml`:
 
@@ -98,8 +126,8 @@ keeps its original problem. Review or write the ignore entry with `cpf gitignore
 or `cpf gitignore --write`.
 
 `edit` opens the solution files from anywhere in the workspace. Its optional
-operand accepts the same references as `switch`: name, `local:<name>`,
-`site:<native>` or `<contest>/<label>`. Without an operand it uses global
+operand accepts the same references as `switch`, including URLs and unique
+native ids (see the grammar above). Without an operand it uses global
 `--problem`, then the current problem directory, then the saved `switch`
 selection. An operand together with `--problem` is a usage error (2).
 
@@ -992,12 +1020,27 @@ Source-copy `submit-prep`, including `--copy`, is available on every OS.
 `cpf fetch` downloads and safely refetches problems and samples.
 
 ```
-cpf fetch <url> [--only <label>]... [--all-in-section] [--disable-removed] [--offline] [--create-on-failure] [--json]
-cpf fetch <problem> [--disable-removed] [--offline] [--create-on-failure] [--json]
-cpf fetch contest:<name> [--only <label>]... [--disable-removed] [--offline] [--create-on-failure] [--json]
-cpf fetch <problem-url-or-ref> --from-html <path-or-> [--disable-removed] [--offline] [--json]
+cpf fetch <url> [--only <label>]... [--all-in-section] [--disable-removed] [--offline] [--create-on-failure] [--switch|--no-switch] [--json]
+cpf fetch <problem> [--disable-removed] [--offline] [--create-on-failure] [--switch|--no-switch] [--json]
+cpf fetch contest:<name> [--only <label>]... [--disable-removed] [--offline] [--create-on-failure] [--switch|--no-switch] [--json]
+cpf fetch <problem-url-or-ref> --from-html <path-or-> [--disable-removed] [--offline] [--switch|--no-switch] [--json]
 cpf fetch --history [<problem>]
 ```
+
+Add `--switch` to any fetch that selects exactly one problem, including
+`--from-html` and contest fetches with `--only A`. A successful creation or
+refetch selects it through the same selection record, active link and
+`on_switch` hooks as `cpf switch`. Explicit `--switch` with several selected
+members is usage error 2 before any problem transaction; use `--only` to narrow
+the selection. A failed fetch leaves the selection unchanged. A placeholder
+created on failure is usable and **is selected**, while fetch keeps its partial
+status. Existing placeholders on failed refetch are not selected.
+
+Set `[fetch] switch = true` in user or workspace configuration to enable this
+for single-member fetches by default. Bulk fetches with several selected members
+keep their usual behavior with this default. `--no-switch` disables it for one
+call; it conflicts with `--switch`. Neither flag is accepted with `--history`.
+With `--json`, the fetch document remains the only stdout document.
 
 `cpf fetch` creates or updates problems from AtCoder, CSES, Codeforces,
 Kattis, yukicoder, DMOJ, Timus, acmp, USACO, QOJ, Universal Cup, UOJ, AOJ, LibreOJ, Luogu, Szkopuł, Baekjoon, SPOJ, Eolymp, oj.uz, TIOJ, CodeChef, ZeroJudge, Library Checker and Project Euler: their metadata (title, limits, kind, URL) and their

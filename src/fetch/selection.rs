@@ -47,6 +47,8 @@ impl std::fmt::Debug for PlaceholderPolicy {
 pub struct SelectionOptions {
     /// Empty selects the entire enumeration; repeated labels select once.
     pub only: Vec<String>,
+    /// Refuse a multi-member selection before starting any problem transaction.
+    pub require_single: bool,
     pub problem: Options,
     pub placeholders: PlaceholderPolicy,
 }
@@ -57,6 +59,7 @@ pub enum SelectionError {
     Site(http::Failure),
     Selection(SelectionFailure),
     OnlyForBulk,
+    SwitchNeedsOne,
     Cancelled,
 }
 impl SelectionError {
@@ -64,7 +67,7 @@ impl SelectionError {
         match self {
             Self::Site(failure) if failure.class == "cancelled" => 130,
             Self::Site(_) => 12,
-            Self::Selection(_) | Self::OnlyForBulk => 2,
+            Self::Selection(_) | Self::OnlyForBulk | Self::SwitchNeedsOne => 2,
             Self::Cancelled => 130,
         }
     }
@@ -75,6 +78,9 @@ impl std::fmt::Display for SelectionError {
             Self::Site(error) => error.fmt(f),
             Self::Selection(error) => error.fmt(f),
             Self::OnlyForBulk => f.write_str("label selection requires a contest or section"),
+            Self::SwitchNeedsOne => {
+                f.write_str("--switch requires exactly one problem; use --only <label>")
+            }
             Self::Cancelled => f.write_str("cancelled"),
         }
     }
@@ -240,6 +246,9 @@ pub async fn selection(
         .map_or(members.as_slice(), |c| c.members.as_slice());
     let selected =
         sites::select_members(members, &options.only).map_err(SelectionError::Selection)?;
+    if options.require_single && selected.len() != 1 {
+        return Err(SelectionError::SwitchNeedsOne);
+    }
     out.members = selected.len();
     out.cache_warnings = http.take_warnings();
     out.http_warnings = http.dispatcher.permits.take_warnings();

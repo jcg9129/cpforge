@@ -12,6 +12,7 @@ pub(super) enum Surface {
     SubmitStage,
     Version,
     Http,
+    Fetch,
     Sites,
     Atcoder,
     Site,
@@ -48,6 +49,8 @@ on_existing = "error"
 retention_days = 30
 [submit]
 clipboard = false
+[fetch]
+switch = false
 [http]
 offline = false
 [sites.atcoder]
@@ -217,6 +220,7 @@ impl Validator<'_> {
             (S::Quarantine, "retention_days") => self.integer(n, 0, 36_500),
             (S::Submit, "clipboard")
             | (S::Http, "offline")
+            | (S::Fetch, "switch")
             | (S::SubmitStage, "test")
             | (S::Interactive, "early_reader_close") => self.boolean(n),
             (S::Submit, "test_dir") => self.path(n, platform, active),

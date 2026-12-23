@@ -351,7 +351,7 @@ pub fn run(cli: Cli) -> Result<exit::ExitCode, Error> {
                 .map(|()| exit::ExitCode::Success);
         }
         Some(Command::Switch { reference }) => {
-            return selection::switch(&reference, cli.config);
+            return selection::switch_command(reference.as_deref(), cli.config);
         }
         Some(Command::Layout { layout, apply }) => {
             return workspace::migration::run(layout.as_deref(), apply);

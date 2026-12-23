@@ -397,6 +397,13 @@ def setup(recipe, root, cpf, env):
         return work
     if recipe == "init":
         return work
+    if recipe == "selection":
+        for site, native, title in (("cses", "1068", "Weird Algorithm"),
+                                    ("timus", "1068", "Sum"),
+                                    ("atcoder", "abc086_a", "Product")):
+            write(work, f"problems/{site}/{native}/problem.toml",
+                  f'schema=1\n[problem]\nid="{site}:{native}"\ntitle="{title}"\nstatus="new"\ntags=["practice"]\n')
+        return work
     # Match the quick start's one-time setting, preserving init's workspace config.
     config = Path(env["XDG_CONFIG_HOME"]) / "cpforge"
     write(config, "config.toml", 'schema = 1\ndefault_language = "cpp"\n')
@@ -409,8 +416,7 @@ def setup(recipe, root, cpf, env):
             run(cpf, env, work, "fetch", url, "--offline", "--create-on-failure", expected=9)
         return work
     if recipe.startswith("quick"):
-        run(cpf, env, work, "fetch", "https://cses.fi/problemset/task/1068")
-        run(cpf, env, work, "switch", "cses:1068")
+        run(cpf, env, work, "fetch", "https://cses.fi/problemset/task/1068", "--switch")
         problem = work / "problems/cses/1068"
         write(problem, "main.cpp", CPP_BAD if recipe == "quick-bad" else CPP_GOOD)
         return work

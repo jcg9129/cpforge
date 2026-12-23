@@ -38,7 +38,9 @@ tests check them against the chapters. `test_docs_examples.py` compiles them
 with `g++`, verifies samples and the deterministic stress counterexample, and
 exercises the checker, validator and guess-the-number protocol. It never runs
 cpf or makes HTTP requests.
-Every UI capture enters through the real `cpf ui`; no UI model is fabricated.
+Every UI capture enters through the real `cpf ui` or the `cpf switch` picker; no UI model is fabricated.
+The selection recipe uses fixed existing problem records. The picker capture
+types `weird` and waits for the filtered CSES row; it starts no jobs.
 Each key step waits for visible text, then a quiet screen, with a timeout.
 Recipes mirror the quick start's user `default_language = "cpp"` setting;
 local examples also use `add --language cpp`. Recipes preserve the workspace
@@ -182,10 +184,14 @@ Pull requests, g2 branches and manual dispatches build and check only. Fork
 pull requests need no write permissions. No change to the main CI lanes is
 required.
 
-
 C45 adds `site-codeforces`, `site-atcoder` and `site-debug`. Their `sites`
 recipe creates real placeholders with offline fetch and explicit
 `--create-on-failure`, then inspects the user site settings without running
 a compiler. The `sed` filter retains the matched site, effective
 build argv and each argument's origin. Generate and review these SVGs in CI
 under the same no-local-cpf constraint as the first branch run above.
+
+The switch picker has PTY regression checks using this same harness. With an
+existing UI-enabled executable, run `python3 scripts/test_switch_picker.py --cpf
+<path-to-cpf>` to check filtering, Enter selection and Esc/q cancellation, including
+the saved selection and active link.

@@ -201,6 +201,14 @@ pub enum SelectionError {
     NotFound {
         identity: ProblemIdentity,
     },
+    Ambiguous {
+        reference: String,
+        candidates: Vec<String>,
+    },
+    UrlMissing {
+        reference: String,
+        identity: Option<String>,
+    },
     Collision {
         reason: CollisionReason,
         entries: Vec<PathBuf>,
@@ -220,6 +228,14 @@ pub enum SelectionError {
 }
 
 impl SelectionError {
+    pub(crate) fn is_ambiguous(&self) -> bool {
+        match self {
+            Self::Ambiguous { .. } => true,
+            Self::Context { cause, .. } => cause.is_ambiguous(),
+            _ => false,
+        }
+    }
+
     fn context(self, source: Source, description: String) -> Self {
         Self::Context {
             source,
@@ -236,6 +252,28 @@ impl fmt::Display for SelectionError {
                 write!(f, "invalid problem reference {reference:?}: {reason}")
             }
             Self::NotFound { identity } => write!(f, "problem {identity} not found"),
+            Self::Ambiguous {
+                reference,
+                candidates,
+            } => write!(
+                f,
+                "{reference} matches {}; use one of these identities",
+                candidates.join(", ")
+            ),
+            Self::UrlMissing {
+                reference,
+                identity,
+            } => {
+                write!(
+                    f,
+                    "problem {} not found",
+                    identity.as_deref().unwrap_or(reference)
+                )?;
+                if identity.is_some() {
+                    write!(f, "; cpf fetch {reference}")?;
+                }
+                Ok(())
+            }
             Self::Collision {
                 reason,
                 entries,
@@ -283,7 +321,11 @@ impl From<StorageError> for SelectionError {
 
 impl From<SelectionError> for Error {
     fn from(error: SelectionError) -> Self {
-        Self::Workspace(error.to_string())
+        if error.is_ambiguous() {
+            clap::Error::raw(clap::error::ErrorKind::InvalidValue, error.to_string()).into()
+        } else {
+            Self::Workspace(error.to_string())
+        }
     }
 }
 
@@ -304,6 +346,105 @@ fn reference_identity(reference: &str) -> Result<ProblemIdentity, SelectionError
 /// Look up a reference without taking a lock. `root` is the canonical workspace
 /// root. Mutating callers use this same lookup while holding their guard.
 pub fn lookup(root: &Path, name: &str) -> Result<Problem, SelectionError> {
+    if is_url(name) {
+        return match crate::sites::resolve(name) {
+            Ok(crate::sites::Resolved::Problem(problem)) => {
+                let identity = problem.identity.to_string();
+                lookup_exact(root, &identity).map_err(|error| match error {
+                    SelectionError::NotFound { .. } => SelectionError::UrlMissing {
+                        reference: name.into(),
+                        identity: Some(identity),
+                    },
+                    other => other,
+                })
+            }
+            Ok(crate::sites::Resolved::Contest(_)) => Err(SelectionError::InvalidReference {
+                reference: name.into(),
+                reason: "contest URL cannot select a problem".into(),
+            }),
+            _ => Err(SelectionError::UrlMissing {
+                reference: name.into(),
+                identity: None,
+            }),
+        };
+    }
+    let exact = lookup_exact(root, name);
+    if name == "."
+        || name.contains([':', '/'])
+        || !matches!(&exact, Err(SelectionError::NotFound { .. }))
+    {
+        return exact;
+    }
+    let (problems, _) = crate::organisation_read::problems(root).map_err(|error| {
+        SelectionError::InvalidReference {
+            reference: name.into(),
+            reason: error.to_string(),
+        }
+    })?;
+    let native = |problem: &crate::organisation_read::Problem| match &problem.selected.identity {
+        ProblemIdentity::Local(id) => id.as_str().to_owned(),
+        ProblemIdentity::Remote(id) => id.native().to_owned(),
+    };
+    let mut matches = problems
+        .iter()
+        .filter(|p| native(p) == name)
+        .collect::<Vec<_>>();
+    if matches.is_empty() {
+        let folded = name.to_lowercase();
+        matches = problems
+            .iter()
+            .filter(|p| native(p).to_lowercase() == folded)
+            .collect();
+    }
+    match matches.as_slice() {
+        [] => exact,
+        [problem] => lookup_exact(root, &problem.selected.identity.to_string()),
+        _ => {
+            let mut candidates = matches
+                .iter()
+                .map(|p| {
+                    format!(
+                        "{} ({})",
+                        p.selected.identity,
+                        p.fields()
+                            .and_then(|f| f.get("title"))
+                            .and_then(Item::as_str)
+                            .unwrap_or("untitled")
+                    )
+                })
+                .collect::<Vec<_>>();
+            candidates.sort();
+            Err(SelectionError::Ambiguous {
+                reference: name.into(),
+                candidates,
+            })
+        }
+    }
+}
+
+/// Convert a contest URL for command surfaces that use `contest:<key>`.
+pub(crate) fn contest_url_key(reference: &str) -> Option<String> {
+    if !is_url(reference) {
+        return None;
+    }
+    let crate::sites::Resolved::Contest(contest) = crate::sites::resolve(reference).ok()? else {
+        return None;
+    };
+    names::ContestIdentity::parse(&contest.identity)
+        .ok()
+        .map(|id| id.directory().to_string())
+}
+
+pub(crate) fn is_url(reference: &str) -> bool {
+    reference
+        .get(..7)
+        .is_some_and(|s| s.eq_ignore_ascii_case("http://"))
+        || reference
+            .get(..8)
+            .is_some_and(|s| s.eq_ignore_ascii_case("https://"))
+}
+
+fn lookup_exact(root: &Path, name: &str) -> Result<Problem, SelectionError> {
     let _layout = layout::Scope::enter();
     if let Some((contest, label)) = name.split_once('/') {
         return lookup_label(root, contest, label).map_err(|reason| {
@@ -423,6 +564,28 @@ pub(crate) fn lookup_contest(
     reference: &str,
 ) -> Result<(PathBuf, DocumentMut), SelectionError> {
     let _layout = layout::Scope::enter();
+    if is_url(reference) {
+        let invalid = |reason: &str| SelectionError::InvalidReference {
+            reference: reference.into(),
+            reason: reason.into(),
+        };
+        let Ok(crate::sites::Resolved::Contest(contest)) = crate::sites::resolve(reference) else {
+            return Err(invalid("URL does not identify a contest"));
+        };
+        let identity = names::ContestIdentity::parse(&contest.identity)
+            .map_err(|e| invalid(&e.to_string()))?;
+        let result = lookup_contest(root, identity.directory().as_str())?;
+        if result
+            .1
+            .get("contest")
+            .and_then(|c| c.get("id"))
+            .and_then(Item::as_str)
+            != Some(contest.identity.as_str())
+        {
+            return Err(invalid("unknown contest"));
+        }
+        return Ok(result);
+    }
     let name = Identifier::new(reference).map_err(|e| SelectionError::InvalidReference {
         reference: reference.into(),
         reason: e.to_string(),
@@ -605,7 +768,7 @@ fn cwd_name(root: &Path, physical_cwd: &Path, layout: Layout) -> Option<OsString
 
 fn lookup_cwd(root: &Path, name: &OsStr) -> Result<Problem, SelectionError> {
     let result = match name.to_str() {
-        Some(name) => lookup(root, name),
+        Some(name) => lookup_exact(root, name),
         None => Err(SelectionError::InvalidReference {
             reference: name.to_owned(),
             reason: "name is not valid Unicode".into(),
@@ -630,29 +793,30 @@ pub fn resolve(
     crate::storage::crash::barrier("selection.resolve");
     let root = canonical(root)?;
     Layout::read(&root)?;
-    let (problem, source) = if let Some(reference) = problem_flag {
-        (
-            lookup(&root, reference).map_err(|error| {
-                error.context(Source::Flag, format!("--problem flag {reference:?}"))
-            })?,
-            Source::Flag,
-        )
-    } else {
-        let physical_cwd =
-            canonical(cwd).map_err(|error| error.context(Source::Cwd, "this directory".into()))?;
-        if let Some(name) = cwd_name(&root, &physical_cwd, Layout::read(&root)?) {
-            (lookup_cwd(&root, &name)?, Source::Cwd)
-        } else {
-            let state = saved_state(&root)?;
-            let identity = state.current_problem.ok_or(SelectionError::NoSelection)?;
+    let (problem, source) =
+        if let Some(reference) = problem_flag.filter(|reference| *reference != ".") {
             (
-                lookup(&root, &identity.to_string()).map_err(|error| {
-                    error.context(Source::Saved, format!("saved identity {identity}"))
+                lookup(&root, reference).map_err(|error| {
+                    error.context(Source::Flag, format!("--problem flag {reference:?}"))
                 })?,
-                Source::Saved,
+                Source::Flag,
             )
-        }
-    };
+        } else {
+            let physical_cwd = canonical(cwd)
+                .map_err(|error| error.context(Source::Cwd, "this directory".into()))?;
+            if let Some(name) = cwd_name(&root, &physical_cwd, Layout::read(&root)?) {
+                (lookup_cwd(&root, &name)?, Source::Cwd)
+            } else {
+                let state = saved_state(&root)?;
+                let identity = state.current_problem.ok_or(SelectionError::NoSelection)?;
+                (
+                    lookup(&root, &identity.to_string()).map_err(|error| {
+                        error.context(Source::Saved, format!("saved identity {identity}"))
+                    })?,
+                    Source::Saved,
+                )
+            }
+        };
     Ok(Selected {
         root,
         dir: problem.dir,
@@ -692,9 +856,32 @@ pub(crate) fn current(problem_flag: Option<&str>, path: bool) -> Result<(), Erro
         .map_err(|error| Error::Workspace(format!("cannot write selection: {error}")))
 }
 
+pub(crate) fn switch_command(
+    reference: Option<&str>,
+    config_path: Option<PathBuf>,
+) -> Result<crate::exit::ExitCode, Error> {
+    if let Some(reference) = reference {
+        return switch(reference, config_path, true);
+    }
+    #[cfg(feature = "ui")]
+    {
+        use std::io::IsTerminal;
+        if io::stdin().is_terminal() && io::stderr().is_terminal() {
+            let (root, _) = invocation_paths()?;
+            return match crate::ui::pick_problem(&root)? {
+                Some(identity) => switch(&identity, config_path, true),
+                None => Ok(crate::exit::ExitCode::Cancelled),
+            };
+        }
+    }
+    Err(clap::Error::raw(clap::error::ErrorKind::MissingRequiredArgument,
+        "cpf switch needs a problem reference (name, identity, key, URL, short name, . or <contest>/<label>)").into())
+}
+
 pub(crate) fn switch(
     reference: &str,
     config_path: Option<PathBuf>,
+    print_identity: bool,
 ) -> Result<crate::exit::ExitCode, Error> {
     let (root, cwd) = invocation_paths()?;
     let lock = WorkspaceLock::new(root)?;
@@ -707,7 +894,15 @@ pub(crate) fn switch(
             );
         }
     }
-    let problem = lookup(guard.root(), reference)?;
+    let problem = if reference == "." {
+        let selected = resolve(guard.root(), &cwd, None)?;
+        Problem {
+            dir: selected.dir,
+            identity: selected.identity,
+        }
+    } else {
+        lookup(guard.root(), reference)?
+    };
     // Reject a link in a tool-written path, even on a same-selection no-op.
     guard.check_path(".cpforge/state.toml")?;
     let selected = Selected {
@@ -767,8 +962,10 @@ pub(crate) fn switch(
         }
         Err(error) => crate::stderrln!("cpf: note: this directory could not be resolved: {error}"),
     }
-    writeln!(io::stdout().lock(), "{}", selected.identity)
-        .map_err(|error| Error::Workspace(format!("cannot write selection: {error}")))?;
+    if print_identity {
+        writeln!(io::stdout().lock(), "{}", selected.identity)
+            .map_err(|error| Error::Workspace(format!("cannot write selection: {error}")))?;
+    }
     Ok(crate::job_command::switch_hooks(&selected, config))
 }
 
@@ -825,14 +1022,20 @@ pub(crate) fn select_many(
             .map(|name| lookup(root, name).map_err(Error::from))
             .collect();
     }
-    let Some(reference) = reference else {
+    let Some(reference) = reference.filter(|reference| *reference != ".") else {
         let selected = resolve(root, cwd, problem_flag)?;
         return Ok(vec![Problem {
             dir: selected.dir,
             identity: selected.identity,
         }]);
     };
-    let contest = if let Some(contest) = reference.strip_prefix("contest:") {
+    let contest = if is_url(reference)
+        && matches!(
+            crate::sites::resolve(reference),
+            Ok(crate::sites::Resolved::Contest(_))
+        ) {
+        reference
+    } else if let Some(contest) = reference.strip_prefix("contest:") {
         contest
     } else {
         match lookup(root, reference) {

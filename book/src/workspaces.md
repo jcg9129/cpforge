@@ -52,6 +52,45 @@ Selection comes from `--problem`, your current problem directory, then the
 saved `switch` selection. `cpf status` compares files with the last completed
 run; `cpf status --all` covers the workspace. `cpf ls` lists metadata.
 
+## Selecting problems
+
+Fetch and select in one command: `cpf fetch <url> --switch`. To select a problem
+already in this workspace, paste its URL:
+
+```sh
+cpf switch https://cses.fi/problemset/task/1068
+```
+
+![Select an existing problem by URL](images/generated/selection-url.svg)
+
+A unique native id also works, without knowing the site prefix:
+
+```sh
+cpf switch abc086_a
+```
+
+![Select by a unique short name](images/generated/selection-short.svg)
+
+If two sites use the same native id, cpf lists the identities and titles:
+
+```text
+1068 matches cses:1068 (Weird Algorithm), timus:1068 (Sum); use one of these identities
+```
+
+![An ambiguous short name lists the candidates](images/generated/selection-ambiguous.svg)
+
+Use one of those identities to choose. A local problem named `1068` takes
+precedence. Short names match whole ids, first exactly and then ignoring case.
+All these references select existing problems; they never download anything.
+A missing supported URL suggests `cpf fetch <url>`.
+
+Run `cpf switch` alone in a terminal to open the picker. Type part of an identity,
+title or tag to filter; Up/Down moves, Enter selects, and Esc/q cancels without
+changing the saved selection. The list starts with the most recent run or fetch.
+The picker needs a build with the `ui` feature; scripts should pass a reference.
+
+![The picker filtered by a typed title](images/generated/switch-picker.svg)
+
 Other built-in languages include Python and Java; see the
 [language rules](https://github.com/jcg9129/cpforge/blob/main/docs/contracts/config.md#64-built-in-languages).
 Use `default_language = "cpp"` from the quick start or pass `add --language cpp`.

@@ -308,8 +308,7 @@ fn plan(
     let guard = lock.acquire("archive plan")?;
     crate::workspace_commands::recovery_warnings(&guard);
     let root = guard.root().to_path_buf();
-    let selected = selection::resolve(&root, &cwd, args.target.as_deref().filter(|t| *t != "."))
-        .map_err(|e| Error::Workspace(e.to_string()))?;
+    let selected = selection::resolve(&root, &cwd, args.target.as_deref().filter(|t| *t != "."))?;
     let identity = selected.identity.to_string();
     if identity.len() > 256 {
         return Err(Error::Workspace("identity_too_long".into()));
@@ -686,7 +685,7 @@ fn plan(
 }
 
 pub(crate) fn run(
-    args: crate::cli::ArchiveArgs,
+    mut args: crate::cli::ArchiveArgs,
     config: Option<PathBuf>,
 ) -> Result<ExitCode, Error> {
     if let Some(txn) = &args.close {
@@ -710,6 +709,13 @@ pub(crate) fn run(
         let (value, exit) = if resumed_only {
             (recover::document(resumed)?, recovery_exit)
         } else {
+            if let Some(target) = args.target.as_deref() {
+                if let Some(key) = selection::contest_url_key(target) {
+                    let root = crate::workspace_commands::root()?;
+                    selection::lookup_contest(&root, target)?;
+                    args.target = Some(format!("contest:{key}"));
+                }
+            }
             if args
                 .target
                 .as_deref()

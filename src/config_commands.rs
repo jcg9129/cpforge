@@ -66,6 +66,7 @@ fn request(
         match selection::resolve(root, &cwd, problem) {
             Ok(selected) => Some(selected),
             Err(selection::SelectionError::NoSelection) if problem.is_none() => None,
+            Err(error) if error.is_ambiguous() => return Err(error.into()),
             Err(error) => {
                 problem_file = invalid_problem_file(&error);
                 if paths_only {

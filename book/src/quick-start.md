@@ -29,8 +29,7 @@ The screenshots were made from recorded copies of these pages, so a live fetch g
 Fetch a problem and select it:
 
 ```sh
-cpf fetch https://cses.fi/problemset/task/1068
-cpf switch cses:1068
+cpf fetch https://cses.fi/problemset/task/1068 --switch
 ```
 
 ![cpf fetches a problem by URL](images/generated/fetch.svg)

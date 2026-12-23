@@ -33,3 +33,24 @@ fn ui_command_availability_follows_the_feature() {
     #[cfg(not(feature = "ui"))]
     assert_eq!(output.status.code(), Some(2));
 }
+
+#[test]
+fn switch_without_terminal_lists_reference_forms_before_workspace_io() {
+    let output = Command::new(env!("CARGO_BIN_EXE_cpf"))
+        .arg("switch")
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(2));
+    assert!(output.stdout.is_empty());
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    for text in [
+        "cpf switch needs a problem reference",
+        "identity",
+        "URL",
+        "short name",
+        "<contest>/<label>",
+    ] {
+        assert!(stderr.contains(text), "{stderr}");
+    }
+}

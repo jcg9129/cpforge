@@ -11,6 +11,7 @@ mod history;
 mod keys;
 mod mouse;
 mod palette;
+mod picker;
 #[cfg(test)]
 mod polish_tests;
 mod runner;
@@ -642,4 +643,8 @@ mod tests {
             assert!(state.quit); // loop exits through owned job/terminal cleanup
         }
     }
+}
+
+pub(crate) fn pick_problem(root: &std::path::Path) -> Result<Option<String>, Error> {
+    picker::run(root)
 }

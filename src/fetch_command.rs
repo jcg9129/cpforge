@@ -35,10 +35,12 @@ pub(crate) fn run(args: FetchArgs, config: Option<PathBuf>) -> Result<ExitCode, 
         delivery.preflight()?;
     }
     let cancel = CancelState::new();
-    let signals = crate::cancel_signals::CancelSignals::install(cancel.clone())
-        .map_err(|e| Error::Internal(format!("fetch signal listener: {e}")))?;
+    let mut signals = Some(
+        crate::cancel_signals::CancelSignals::install(cancel.clone())
+            .map_err(|e| Error::Internal(format!("fetch signal listener: {e}")))?,
+    );
     let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        execute(&args, config, &cancel, &mut delivery)
+        execute(&args, config, &cancel, &mut delivery, &mut signals)
     }));
     let result = match result {
         Ok(Ok(code)) => Ok(code),
@@ -70,10 +72,11 @@ pub(crate) fn run(args: FetchArgs, config: Option<PathBuf>) -> Result<ExitCode, 
         }
     };
     match result {
-        Ok(code) => Ok(signals.finish(code)),
-        Err(error) if error.class() == crate::error::FailureClass::Cancelled => {
-            Ok(signals.finish(ExitCode::Cancelled))
-        }
+        Ok(code) => Ok(signals.map_or(code, |signals| signals.finish(code))),
+        Err(error) if error.class() == crate::error::FailureClass::Cancelled => Ok(signals
+            .map_or(ExitCode::Cancelled, |signals| {
+                signals.finish(ExitCode::Cancelled)
+            })),
         Err(error) => Err(error),
     }
 }
@@ -83,6 +86,7 @@ fn execute(
     config: Option<PathBuf>,
     cancel: &CancelState,
     delivery: &mut transport::Delivery<io::Stdout>,
+    signals: &mut Option<crate::cancel_signals::CancelSignals>,
 ) -> Result<ExitCode, Error> {
     if !args.extra_references.is_empty() {
         return Err(usage(if args.from_html.is_some() {
@@ -165,6 +169,12 @@ fn execute(
         return Err(Error::Config("invalid fetch configuration".into()));
     }
     let merged = loaded.merged();
+    let switch = !args.no_switch
+        && (args.switch
+            || merged
+                .at(&["fetch", "switch"])
+                .and_then(EffectiveNode::boolean)
+                .unwrap_or(false));
     let offline = args.offline
         || merged
             .at(&["http", "offline"])
@@ -241,10 +251,11 @@ fn execute(
         &cancel.token(),
         &mut SelectionOptions {
             only: args.only.clone(),
+            require_single: args.switch,
             placeholders,
             problem: fetch::Options {
                 disable_removed: args.disable_removed,
-                config_path: config,
+                config_path: config.clone(),
             },
         },
     ));
@@ -272,6 +283,25 @@ fn execute(
     if args.from_html.is_some() && outcome.problems.iter().all(|p| p.failure.is_none()) {
         crate::stderrln!("  parsed from saved page");
     }
+    let switched =
+        if switch && !outcome.cancelled && !cancel.token().is_cancelled() && outcome.members == 1 {
+            outcome
+                .problems
+                .first()
+                .filter(|p| {
+                    (p.failure.is_none()
+                        && matches!(p.storage.outcome.as_str(), "committed" | "unchanged"))
+                        || p.placeholder == Some(fetch::PlaceholderState::Created)
+                })
+                .map(|p| {
+                    // Switch hooks own their signal listener, just as for an explicit switch.
+                    drop(signals.take());
+                    selection::switch(&p.identity, config, !args.json)
+                })
+                .transpose()?
+        } else {
+            None
+        };
     if args.json {
         let bytes = wire::encode_fetch(
             transport::platform(),
@@ -281,6 +311,11 @@ fn execute(
         )
         .map_err(|e| Error::Internal(e.to_string()))?;
         delivery.document(&bytes)?;
+    }
+    if let Some(code) = switched {
+        if code != ExitCode::Success {
+            return Ok(code);
+        }
     }
     Ok(match outcome.exit_code() {
         0 => ExitCode::Success,

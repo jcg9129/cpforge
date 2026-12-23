@@ -257,17 +257,18 @@ impl<'a> Validator<'a> {
                     "retention" if !problem => self.table(n, Context::Retention, active, overlaid),
                     "workspace" if !problem => self.table(n, Context::Workspace, active, overlaid),
                     "hooks" if !problem => self.table(n, Context::Hooks, active, overlaid),
-                    "status" | "archive" | "submit" | "http" | "sites" if !problem => {
+                    "status" | "archive" | "submit" | "http" | "sites" | "fetch" if !problem => {
                         let surface = match key {
                             "status" => Surface::Status,
                             "archive" => Surface::Archive,
                             "submit" => Surface::Submit,
                             "http" => Surface::Http,
+                            "fetch" => Surface::Fetch,
                             _ => Surface::Sites,
                         };
                         self.table(n, Context::Surface(surface), active, overlaid);
                     }
-                    "status" | "archive" | "http" | "sites" if problem => {
+                    "status" | "archive" | "http" | "sites" | "fetch" if problem => {
                         self.reject(n, "key is not allowed in the problem config layer")
                     }
                     "schema" | "default_language" | "languages" | "commands" | "retention"

@@ -41,6 +41,7 @@ fn every_new_layer_key_accepts_its_type_and_rejects_another_type() {
             ("archive.quarantine.retention_days", "30", "false"),
             ("submit.clipboard", "true", "'true'"),
             ("submit.test_dir", "'tmp'", "false"),
+            ("fetch.switch", "true", "'true'"),
             ("http.offline", "true", "'true'"),
             ("http.cache_dir", absolute, "false"),
             ("sites.atcoder.language", "'en'", "false"),
@@ -311,6 +312,7 @@ fn layer_restrictions_unknown_keys_ranges_and_defaults() {
             "[config.status]\nvalues = []",
             "[config.archive]\nroots = []",
             "[config.submit]\nclipboard = false",
+            "[config.fetch]\nswitch = false",
             "[config.http]\noffline = false",
             "[config.sites.atcoder]\nlanguage = 'en'",
         ] {

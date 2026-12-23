@@ -28,6 +28,8 @@ mod qoj;
 mod spoj;
 #[allow(dead_code)]
 mod storage_support;
+#[path = "cli_fetch/switch.rs"]
+mod switch;
 #[path = "cli_fetch/szkopul.rs"]
 mod szkopul;
 #[path = "cli_fetch/tioj.rs"]

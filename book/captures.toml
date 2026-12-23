@@ -34,7 +34,7 @@ columns = 100
 lines = 22
 setup = "init"
 cwd = "."
-command = "cpf fetch https://cses.fi/problemset/task/1068"
+command = "cpf fetch https://cses.fi/problemset/task/1068 --switch"
 replay = "problem"
 metrics = false
 
@@ -521,3 +521,47 @@ setup = "sites"
 cwd = "."
 command = "cpf --problem codeforces:1950-a config show --origin --profile debug | grep -E '^(matched_site|target\\.build\\.argv) '"
 metrics = false
+
+[[capture]]
+id = "selection-url"
+columns = 100
+lines = 22
+setup = "selection"
+cwd = "."
+command = "cpf switch https://cses.fi/problemset/task/1068"
+metrics = false
+
+[[capture]]
+id = "selection-short"
+columns = 100
+lines = 22
+setup = "selection"
+cwd = "."
+command = "cpf switch abc086_a"
+metrics = false
+
+[[capture]]
+id = "selection-ambiguous"
+columns = 100
+lines = 22
+setup = "selection"
+cwd = "."
+command = "cpf switch 1068"
+exit = 2
+metrics = false
+
+[[capture]]
+id = "switch-picker"
+columns = 100
+lines = 32
+setup = "selection"
+cwd = "."
+command = "cpf switch"
+metrics = false
+[[capture.steps]]
+wait = "Select problem"
+[[capture.steps]]
+keys = "weird"
+wait = "Filter: weird"
+contains = ["cses:1068", "Weird Algorithm"]
+absent = ["timus:1068", "atcoder:abc086_a"]

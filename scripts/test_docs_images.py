@@ -306,9 +306,9 @@ class SubstitutionTests(unittest.TestCase):
 
 
 class DeterminismTests(unittest.TestCase):
-    def test_two_generations_for_all_47_ids_then_committed_check(self):
+    def test_two_generations_for_all_ids_then_committed_check(self):
         items = images.captures()
-        self.assertEqual(len(items), 47)
+        self.assertEqual(len(items), 51)
         with tempfile.TemporaryDirectory(dir=images.ROOT) as temp:
             committed = Path(temp)
             calls = []
@@ -422,7 +422,7 @@ class BookTests(unittest.TestCase):
         self.assertEqual(ids, refs)
 
     def test_all_capture_recipes_exist_and_ui_waits_are_bounded(self):
-        recipes = {'sites', 'empty', 'init', 'saved-html', 'quick-bad', 'quick-good', 'local', 'checker',
+        recipes = {'sites', 'selection', 'empty', 'init', 'saved-html', 'quick-bad', 'quick-good', 'local', 'checker',
                    'interactive', 'interactive-good', 'interactive-register', 'stress',
                    'interactive-adaptive-good', 'interactive-adaptive-bad',
                    'stress-samples', 'stress-config', 'stress-details', 'stress-promote',
@@ -433,7 +433,7 @@ class BookTests(unittest.TestCase):
             self.assertLessEqual(item['columns'], 110)
             if item.get('steps'):
                 self.assertEqual(item['columns'], 100)
-                self.assertEqual(item['command'], 'cpf ui')
+                self.assertIn(item['command'], ('cpf ui', 'cpf switch'))
             for step in item.get('steps', []):
                 self.assertTrue(step['wait'])
                 self.assertLessEqual(step.get('timeout', 30), 60)
@@ -481,7 +481,7 @@ class BookTests(unittest.TestCase):
 
     def test_fetch_commands_show_the_normal_path_and_saved_html_is_separate(self):
         items = {item['id']: item for item in images.captures()}
-        self.assertEqual(items['fetch']['command'], 'cpf fetch https://cses.fi/problemset/task/1068')
+        self.assertEqual(items['fetch']['command'], 'cpf fetch https://cses.fi/problemset/task/1068 --switch')
         self.assertEqual(items['fetch']['replay'], 'problem')
         self.assertEqual(items['fetch-contest']['command'], 'cpf fetch https://atcoder.jp/contests/abc086 --only A')
         self.assertEqual(items['fetch-contest']['replay'], 'contest')
@@ -543,7 +543,7 @@ class BookTests(unittest.TestCase):
                 def create_records(cpf, env, cwd, *args, **kwargs):
                     if args == ('init',):
                         images.write(cwd, 'cpforge.toml', 'schema = 1\n')
-                    elif args == ('fetch', 'https://cses.fi/problemset/task/1068'):
+                    elif args == ('fetch', 'https://cses.fi/problemset/task/1068', '--switch'):
                         images.write(cwd, 'problems/cses/1068/problem.toml', metadata)
 
                 env = {'XDG_CONFIG_HOME': str(root / 'config')}
@@ -560,7 +560,25 @@ class BookTests(unittest.TestCase):
                 self.assertFalse((problem / 'main.py').exists())
                 self.assertFalse((work / 'saved.html').exists())
                 self.assertEqual([c.args[3:] for c in run.call_args_list], [
-                    ('init',), ('fetch', 'https://cses.fi/problemset/task/1068'), ('switch', 'cses:1068')])
+                    ('init',), ('fetch', 'https://cses.fi/problemset/task/1068', '--switch')])
+
+    def test_selection_recipe_and_picker_filter_are_deterministic(self):
+        items = {item['id']: item for item in images.captures()}
+        picker = items['switch-picker']
+        self.assertEqual(picker['command'], 'cpf switch')
+        self.assertEqual(picker['steps'][1]['keys'], 'weird')
+        self.assertEqual(picker['steps'][1]['absent'], ['timus:1068', 'atcoder:abc086_a'])
+        records = []
+        for _ in range(2):
+            with tempfile.TemporaryDirectory(dir=images.ROOT) as temp:
+                root = Path(temp)
+                with patch.object(images, 'run') as run:
+                    work = images.setup('selection', root, Path('cpf'), {})
+                self.assertEqual([c.args[3:] for c in run.call_args_list], [('init',)])
+                records.append({str(path.relative_to(work)): path.read_bytes()
+                                for path in work.rglob('problem.toml')})
+        self.assertEqual(records[0], records[1])
+        self.assertEqual(len(records[0]), 3)
 
     def test_generated_site_table_is_current_and_covers_adapters(self):
         rows = [line for line in sites.table().splitlines() if line.startswith('|')]

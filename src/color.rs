@@ -59,6 +59,11 @@ pub fn parse() -> Result<Cli, clap::Error> {
     Cli::from_arg_matches(&matches)
 }
 
+#[cfg(feature = "ui")]
+pub(crate) fn enabled() -> bool {
+    ENABLED.get().copied().unwrap_or(false)
+}
+
 pub fn clap_command() -> clap::Command {
     Cli::command().color(if ENABLED.get().copied().unwrap_or(false) {
         clap::ColorChoice::Always

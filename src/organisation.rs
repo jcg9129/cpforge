@@ -435,7 +435,14 @@ pub(crate) fn run(
     let lock = WorkspaceLock::new(&root)?;
     let guard = lock.acquire("organisation")?;
     recovery_warnings(&guard);
-    let contest = target.strip_prefix("contest:");
+    let url_contest = if matches!(operation, Operation::Mark(_)) {
+        None
+    } else {
+        selection::contest_url_key(target)
+    };
+    let contest = target
+        .strip_prefix("contest:")
+        .or_else(|| url_contest.as_ref().map(|_| target));
     let (path, expected) = if let Some(name) = contest {
         let (directory, document) = selection::lookup_contest(guard.root(), name)?;
         (
