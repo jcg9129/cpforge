@@ -162,7 +162,7 @@ fn fixed_fact() -> FactRecord {
         job: JobId::parse(FIXED_ID).unwrap(),
         finished_at: "2026-01-01T00:00:00.000Z".into(),
         verdict: JobVerdict::Scored,
-        source: digest("dda68485ef21c922f97824c73db1de375ecdca1b06fac8037083126e7846deee"),
+        source: digest("50e24333d63b5605e474607f7deeb67237d3cadbfcbe253ffcbf2602e96318f3"),
         tests: digest("cdec1c4525aea3048b60abe53bb7de69ed0a2e122a7f3c24c90053ff8d8d1587"),
         judge: Some(digest(
             "5e996bb36d2abaa6678e56e54679dd5abfcc9300e986a9a20ffb1a9192a458ab",

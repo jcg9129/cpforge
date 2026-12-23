@@ -501,7 +501,7 @@ columns = 110
 lines = 30
 setup = "sites"
 cwd = "."
-command = "cpf --problem codeforces:1950A config show --origin > site-config.txt && sed -n '/^matched_site =/p; /^target.build.argv =/p; /^# target.build.argv/p' site-config.txt"
+command = "cpf --problem codeforces:1950-a config show --origin | grep -E '^(matched_site|target\\.build\\.argv) '"
 metrics = false
 
 [[capture]]
@@ -510,7 +510,7 @@ columns = 110
 lines = 30
 setup = "sites"
 cwd = "."
-command = "cpf --problem atcoder:abc086_a config show --origin > site-config.txt && sed -n '/^matched_site =/p; /^target.build.argv =/p; /^# target.build.argv/p' site-config.txt"
+command = "cpf --problem atcoder:abc086_a config show --origin | grep -E '^(matched_site|target\\.build\\.argv) '"
 metrics = false
 
 [[capture]]
@@ -519,5 +519,5 @@ columns = 110
 lines = 30
 setup = "sites"
 cwd = "."
-command = "cpf --problem codeforces:1950A config show --origin --profile debug > site-config.txt && sed -n '/^matched_site =/p; /^target.build.argv =/p; /^# target.build.argv/p' site-config.txt"
+command = "cpf --problem codeforces:1950-a config show --origin --profile debug | grep -E '^(matched_site|target\\.build\\.argv) '"
 metrics = false

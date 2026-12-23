@@ -89,18 +89,19 @@ cpf ships no judge presets because judges change compilers. Copy the judge's
 published flags, including any required library include paths. These portable
 examples demonstrate the configuration; check your judge's current settings.
 
-A problem with identity `codeforces:1950A` automatically uses the Codeforces
+A problem with identity `codeforces:1950-a` automatically uses the Codeforces
 build, and `atcoder:abc086_a` uses AtCoder's. Local problems match `local`.
 Fetching a placeholder keeps its identity and site. A contest resolves each
 member's configuration independently. No per-problem table or site flag is needed.
 
-Inspect the selected problem to see the effective command and its origin
-(the captures below filter that output to the matched site and build argv):
+Check which setting a problem gets. `config show --origin` prints every
+effective value with the file and table it came from; `grep` keeps the two
+lines that matter here:
 
 ```sh
-cpf --problem codeforces:1950A config show --origin
-cpf --problem atcoder:abc086_a config show --origin
-cpf --problem codeforces:1950A config show --origin --profile debug
+cpf --problem codeforces:1950-a config show --origin | grep -E '^(matched_site|target\.build\.argv) '
+cpf --problem atcoder:abc086_a config show --origin | grep -E '^(matched_site|target\.build\.argv) '
+cpf --problem codeforces:1950-a config show --origin --profile debug | grep -E '^(matched_site|target\.build\.argv) '
 ```
 
 ![Codeforces build and its configuration origin](images/generated/site-codeforces.svg)
