@@ -120,7 +120,7 @@ impl Validator<'_> {
                     key,
                     crate::names::SITES.iter().copied().chain(["local"]),
                 );
-                self.reject(n, message);
+                self.reject(n, &message);
             } else {
                 self.table(
                     n,
