@@ -73,7 +73,7 @@ equivalence.
 ```
 cpf stress [--problem <p>] [--profile <name>] [--deadline <d>]
            [--seed <u64>] [--iterations <u64>] [--time <duration>]
-           [--keep-going] [--json | --events[=output]]
+           [--keep-going] [--no-iteration-progress] [--json | --events[=output]]
 ```
 
 - Needs a workspace and a selected problem (S §5.7) whose effective kind
@@ -93,6 +93,8 @@ cpf stress [--problem <p>] [--profile <name>] [--deadline <d>]
   error (exit 7) naming both values, before admission. Seeds never wrap.
 - `--keep-going`: continue after a failing iteration (§5); without it the
   first failing iteration stops the job.
+- `--no-iteration-progress`: suppress human iteration notices (§9), preserving
+  sample results, final aggregates and machine events.
 - `--json` and `--events` as for `cpf test` (report contract §§6, 7).
 - Usage errors (exit 2): a value outside its grammar, `--iterations 0`,
   `--json` with `--events`, and any search option (`--seed`,
@@ -1075,7 +1077,8 @@ P, V, W, E, F, S, D; report contract §2.9).
   every non-terminal event (report contract §7.4).
 - **Human output** (report contract §8): iteration updates are progress
   lines (lossy; at most one per 250 ms, plus one per failing iteration);
-  the final aggregates are result lines, at most 128, inside the 128 KiB
+  `--no-iteration-progress` disables these updates.
+  The final aggregates are result lines, at most 128, inside the 128 KiB
   final allowance.
 
 ## 10. Tests

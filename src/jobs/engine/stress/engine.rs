@@ -207,6 +207,7 @@ impl e::Context<'_> {
     pub(crate) async fn stress_loop(
         &self,
         request: StressRequest,
+        iteration_progress: bool,
         builds_succeeded: bool,
         report_refused: bool,
         executor: &mut dyn Executor,
@@ -1075,7 +1076,8 @@ impl e::Context<'_> {
             });
             #[cfg(feature = "storage-test-hooks")]
             crate::storage::crash::stress_retired(k, self.owner.directory());
-            if shrinking.is_none()
+            if iteration_progress
+                && shrinking.is_none()
                 && (decision.class.failing() || progress_at.elapsed() >= Duration::from_millis(250))
             {
                 if let Some(progress) = &self.progress {

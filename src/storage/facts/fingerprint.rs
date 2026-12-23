@@ -138,7 +138,7 @@ fn encode_source(
     files: &[SourceFile],
     target: &TargetPlan,
 ) -> io::Result<()> {
-    bytes(out, b"cpf-fp-source-v1")?;
+    bytes(out, b"cpf-fp-source-v2")?;
     let mut files: Vec<_> = files
         .iter()
         .map(|f| (path_bytes(&f.problem_path), &f.content_path))
@@ -158,7 +158,7 @@ pub(crate) fn source_fingerprint_bytes(
     target: &TargetPlan,
 ) -> io::Result<[u8; 32]> {
     let mut out = HashWriter(Sha256::new());
-    bytes(&mut out, b"cpf-fp-source-v1")?;
+    bytes(&mut out, b"cpf-fp-source-v2")?;
     let mut files: Vec<_> = files
         .iter()
         .map(|(path, content)| (path_bytes(path), *content))
@@ -174,7 +174,7 @@ pub(crate) fn source_fingerprint_bytes(
 }
 
 fn encode_source_settings(out: &mut impl Write, target: &TargetPlan) -> io::Result<()> {
-    // The profile name precedes the covered build settings; no profile is the
+    // The profile name precedes the covered stage settings; no profile is the
     // empty string (profile names are non-empty identifiers).
     bytes(
         out,
@@ -198,12 +198,15 @@ fn encode_source_settings(out: &mut impl Write, target: &TargetPlan) -> io::Resu
         }
     }
     match &target.build {
-        None => out.write_all(&[0]),
+        None => out.write_all(&[0])?,
         Some(stage) => {
             out.write_all(&[1])?;
-            encode_build(out, stage)
+            encode_build(out, stage)?;
         }
     }
+    // Both stages are already resolved from generic, matched-site, profile
+    // and problem rows. Hash values rather than their configuration origins.
+    encode_build(out, &target.run)
 }
 fn encode_build(out: &mut impl Write, stage: &StagePlan) -> io::Result<()> {
     match &stage.command {

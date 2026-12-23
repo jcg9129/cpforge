@@ -1,9 +1,9 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="932" height="317" viewBox="0 0 932 317" role="img" aria-labelledby="title">
-<title id="title">cpf stress --seed 5 --iterations 20</title>
+<title id="title">cpf stress --seed 5 --iterations 20 --no-iteration-progress</title>
 <rect width="932" height="317" rx="10" fill="#1b1d23"/>
 <path d="M0 38H932" stroke="#5c6370"/>
 <g font-family="ui-monospace, SFMono-Regular, Consolas, monospace" font-size="14">
-<text x="16" y="25" fill="#d8dee9">cpf stress --seed 5 --iterations 20</text>
+<text x="16" y="25" fill="#d8dee9">cpf stress --seed 5 --iterations 20 --no-iteration-progress</text>
 <text x="16" y="69" fill="#d8dee9" textLength="9" lengthAdjust="spacingAndGlyphs" xml:space="preserve">s</text>
 <text x="25" y="69" fill="#d8dee9" textLength="9" lengthAdjust="spacingAndGlyphs" xml:space="preserve">t</text>
 <text x="34" y="69" fill="#d8dee9" textLength="9" lengthAdjust="spacingAndGlyphs" xml:space="preserve">r</text>

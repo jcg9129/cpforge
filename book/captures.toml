@@ -443,7 +443,7 @@ columns = 100
 lines = 22
 setup = "stress-clean"
 cwd = "."
-command = "cpf stress --seed 5 --iterations 20"
+command = "cpf stress --seed 5 --iterations 20 --no-iteration-progress"
 replay = "product"
 
 [[capture]]

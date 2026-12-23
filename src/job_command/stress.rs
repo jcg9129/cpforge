@@ -15,6 +15,7 @@ pub(crate) struct StressSearch {
     iterations: Option<u64>,
     time: Option<String>,
     keep_going: bool,
+    iteration_progress: bool,
     shrink: bool,
     shrink_attempts: Option<u32>,
     shrink_time: Option<String>,
@@ -34,6 +35,7 @@ impl StressSearch {
             iterations: args.iterations,
             time: args.time.clone(),
             keep_going: args.keep_going,
+            iteration_progress: !args.no_iteration_progress,
             shrink: args.shrink,
             shrink_attempts: args.shrink_attempts,
             shrink_time: args.shrink_time.clone(),
@@ -42,6 +44,9 @@ impl StressSearch {
     }
 }
 impl JobCommand for StressSearch {
+    fn iteration_progress(&self) -> bool {
+        self.iteration_progress
+    }
     fn transcript_playback(&self) -> Option<&crate::cli::TranscriptPlayback> {
         self.playback.as_ref()
     }

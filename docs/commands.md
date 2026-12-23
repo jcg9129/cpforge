@@ -1957,6 +1957,7 @@ Stress supports batch, interactive and two-pass problems on Linux and macOS.
 ```
 cpf [--problem <ref>] stress [--profile <p>] [--deadline <d>] [--seed <u64>]
                              [--iterations <n>] [--time <duration>] [--keep-going]
+                             [--no-iteration-progress]
                              [--shrink] [--shrink-attempts <n>] [--shrink-time <duration>]
                              [--cache] [--no-cache] [--json | --events[=output]]
 cpf [--problem <ref>] stress --replay <id> [--profile <p>] [--deadline <d>] [--json | --events[=output]]
@@ -1980,6 +1981,9 @@ job; an infrastructure failure always does (§5). The job is a managed job
 like `cpf test`: `--json` prints its report, `--events` streams iteration
 events (report contract §§6, 7), and its working files are released after
 every iteration, so any number of iterations runs in bounded space (§6).
+`--no-iteration-progress` suppresses human iteration notices, including
+time-based passing notices. Sample results, the final summary and machine
+events are still emitted.
 
 For an interactive problem, each iteration runs the generator, optional
 validator, a brute session and then a candidate session. Each session uses

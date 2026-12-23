@@ -112,7 +112,7 @@ fn every_pair_and_all_four_contributions_obey_specificity_before_layer() {
                         let config = compose_config(
                             &user,
                             &workspace,
-                            &problem("codeforces:1950A", ""),
+                            &problem("codeforces:1950-a", ""),
                             platform,
                         );
                         let target = target(&config, profile);
@@ -155,7 +155,7 @@ fn profiles_replace_site_commands_and_site_profiles_override_generic_profiles() 
                     [languages.cpp.profiles.debug.build]\nargv=['user-debug']\n\
                     [sites.codeforces.languages.cpp.profiles.debug.build]\nargv=['site-debug']\n";
         let workspace = "[languages.cpp.profiles.debug.build]\nargv=['workspace-debug']\n";
-        let id = problem("codeforces:1950A", "");
+        let id = problem("codeforces:1950-a", "");
         let config = compose_config(user, workspace, &id, platform);
         assert_eq!(
             command(target(&config, None).build.as_ref().unwrap()),
@@ -194,7 +194,7 @@ fn sites_are_matched_from_identity_for_placeholders_fetched_and_mixed_contest_me
                 [sites.poj.languages.cpp.build]\nargv=['poj']\n";
     for (id, expected) in [
         ("atcoder:abc086_a", "atcoder"),
-        ("codeforces:1950A", "codeforces"),
+        ("codeforces:1950-a", "codeforces"),
         ("local:sum", "local"),
         ("poj:1000", "poj"),
     ] {

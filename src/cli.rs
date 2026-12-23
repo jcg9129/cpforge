@@ -574,6 +574,9 @@ pub struct StressArgs {
     /// Continue searching after a failing iteration
     #[arg(long, conflicts_with_all = ["replay", "replay_binaries"])]
     pub keep_going: bool,
+    /// Suppress human iteration progress notices
+    #[arg(long)]
+    pub no_iteration_progress: bool,
     /// Try smaller declared input sizes after a candidate failure
     #[arg(long, conflicts_with_all = ["replay", "replay_binaries", "keep_going"])]
     pub shrink: bool,
@@ -1047,6 +1050,20 @@ mod tests {
         };
         args.validate_playback()?;
         Ok(args)
+    }
+
+    #[test]
+    fn stress_iteration_progress_is_enabled_unless_disabled() {
+        assert!(
+            !stress_args(&["cpf", "stress"])
+                .unwrap()
+                .no_iteration_progress
+        );
+        assert!(
+            stress_args(&["cpf", "stress", "--no-iteration-progress"])
+                .unwrap()
+                .no_iteration_progress
+        );
     }
 
     #[test]

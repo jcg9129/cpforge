@@ -202,12 +202,12 @@ workspace arrive with the registry (§6.1).
   byte string length-prefixed (`u64` length, then bytes); paths relative to
   the problem directory, components joined by `/`, as raw bytes on Unix and
   WTF-8 on Windows; order by ascending byte order of the encoded path or id.
-  - `source`: `"cpf-fp-source-v1"` (as a byte string), file count, then
+  - `source`: `"cpf-fp-source-v2"` (as a byte string), file count, then
     per file of `inputs/src/` its path and content (each a byte string);
-    then the build profile name (a byte string, empty when no profile is
+    then the selected profile name (a byte string, empty when no profile is
     selected); then
-    the **resolved build command**, encoded here and not by reference:
-    these **covered build settings** after config resolution (C §2, §4): whether a build stage exists, its command (`argv` or
+    the **resolved build and run commands**, encoded here and not by reference:
+    these **covered stage settings** after config resolution (C §2, §4): whether a build stage exists, each stage's command (`argv` or
     `shell`), `cwd`, `env_remove` and `env`. Not covered: `deadline_s`,
     `stdout_cap`, `stderr_cap`, `limits` and the inherited environment.
     `unchanged` therefore means **equality of these recorded inputs**, not
@@ -221,7 +221,7 @@ workspace arrive with the registry (§6.1).
     byte string, since a build may expand `{entry}` and Java's required
     output derives from it (`solution_files` is not covered: it changes no
     build input); then
-    one tag byte `0` = build-free target (nothing follows) or `1` = build
+    one tag byte `0` = build-free target or `1` = build
     stage, followed by the stage **as merged and validated but not
     expanded**: placeholders stay as their literal text (`{sources}`,
     `{artifact}`), so job-specific paths never enter the fingerprint and
@@ -241,6 +241,11 @@ workspace arrive with the registry (§6.1).
     tag byte `1` = set followed by the value, or `0` = unset, `NAME =
     false`). Strings are raw bytes on Unix, WTF-8 on Windows. The inherited
     baseline environment (C §4.3 step 1) is not part of the fingerprint.
+    The resolved run stage follows the optional build stage, with the same
+    command/cwd/environment encoding. Both stages include matched-site language
+    and selected profile rows through ordinary config resolution; unrelated site
+    rows and provenance are excluded. Version 2 adds the run stage; existing
+    version-1 facts compare as changed until another completed run replaces them.
   - `tests`: `"cpf-fp-tests-v1"`, test count, then per enabled frozen test
     (S §7) its id, input bytes, and the answer as one tag byte (`0` absent,
     `1` present) followed, when present, by its bytes (so empty and absent

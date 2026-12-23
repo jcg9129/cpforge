@@ -57,6 +57,9 @@ pub(crate) use stress::StressSearch;
 /// Command-specific policy, evaluated before job registration. Test selection
 /// must return stable catalog ids; the shared pipeline freezes that exact list.
 pub trait JobCommand {
+    fn iteration_progress(&self) -> bool {
+        true
+    }
     fn jobs(&self) -> u8 {
         1
     }
@@ -1113,6 +1116,7 @@ fn run_job(
         .file_io(file_io)
         .map_err(|e| Error::Config(e.to_string()))?
         .output_events(mode.output_chunks())
+        .iteration_progress(command.iteration_progress())
         .test_jobs(command.jobs());
         if let Some(playback) = playback {
             engine = engine.transcript_playback(playback.source, playback.eager, kind);

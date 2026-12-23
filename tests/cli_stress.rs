@@ -316,6 +316,29 @@ fn st_r01_generator_seed_is_last_argument_and_increases() {
     }
 }
 
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[test]
+fn iteration_progress_can_be_disabled_without_changing_search_results() {
+    let f = Fixture::new();
+    // A failure emits an iteration notice regardless of the progress timer.
+    f.program("main.py", "print('different')\n");
+    for disabled in [false, true] {
+        let mut args = vec!["stress", "--json", "--seed", "0", "--iterations", "1"];
+        if disabled {
+            args.push("--no-iteration-progress");
+        }
+        let output = f.run(&args, 1);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(stderr.contains("iteration 0:"), !disabled, "{stderr}");
+        assert!(stderr.contains("stress start seed: 0"), "{stderr}");
+        assert!(stderr.contains("1 iterations from seed 0"), "{stderr}");
+        let doc = wire::read::read_json(&output.stdout).unwrap();
+        assert_eq!(doc["stress"]["iterations"]["retired"], "1");
+        assert_eq!(doc["stress"]["classes"][0]["class"], "candidate_failure");
+        assert_eq!(doc["stress"]["classes"][0]["count"], "1");
+    }
+}
+
 #[test]
 fn st_r02_seed_boundary_and_wrapping_refusal_before_admission() {
     let f = Fixture::new();

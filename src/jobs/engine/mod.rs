@@ -193,6 +193,7 @@ type Observer = dyn Fn(Point) + Send + Sync;
 
 #[derive(Debug)]
 pub struct Engine<'probe> {
+    iteration_progress: bool,
     test_jobs: u8,
     playback: Option<Box<playback::Request>>,
     submission: Option<Box<crate::submit::stage::State>>,
@@ -381,6 +382,7 @@ impl<'probe> Engine<'probe> {
             return Err(PlanError::TooManyExecutions);
         }
         let engine = Self {
+            iteration_progress: true,
             playback: None,
             submission: None,
             ready,
@@ -614,6 +616,12 @@ impl<'probe> Engine<'probe> {
         self
     }
 
+    /// Control human stress iteration notices independently of results/events.
+    pub fn iteration_progress(mut self, enabled: bool) -> Self {
+        self.iteration_progress = enabled;
+        self
+    }
+
     pub fn plan(&self) -> &[PlannedExecution] {
         &self.plan
     }
@@ -660,6 +668,7 @@ impl<'probe> Engine<'probe> {
         retirement: &mut dyn stress::RetirementHooks,
     ) -> Arc<FinalizedReport> {
         let Self {
+            iteration_progress,
             test_jobs,
             playback,
             mut submission,
@@ -2313,6 +2322,7 @@ impl<'probe> Engine<'probe> {
             details.stress = Some(Box::new(stress::StressReport::new(request.schedule)));
             match caught(context.stress_loop(
                 *request,
+                iteration_progress,
                 builds_succeeded,
                 report_refused,
                 executor,

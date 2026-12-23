@@ -136,12 +136,14 @@ cpf test
 Run a bounded fresh search after the fix:
 
 ```sh
-cpf stress --seed 5 --iterations 20
+cpf stress --seed 5 --iterations 20 --no-iteration-progress
 ```
 
 ![Twenty deterministic iterations find no failure](images/generated/stress-clean.svg)
 
-Passing these iterations is evidence for the fix, not a proof. Use
+`--no-iteration-progress` keeps this bounded search's output independent of
+how often the progress timer fires. Passing these iterations is evidence for
+the fix, not a proof. Use
 `cpf stress ls` to list saved failures and `cpf stress --replay FAILURE` to
 rebuild and replay one. `--replay-binaries FAILURE` uses retained programs
 on a compatible host.

@@ -75,7 +75,8 @@ class GuideExampleTests(unittest.TestCase):
                     'stress-promote', 'stress-fixed', 'stress-clean', 'ui-stress', 'ui-stress-form'):
             self.assertEqual(items[id_]['replay'], 'product')
         self.assertEqual(items['stress']['command'], 'cpf stress --seed 5 --iterations 1 --shrink')
-        self.assertEqual(items['stress-clean']['command'], 'cpf stress --seed 5 --iterations 20')
+        self.assertEqual(items['stress-clean']['command'],
+                         'cpf stress --seed 5 --iterations 20 --no-iteration-progress')
         self.assertEqual(items['stress-promote']['command'], 'cpf test add --from-stress FAILURE')
         self.assertEqual(items['stress']['exit'], 1)
         self.assertEqual(items['interactive']['exit'], 1)

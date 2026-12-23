@@ -22,6 +22,9 @@ impl Fixture {
         ))
     }
     fn target(&self, extra: &str) -> TargetPlan {
+        self.target_with_profile(extra, None)
+    }
+    fn target_with_profile(&self, extra: &str, profile: Option<&str>) -> TargetPlan {
         fs::write(self.0.join("problem.toml"), format!("schema = 1\n[problem]\nid = 'local:p'\n[config]\nlanguage = 'python'\nsources = ['a']\n{extra}")).unwrap();
         load_config(&ConfigRequest {
             environment: Environment::default(),
@@ -30,6 +33,7 @@ impl Fixture {
             config_path: Some(self.0.join("user.toml")),
             workspace_root: Some(self.0.clone()),
             problem_file: Some(self.0.join("problem.toml")),
+            profile: profile.map(str::to_owned),
             ..ConfigRequest::default()
         })
         .target()
@@ -65,14 +69,14 @@ fn from_hex(text: &str) -> Vec<u8> {
 #[test]
 fn golden_source_bytes_and_sha256() {
     let f = Fixture::new();
-    let target = f.target("");
+    let target = f.target("[config.run]\nargv = ['run', '{source}']\n");
     let files = [f.source()];
     let mut encoded = Vec::new();
     encode_source(&mut encoded, &files, &target).unwrap();
     // Domain, one (a, X) file, empty profile, one source a, no support,
-    // no entry and build-free tag. All lengths are explicit u64 LE.
-    let expected = from_hex(concat!(
-        "10000000000000006370662d66702d736f757263652d7631",
+    // no entry, build-free tag and the run stage. All lengths are explicit u64 LE.
+    let mut expected = from_hex(concat!(
+        "10000000000000006370662d66702d736f757263652d7632",
         "0100000000000000010000000000000061010000000000000058",
         "0000000000000000",
         "0100000000000000010000000000000061",
@@ -80,10 +84,11 @@ fn golden_source_bytes_and_sha256() {
         "00",
         "00"
     ));
+    expected.extend_from_slice(&from_hex("000200000000000000030000000000000072756e08000000000000007b736f757263657d000000000000000000000000000000000000"));
     assert_eq!(encoded, expected);
     assert_eq!(
         source_fingerprint(&files, &target).unwrap().as_slice(),
-        from_hex("e3dfd410146e370600880dd56f281ba6613b53d1f421d6be667b366e39d7f9c0")
+        from_hex("9330679de1ae0e0a67ac4bc6c6ab9f6cb771ba640d8d4e221c6deaae73ca39dd")
     );
     assert_eq!(
         source_fingerprint(&files, &target).unwrap().as_slice(),
@@ -376,12 +381,12 @@ fn cwd_path_is_lexically_joined_not_canonicalized() {
 fn golden_role_and_entry_vectors_change_hash_without_file_byte_changes() {
     let f = Fixture::new();
     let files = [f.source()];
-    let mut support = f.target("");
+    let mut support = f.target("[config.run]\nargv = ['run', '{source}']\n");
     support.support_files = std::mem::take(&mut support.sources);
-    let entry = f.target("entry = 'E'\n");
+    let entry = f.target("entry = 'E'\n[config.run]\nargv = ['run', '{source}']\n");
     // Domain and file, empty profile, sources, support files, entry, build tag.
     let role_bytes = from_hex(concat!(
-        "10000000000000006370662d66702d736f757263652d7631",
+        "10000000000000006370662d66702d736f757263652d7632",
         "0100000000000000010000000000000061010000000000000058",
         "0000000000000000",
         "0000000000000000",
@@ -390,7 +395,7 @@ fn golden_role_and_entry_vectors_change_hash_without_file_byte_changes() {
         "00"
     ));
     let entry_bytes = from_hex(concat!(
-        "10000000000000006370662d66702d736f757263652d7631",
+        "10000000000000006370662d66702d736f757263652d7632",
         "0100000000000000010000000000000061010000000000000058",
         "0000000000000000",
         "0100000000000000010000000000000061",
@@ -398,8 +403,13 @@ fn golden_role_and_entry_vectors_change_hash_without_file_byte_changes() {
         "01010000000000000045",
         "00"
     ));
-    let original = source_fingerprint(&files, &f.target("")).unwrap();
-    for (target, expected) in [(support, role_bytes), (entry, entry_bytes)] {
+    let original = source_fingerprint(
+        &files,
+        &f.target("[config.run]\nargv = ['run', '{source}']\n"),
+    )
+    .unwrap();
+    for (target, mut expected) in [(support, role_bytes), (entry, entry_bytes)] {
+        expected.extend_from_slice(&from_hex("000200000000000000030000000000000072756e08000000000000007b736f757263657d000000000000000000000000000000000000"));
         let mut encoded = Vec::new();
         encode_source(&mut encoded, &files, &target).unwrap();
         assert_eq!(encoded, expected);
@@ -407,6 +417,70 @@ fn golden_role_and_entry_vectors_change_hash_without_file_byte_changes() {
         assert_eq!(hash.as_slice(), &Sha256::digest(expected)[..]);
         assert_ne!(hash, original);
     }
+}
+
+#[test]
+fn resolved_site_language_and_profile_run_settings_affect_source_fingerprint() {
+    let f = Fixture::new();
+    let files = [f.source()];
+    for profile in [None, Some("debug")] {
+        let suffix = profile.map_or(String::new(), |p| format!(".profiles.{p}"));
+        let settings = |site: &str, variant: u8| {
+            format!(
+                "schema=1\n[{site}languages.python{suffix}.run]\n\
+                 argv=['runner','{{source}}']\nenv={{VARIANT='{variant}'}}\n"
+            )
+        };
+        f.file("cpforge.toml", settings("", 1).as_bytes());
+        let original = source_fingerprint(&files, &f.target_with_profile("", profile)).unwrap();
+        // Moving identical values into the matched site does not change inputs.
+        f.file("cpforge.toml", settings("sites.local.", 1).as_bytes());
+        assert_eq!(
+            original,
+            source_fingerprint(&files, &f.target_with_profile("", profile)).unwrap()
+        );
+        f.file("cpforge.toml", settings("sites.local.", 2).as_bytes());
+        assert_ne!(
+            original,
+            source_fingerprint(&files, &f.target_with_profile("", profile)).unwrap()
+        );
+        let unrelated = format!(
+            "{}\n[sites.atcoder.languages.python{suffix}.run]\nargv=['unrelated']\n",
+            settings("sites.local.", 1)
+        );
+        f.file("cpforge.toml", unrelated.as_bytes());
+        assert_eq!(
+            original,
+            source_fingerprint(&files, &f.target_with_profile("", profile)).unwrap()
+        );
+    }
+}
+
+#[test]
+fn covered_run_fields_change_source_fingerprint() {
+    let f = Fixture::new();
+    let files = [f.source()];
+    let settings = "[config.run]\nargv=['runner','{source}']\n";
+    let target = f.target(settings);
+    let original = source_fingerprint(&files, &target).unwrap();
+    for changed in [
+        settings.replace("'runner'", "'other'"),
+        format!("{settings}cwd={{selector='problem'}}\n"),
+        format!("{settings}env={{VARIANT='2'}}\n"),
+        format!("{settings}env_remove=['VARIANT']\n"),
+        "[config.run]\nshell={interpreter=['sh','-c'],script='runner'}\n".into(),
+    ] {
+        assert_ne!(
+            original,
+            source_fingerprint(&files, &f.target(&changed)).unwrap()
+        );
+    }
+    let mut excluded = target;
+    excluded.run.deadline.milliseconds.value += 1;
+    excluded.run.stdout.bytes.value += 1;
+    excluded.run.stderr.bytes.value += 1;
+    excluded.run.limits = crate::config::Limits::default();
+    assert_eq!(original, source_fingerprint(&files, &excluded).unwrap());
 }
 
 fn judge_config() -> crate::report::CheckConfig {

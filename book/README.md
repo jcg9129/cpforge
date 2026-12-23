@@ -70,7 +70,8 @@ build includes the default `ui` feature and `http-test-hooks`.
 
 Stress captures show samples passing, configuration, the failing search,
 shrunk input/expected/actual, promotion, the corrected catalog run, and a clean
-20-iteration search. The generator reads size and seed, using `std::mt19937`'s
+20-iteration search with `--no-iteration-progress` so timing cannot add
+iteration notices. The generator reads size and seed, using `std::mt19937`'s
 raw values modulo size. Seed 5 gives `4 7` at size 8 and `2 1` at size 2.
 Capture commands/cwds containing `FAILURE` resolve to the real original id
 created by setup; the title uses the same fixed failure epoch as screen text.
