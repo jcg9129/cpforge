@@ -599,6 +599,10 @@ fn load_notes(
         .join("\n"))
 }
 
+pub(crate) fn pick_problem(root: &std::path::Path) -> Result<Option<String>, Error> {
+    picker::run(root)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -643,8 +647,4 @@ mod tests {
             assert!(state.quit); // loop exits through owned job/terminal cleanup
         }
     }
-}
-
-pub(crate) fn pick_problem(root: &std::path::Path) -> Result<Option<String>, Error> {
-    picker::run(root)
 }

@@ -1,6 +1,5 @@
 //! The switch picker shares the UI's terminal lifecycle, widgets and theme.
 use std::path::Path;
-use std::time::Duration;
 
 use ratatui::{
     Frame,
@@ -204,7 +203,7 @@ pub(super) fn run(root: &Path) -> Result<Option<String>, Error> {
         terminal
             .draw(|frame| picker.draw(frame))
             .map_err(ui_error)?;
-        let ready = match event::poll(Duration::from_millis(100)) {
+        let ready = match event::poll(std::time::Duration::from_millis(100)) {
             Ok(ready) => ready,
             Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
             Err(error) => return Err(ui_error(error)),
