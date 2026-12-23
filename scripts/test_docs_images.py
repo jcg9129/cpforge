@@ -180,6 +180,8 @@ class SubstitutionTests(unittest.TestCase):
     def test_full_job_ids_and_contextual_suffixes(self):
         job = '20261222230000123-abcdef0123456789'
         self.assertEqual(normalised('job ' + job), 'job 20261222120000000-6b1a9c3e4d8fa2c1')
+        self.assertEqual(normalised('submission v-20261223T144117762Z-e93e98de (stage, tested)'),
+                         'submission v-20261223T120000000Z-1a2b3c4d (stage, tested)')
         self.assertEqual(normalised('job abcdef'), 'job 8fa2c1')
         self.assertEqual(normalised('abcdef -> 123abc'), '8fa2c1 -> 8fa2c2')
         self.assertEqual(normalised('token abcdef; answer 123abc'), 'token abcdef; answer 123abc')

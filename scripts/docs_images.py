@@ -93,6 +93,7 @@ SUBSTITUTIONS = (
     ("comparison job ids", r"\b[0-9a-f]{6} -> [0-9a-f]{6}\b", "8fa2c1 -> 8fa2c2"),
     ("history detail job suffix", r"[0-9]+ tests \| (?P<value>[0-9a-f]{6})\b", JOB[-6:]),
     ("UI local dates", r"\b[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}:[0-9]{2}\b", "12-22 12:00:00"),
+    ("submission version ids", r"\bv-[0-9]{8}T[0-9]{9}Z-[0-9a-f]{8}\b", "v-20261223T120000000Z-1a2b3c4d"),
     ("last run age", rf"last run {CHIP} \| (?P<value>just now|[0-9]+ (?:min|h|d) ago)", "2 min ago"),
 )
 # Explicit display contexts distinguish measurements from limits and test bytes.

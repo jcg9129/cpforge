@@ -373,11 +373,17 @@ fn submit_profile_names_and_false_are_allowed_only_in_language_submit_settings()
             );
             assert!(!raw.diagnostics.is_empty());
         }
-        let raw = layer("[config]\nsubmit=false\n", LayerKind::Problem, platform);
+        let raw = layer(
+            "[problem]\nid='local:p'\n[config]\nsubmit=false\n",
+            LayerKind::Problem,
+            platform,
+        );
         assert!(
             raw.diagnostics
                 .iter()
-                .any(|d| d.origin.key_path == "config.submit")
+                .any(|d| d.message == "unknown configuration key"),
+            "{:?}",
+            raw.diagnostics
         );
         let report = report(
             "[languages.cpp.profiles.judge.build]\nargv=['cc']\n[languages.cpp.submit]\nargv=['inline']\nprofile='judg'\n",
