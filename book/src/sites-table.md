@@ -4,7 +4,7 @@ These are tested URL examples. Replace the problem or contest id with yours.
 The linked site contract lists aliases and id rules.
 
 | Site | Problem URL | Contest URL |
-|---|---|---|---|
+|---|---|---|
 | `atcoder` | `https://atcoder.jp/contests/abc086/tasks/abc086_a` | `https://atcoder.jp/contests/abc086` |
 | `cses` | `https://cses.fi/problemset/task/1068` | `https://cses.fi/510/list/` |
 | `codeforces` | `https://codeforces.com/contest/1950/problem/A` | `https://codeforces.com/contest/1950` |

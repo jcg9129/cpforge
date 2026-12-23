@@ -552,6 +552,10 @@ class BookTests(unittest.TestCase):
                     ('init',), ('fetch', 'https://cses.fi/problemset/task/1068'), ('switch', 'cses:1068')])
 
     def test_generated_site_table_is_current_and_covers_adapters(self):
+        rows = [line for line in sites.table().splitlines() if line.startswith('|')]
+        self.assertTrue(rows)
+        # Markdown renders a table only when the separator matches the header.
+        self.assertEqual({line.count('|') for line in rows}, {rows[0].count('|')})
         self.assertEqual(sites.TARGET.read_text(), sites.table())
         adapters = {p.stem for p in (images.ROOT / 'src/sites').glob('*.rs') if (images.ROOT / 'tests/fixtures/sites' / p.stem).is_dir()}
         table = sites.table()
