@@ -35,6 +35,11 @@ def normalised(text, **kwargs):
 
 
 class RendererTests(unittest.TestCase):
+    def test_live_finished_run_time_is_fixed_and_keeps_width(self):
+        for measured in ('783 ms', '696 ms'):
+            line = f'│ ✓   {measured}  [build]  exit 0 | awaiting decision | build  │'
+            self.assertEqual(normalised(line), '│ ✓    12 ms  [build]  exit 0 | awaiting decision | build  │')
+
     def test_transcript_offsets_increase_down_a_screen(self):
         images._OFFSET_STEP[0] = 0
         rows = []

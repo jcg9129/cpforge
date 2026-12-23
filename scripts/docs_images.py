@@ -106,6 +106,7 @@ METRICS = (
     ("history time", rf"[0-9]+/[0-9]+ +(?P<value>{DURATION})", "12 ms"),
     ("live elapsed", rf"[0-9]+ / [0-9]+ tests \| (?P<value>{DURATION})", "125 ms"),
     ("live run time", rf"  {SPINNER}  (?P<value>{DURATION}) (?={GAUGE} )", "125 ms"),
+    ("live finished run time", rf"(?:✓|✗) +(?P<value>{DURATION})  \[", lambda m: f"{'12 ms':>{len(m['value'])}}"),
     ("live spinner", rf"  (?P<value>{SPINNER})  (?=125 ms )", lambda m: "⠋" if ord(m['value']) > 127 else "|"),
     ("time bars", rf"(?:{CHIP} +|  {SPINNER}  ){DURATION} (?P<value>{GAUGE}) ", lambda m: "▰▱▱▱▱▱▱▱" if "▱" in m['value'] or "▰" in m['value'] else "#-------"),
     ("stress elapsed", r"iterations from seed [0-9]+ in (?P<value>[0-9]+\.[0-9]{3})s", "0.125"),
