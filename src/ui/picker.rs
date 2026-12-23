@@ -195,14 +195,19 @@ pub(super) fn run(root: &Path) -> Result<Option<String>, Error> {
     enable_raw_mode().map_err(ui_error)?;
     crossterm::execute!(io::stderr(), EnterAlternateScreen, Hide).map_err(ui_error)?;
     let mut terminal = Terminal::new(CrosstermBackend::new(io::stderr())).map_err(ui_error)?;
+    // Draw only after an event: an idle picker writes nothing to the terminal.
+    let mut dirty = true;
     loop {
         #[cfg(unix)]
         if SIGNALS.exit_code().is_some() {
             return Ok(None);
         }
-        terminal
-            .draw(|frame| picker.draw(frame))
-            .map_err(ui_error)?;
+        if dirty {
+            terminal
+                .draw(|frame| picker.draw(frame))
+                .map_err(ui_error)?;
+            dirty = false;
+        }
         let ready = match event::poll(std::time::Duration::from_millis(100)) {
             Ok(ready) => ready,
             Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
@@ -214,6 +219,7 @@ pub(super) fn run(root: &Path) -> Result<Option<String>, Error> {
                 Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
                 Err(error) => return Err(ui_error(error)),
             };
+            dirty = true;
             if let Event::Key(key) = event {
                 match picker.key(key) {
                     Action::Select(identity) => return Ok(Some(identity)),
