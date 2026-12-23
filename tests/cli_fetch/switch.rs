@@ -104,6 +104,11 @@ fn contest_switch_requires_exactly_one_selected_member_before_publication() {
 #[test]
 fn switch_on_fetch_runs_the_usual_trusted_hook_with_its_own_signal_listener() {
     let f = Fixture::new();
+    // Fetch's minimal fixture skips init, but switch hooks need job admission.
+    f.write(
+        ".cpforge/job-seq",
+        "schema=1\nepoch='0123456789abcdef0123456789abcdef'\nnext='0'\n",
+    );
     let root = serde_json::to_string(f.0.0.to_str().unwrap()).unwrap();
     f.write(
         "cpforge/config.toml",
@@ -112,19 +117,37 @@ fn switch_on_fetch_runs_the_usual_trusted_hook_with_its_own_signal_listener() {
     f.write("cpforge.toml", "schema=1\n[commands.selected]\nargv=['/bin/sh', '{workspace}/hook.sh', '{problem_id}', '{workspace}']\n[hooks]\non_switch=['selected']\n");
     f.write(
         "hook.sh",
-        "printf '%s\\n' \"$1\" > \"$2/selected-by-hook\"\n",
+        "printf '%s\\n' \"$1\" > \"$2/selected-by-hook\"\necho hook-out\necho hook-err >&2\n",
     );
-    f.replay(&[exchange(URL, 200, &body("atcoder"))]);
-    let args = ["fetch", URL, "--switch", "--json"];
-    let mut command = f.command_with_config(&args, false);
-    command.env_remove("CPF_HOOK_DEPTH");
-    let output = f.run_command(command, &args, 0);
-    let _: Value = serde_json::from_slice(&output.stdout).unwrap();
-    assert_eq!(
-        fs::read_to_string(f.path("selected-by-hook")).unwrap(),
-        format!("{ID}\n")
-    );
-    assert_eq!(saved(&f).as_deref(), Some(ID));
+    for args in [
+        &["fetch", URL, "--switch", "--json"][..],
+        &["fetch", URL, "--switch"][..],
+        &["switch", ID][..],
+    ] {
+        if args[0] == "fetch" {
+            f.replay(&[exchange(URL, 200, &body("atcoder"))]);
+        }
+        let mut command = f.command_with_config(args, false);
+        command.env_remove("CPF_HOOK_DEPTH");
+        let output = f.run_command(command, args, 0);
+        if args.contains(&"--json") {
+            let doc: Value = serde_json::from_slice(&output.stdout).unwrap();
+            assert_eq!(doc["problems"][0]["identity"], ID);
+        } else {
+            assert_eq!(output.stdout, format!("{ID}\n").as_bytes());
+        }
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        for text in ["hook-out", "hook-err", "cpf: switch hooks: succeeded"] {
+            assert!(stderr.contains(text), "{args:?}: {stderr}");
+        }
+        assert_eq!(
+            fs::read_to_string(f.path("selected-by-hook"))
+                .unwrap_or_else(|error| panic!("{args:?}: {error}; {stderr}")),
+            format!("{ID}\n")
+        );
+        assert_eq!(saved(&f).as_deref(), Some(ID));
+        fs::remove_file(f.path("selected-by-hook")).unwrap();
+    }
 }
 
 #[test]
