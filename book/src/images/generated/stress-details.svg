@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="932" height="127" viewBox="0 0 932 127" role="img" aria-labelledby="title">
+<title id="title">cat input out/brute out/candidate</title>
+<rect width="932" height="127" rx="10" fill="#1b1d23"/>
+<path d="M0 38H932" stroke="#5c6370"/>
+<g font-family="ui-monospace, SFMono-Regular, Consolas, monospace" font-size="14">
+<text x="16" y="25" fill="#d8dee9">cat input out/brute out/candidate</text>
+<text x="16" y="69" fill="#d8dee9" textLength="9" lengthAdjust="spacingAndGlyphs" xml:space="preserve">2</text>
+<text x="34" y="69" fill="#d8dee9" textLength="9" lengthAdjust="spacingAndGlyphs" xml:space="preserve">1</text>
+<text x="16" y="88" fill="#d8dee9" textLength="9" lengthAdjust="spacingAndGlyphs" xml:space="preserve">E</text>
+<text x="25" y="88" fill="#d8dee9" textLength="9" lengthAdjust="spacingAndGlyphs" xml:space="preserve">v</text>
+<text x="34" y="88" fill="#d8dee9" textLength="9" lengthAdjust="spacingAndGlyphs" xml:space="preserve">e</text>
+<text x="43" y="88" fill="#d8dee9" textLength="9" lengthAdjust="spacingAndGlyphs" xml:space="preserve">n</text>
+<text x="16" y="107" fill="#d8dee9" textLength="9" lengthAdjust="spacingAndGlyphs" xml:space="preserve">O</text>
+<text x="25" y="107" fill="#d8dee9" textLength="9" lengthAdjust="spacingAndGlyphs" xml:space="preserve">d</text>
+<text x="34" y="107" fill="#d8dee9" textLength="9" lengthAdjust="spacingAndGlyphs" xml:space="preserve">d</text>
+</g>
+</svg>
