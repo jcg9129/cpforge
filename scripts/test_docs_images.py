@@ -40,6 +40,17 @@ class RendererTests(unittest.TestCase):
             line = f'│ ✓   {measured}  [build]  exit 0 | awaiting decision | build  │'
             self.assertEqual(normalised(line), '│ ✓    12 ms  [build]  exit 0 | awaiting decision | build  │')
 
+    def test_live_run_time_and_gauge_do_not_depend_on_measured_widths(self):
+        rows = set()
+        for measured in ('96 ms', '783 ms', '1.25 s'):
+            # The UI right-aligns the time in a fixed field before the border.
+            rows.add(normalised(f'│ ✓ {measured:>8}  [build]  exit 0 | awaiting decision | build  │'))
+        self.assertEqual(len(rows), 1, rows)
+        gauges = set()
+        for gauge, elapsed in (('▰' * 39 + '▱' * 40, '98 ms'), ('▰' * 39 + '▱' * 39, '1.25 s')):
+            gauges.add(normalised(f'{gauge}  1 / 2 tests | {elapsed}'))
+        self.assertEqual(len(gauges), 1, gauges)
+
     def test_transcript_offsets_increase_down_a_screen(self):
         images._OFFSET_STEP[0] = 0
         rows = []

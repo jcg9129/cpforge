@@ -106,7 +106,8 @@ METRICS = (
     ("history time", rf"[0-9]+/[0-9]+ +(?P<value>{DURATION})", "12 ms"),
     ("live elapsed", rf"[0-9]+ / [0-9]+ tests \| (?P<value>{DURATION})", "125 ms"),
     ("live run time", rf"  {SPINNER}  (?P<value>{DURATION}) (?={GAUGE} )", "125 ms"),
-    ("live finished run time", rf"(?:✓|✗) +(?P<value>{DURATION})  \[", lambda m: f"{'12 ms':>{len(m['value'])}}"),
+    # The UI right-aligns the time after the mark; fix the whole padded field.
+    ("live finished run time", rf"(?:✓|✗)(?P<value> +{DURATION})  \[", "    12 ms"),
     ("live spinner", rf"  (?P<value>{SPINNER})  (?=125 ms )", lambda m: "⠋" if ord(m['value']) > 127 else "|"),
     ("time bars", rf"(?:{CHIP} +|  {SPINNER}  ){DURATION} (?P<value>{GAUGE}) ", lambda m: "▰▱▱▱▱▱▱▱" if "▱" in m['value'] or "▰" in m['value'] else "#-------"),
     ("stress elapsed", r"iterations from seed [0-9]+ in (?P<value>[0-9]+\.[0-9]{3})s", "0.125"),
@@ -179,12 +180,16 @@ def normalise_cells(cells, replacements=(), metrics=True, job_ids=()):
     if metrics:
         rules += list(METRICS)
     width = len(cells)
-    # The Live heading's empty progress gauge resizes with the elapsed label.
-    # Normalise that dependent width as well, preserving the actual case count.
-    live = re.fullmatch(rf"(?P<gauge>[-▱]+) +(?P<label>0 / [0-9]+ tests \| )(?P<time>{DURATION}) *", text)
+    # The Live heading's progress gauge fills the width left by the elapsed
+    # label, so its length follows the measured time. Rebuild it from the
+    # actual done/total counts at the fixed label width.
+    live = re.fullmatch(rf"(?P<gauge>[-#▰▱]+) +(?P<label>(?P<done>[0-9]+) / (?P<total>[0-9]+) tests \| )(?P<time>{DURATION}) *", text)
     if metrics and live:
         label = live['label'] + '125 ms'
-        value = live['gauge'][0] * (width - len(label) - 1) + ' ' + label
+        length = width - len(label) - 1
+        filled = length * int(live['done']) // max(int(live['total']), 1)
+        full, empty = ("▰", "▱") if "▰" in live['gauge'] or "▱" in live['gauge'] else ("#", "-")
+        value = full * filled + empty * (length - filled) + ' ' + label
         return [cells[min(i, len(cells) - 1)]._replace(data=char) for i, char in enumerate(value)]
     # Do not shift a pane's final border when an inline measurement shrinks.
     border = cells[-1] if cells and cells[-1].data in ("|", "│") else None
