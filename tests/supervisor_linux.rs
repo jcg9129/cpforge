@@ -420,6 +420,11 @@ fn failed_creation_and_stdin_setup_leave_no_children_or_pipe_fds() {
     run_test(async {
         // Warm the reactor before measuring resource stability.
         success(&wait_root(spawn(&["exit:0"], false)).await, 0);
+        quiescent().await;
+        // All tests in this binary hold TEST_LOCK. In particular, do not put a
+        // transient warm-up process in the baseline. Darwin's process listing
+        // includes zombies and is observed separately from the consuming wait.
+        until(|| children().is_empty()).await;
         let before = children();
         let before_fds = fd_count();
         let pipe = stdout_pipe().unwrap();
@@ -450,7 +455,10 @@ fn failed_creation_and_stdin_setup_leave_no_children_or_pipe_fds() {
             spawn_root(bad_stdin, admit().unwrap(), &SpawnOptions::default()),
             Err(NotStarted::Setup(_))
         ));
-        assert_eq!(children(), before);
+        // File stdin setup fails before creation; Command owns any failed-exec
+        // child. Await the process-table observation, not another spawn/retry:
+        // a surviving child (including an unreaped zombie) never converges.
+        until(|| children() == before).await;
         assert_eq!(fd_count(), before_fds);
     });
 }

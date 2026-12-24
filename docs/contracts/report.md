@@ -3497,6 +3497,9 @@ clock), `events.enqueue`, `delivery.write`, `stderr.write`,
   pass shows only that this run published everything; it does not show
   that the host meets the E §6.2 service assumption. A failure blocks CI
   until classified as a defect or as a recorded platform finding.
+  The [C52 macOS finding](../decisions/runtime.md#c52-macos-final-report-publication)
+  records a complete saved report with a failed publication outcome and
+  the limits of the original diagnostic evidence.
 - **Saturation, then report** (portable, controlled writer): the first
   write gated until an enqueue has waited at `persist.credit` for 500 ms on
   the controlled clock, then released at 4 ms per write → no

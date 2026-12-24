@@ -280,7 +280,7 @@ impl Transport {
                     .iter()
                     .map(|host| (*host, address))
                     .collect::<Vec<_>>(),
-                timing.duration(10_000),
+                timing.timeout(10_000),
             )?),
             replay: None,
             connect_fault: None,
@@ -296,7 +296,7 @@ impl Transport {
     ) -> Result<Self, ClientError> {
         let mut transport = Self::server(address, timing)?;
         transport.connect_fault = Some(if blackhole {
-            (timing.duration(10_000), "timeout")
+            (timing.timeout(10_000), "timeout")
         } else {
             (Duration::ZERO, "transport")
         });
@@ -477,6 +477,29 @@ pub(super) fn response_time(actual: u64) -> u64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn spacing_fixture_accelerates_waits_without_shortening_timeout_bounds() {
+        let mut timing = Timing::default();
+        timing.test.divisor = 10;
+        assert_eq!(
+            timing.timeout(super::super::permit::ATTEMPT),
+            Duration::from_secs(3)
+        );
+        assert_eq!(timing.budget(), Duration::from_secs(90));
+        timing.test.unscaled_timeouts = true;
+        assert_eq!(timing.duration(2000), Duration::from_millis(200));
+        assert_eq!(timing.timeout(10_000), Duration::from_secs(10));
+        assert_eq!(
+            timing.timeout(super::super::permit::ATTEMPT),
+            Duration::from_secs(30)
+        );
+        assert_eq!(
+            timing.timeout(super::super::permit::LOCK_WAIT),
+            Duration::from_secs(120)
+        );
+        assert_eq!(timing.budget(), Duration::from_secs(900));
+    }
 
     #[test]
     fn binary_replay_allows_transaction_time_without_slowing_permit_waits() {

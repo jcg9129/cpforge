@@ -1307,7 +1307,7 @@ fn diff(state: &State, detail: &Detail, frame: &mut Frame<'_>, area: Rect, theme
 }
 
 fn live(state: &State, frame: &mut Frame<'_>, area: Rect, theme: Theme) {
-    let elapsed = state.live.started.map(|start| start.elapsed());
+    let elapsed = state.live.started.map(|start| state.live_elapsed(start));
     let elapsed_us = elapsed.map(|elapsed| elapsed.as_micros().min(u128::from(u64::MAX)) as u64);
     let label = format!(
         " {} / {} tests | {}",
@@ -1380,9 +1380,12 @@ fn live(state: &State, frame: &mut Frame<'_>, area: Rect, theme: Theme) {
                     fmt::human(&row.phase)
                 )));
             } else if row.phase == "running" || row.phase == "checking" {
-                let wall = row
-                    .started
-                    .map(|start| start.elapsed().as_micros().min(u128::from(u64::MAX)) as u64);
+                let wall = row.started.map(|start| {
+                    state
+                        .live_elapsed(start)
+                        .as_micros()
+                        .min(u128::from(u64::MAX)) as u64
+                });
                 spans.push(Span::styled(
                     format!("  {}  ", spinner[tick]),
                     theme.verdict("running"),
@@ -2061,6 +2064,50 @@ mod tests {
             let mut reader = events::Reader::default();
             reader.line(&header).unwrap();
             assert!(reader.line(&serde_json::to_vec(&invalid).unwrap()).is_err());
+        }
+    }
+
+    #[test]
+    fn guide_live_capture_keeps_geometry_and_styles_independent_of_elapsed_time() {
+        use std::time::{Duration, Instant};
+
+        for (width, height) in [(80, 24), (100, 32), (160, 48)] {
+            for (no_color, ascii) in [(false, false), (false, true), (true, false)] {
+                let mut state = fixture(Screen::Live, no_color);
+                state.ascii = ascii;
+                state.capture_live = true;
+                state.live.rows.clear();
+                state.live.total = 1;
+                state.live.done = 0;
+                let id = state.reports["local:p"].tests[0].id.clone();
+                let mut expected = None;
+                // Exercise different spinner frames, elapsed-field widths,
+                // gauge lengths, and the time bar's warning/limit thresholds.
+                for elapsed in [
+                    Duration::from_micros(10),
+                    Duration::from_millis(225),
+                    Duration::from_secs(90),
+                ] {
+                    let start = Instant::now() - elapsed;
+                    state.live.started = Some(start);
+                    state.live.rows.insert(
+                        id.clone(),
+                        crate::ui::state::LiveRow {
+                            phase: "running".into(),
+                            started: Some(start),
+                            ..Default::default()
+                        },
+                    );
+                    let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
+                    terminal.draw(|f| view(&mut state, f)).unwrap();
+                    let buffer = terminal.backend().buffer().clone();
+                    if let Some(expected) = &expected {
+                        assert_eq!(&buffer, expected);
+                    } else {
+                        expected = Some(buffer);
+                    }
+                }
+            }
         }
     }
 

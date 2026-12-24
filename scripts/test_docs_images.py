@@ -475,6 +475,27 @@ class BookTests(unittest.TestCase):
             self.assertEqual(command.call_args.args[0], 'cpf test --case adaptive')
             self.assertIn('OK adaptive', ''.join(images.screen_text((root / 'capture.svg').read_text())))
 
+    def test_live_generation_freezes_presentation_before_terminal_rendering(self):
+        item = next(item for item in images.captures() if item['id'] == 'ui-live')
+        with tempfile.TemporaryDirectory(dir=images.ROOT) as temp:
+            root = Path(temp)
+            temporary_directory = tempfile.TemporaryDirectory
+            def local_temp(**kwargs):
+                return temporary_directory(prefix=kwargs['prefix'], dir=root)
+            def setup(recipe, capture_root, cpf, env):
+                work = capture_root / 'demo'
+                work.mkdir()
+                return work
+            terminal = Mock(screen=screen(b'Runs small running'), status=None)
+            with patch.object(images.tempfile, 'TemporaryDirectory', side_effect=local_temp), \
+                    patch.object(images, 'setup', side_effect=setup), \
+                    patch.object(images, 'Terminal', return_value=terminal) as command:
+                images.generate(item, Path(__file__).resolve(), root / 'capture.svg')
+            self.assertEqual(command.call_args.args[2]['CPF_UI_CAPTURE'], '1')
+            terminal.wait.assert_any_call('small', timeout=30, absent=['queued'],
+                                          contains=['Runs', 'running'], quiet=0.0)
+            self.assertIn('running', ''.join(images.screen_text((root / 'capture.svg').read_text())))
+
     def test_terminal_chapter_mentions_ascii_once_and_wrong_answer_has_room(self):
         chapter = (images.ROOT / 'book/src/terminal.md').read_text()
         self.assertEqual(chapter.count('--ascii'), 1)

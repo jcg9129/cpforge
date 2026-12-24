@@ -252,6 +252,12 @@ fn app(
         State::new(no_color || std::env::var_os("NO_COLOR").is_some_and(|value| !value.is_empty()));
     state.ascii = theme::ascii_mode(ascii);
     state.truecolor = theme::truecolor(std::env::var("COLORTERM").ok().as_deref());
+    // Docs already use the HTTP fixture build. Freeze only presentation time;
+    // the job, events, cancellation and supervisor deadlines remain live.
+    #[cfg(feature = "http-test-hooks")]
+    {
+        state.capture_live = std::env::var("CPF_UI_CAPTURE").ok().as_deref() == Some("1");
+    }
     state.palette.config.clone_from(&runner.config);
     let (messages, inbox) = mpsc::channel();
     let (job_events, job_inbox) = mpsc::channel();

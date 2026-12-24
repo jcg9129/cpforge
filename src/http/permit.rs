@@ -138,6 +138,9 @@ pub struct TestTiming {
     pub diagnostics: super::test_hooks::Diagnostics,
     /// Integration fixtures use ten; zero means production time.
     pub divisor: u32,
+    /// Spacing fixtures accelerate waits, without turning runner scheduling or
+    /// durable permit writes into an artificially short timeout test.
+    pub unscaled_timeouts: bool,
     /// Binary replays keep fast waits but allow time for durable transactions.
     pub budget: Option<Duration>,
     pub wall_offset_ms: Option<Arc<std::sync::atomic::AtomicI64>>,
@@ -190,12 +193,19 @@ impl Timing {
     pub(crate) fn duration(&self, milliseconds: u64) -> Duration {
         Duration::from_millis(self.ms(milliseconds))
     }
+    pub(crate) fn timeout(&self, milliseconds: u64) -> Duration {
+        #[cfg(feature = "http-test-hooks")]
+        if self.test.unscaled_timeouts {
+            return Duration::from_millis(milliseconds);
+        }
+        self.duration(milliseconds)
+    }
     pub(crate) fn budget(&self) -> Duration {
         #[cfg(feature = "http-test-hooks")]
         if let Some(budget) = self.test.budget {
             return budget;
         }
-        self.duration(BUDGET_TIME)
+        self.timeout(BUDGET_TIME)
     }
     pub(crate) fn now(&self) -> u64 {
         #[cfg(feature = "http-test-hooks")]
@@ -441,7 +451,7 @@ impl PermitStore {
             .entry(path.clone())
             .or_default()
             .clone();
-        let lock_deadline = (Instant::now() + self.timing.duration(LOCK_WAIT)).min(deadline);
+        let lock_deadline = (Instant::now() + self.timing.timeout(LOCK_WAIT)).min(deadline);
         let local = tokio::select! {
             biased;
             _ = cancel.cancelled() => return Err(Failure::cancelled()),
@@ -622,7 +632,7 @@ impl Permit<'_> {
         self.failed
     }
     pub(crate) fn deadline(&self, budget: Instant) -> Instant {
-        (self.start + self.store.timing.duration(ATTEMPT)).min(budget)
+        (self.start + self.store.timing.timeout(ATTEMPT)).min(budget)
     }
     /// Use the transport's selected attempt deadline here as well as during
     /// receipt and decoding, so replay cannot expire before consuming its entry.

@@ -772,6 +772,10 @@ fn bulk_budget_is_shared_and_exhausted_members_still_get_outcomes() {
     // the 200-request bound this test pins; the shared bound is site-neutral.
     for site in ["cses", "cses-contest"] {
         run_test(move || async move {
+            // This row pins the request bound, not runner throughput. Anchor
+            // both permit wall time and deadlines to paused Tokio time: durable
+            // writes between requests must not spend the scaled time budget.
+            tokio::time::pause();
             let root = Directory::new();
             let (reference, page, members) = enumeration(site, 50);
             let mut exchanges = vec![page, member(&members[0].1, 200)];
@@ -808,6 +812,7 @@ fn bulk_budget_is_shared_and_exhausted_members_still_get_outcomes() {
             write(&root, "cpforge.toml", b"schema=1\n");
             let mut clock = timing();
             clock.test.divisor = 25;
+            clock.test.clock = Some((crate::http::server::now(), tokio::time::Instant::now()));
             let mut http = CachedDispatcher::new(
                 root.0.clone(),
                 Dispatcher::new(PermitStore::new(root.0.clone(), clock))
@@ -826,6 +831,7 @@ fn bulk_budget_is_shared_and_exhausted_members_still_get_outcomes() {
             )
             .await
             .unwrap();
+            assert_eq!(http.dispatcher.wire_requests(), 200);
             replay.assert_finished(http.dispatcher.wire_requests());
             assert_eq!(out.exit_code(), 9, "{out:?}");
             assert_eq!(out.problems.len(), 50);

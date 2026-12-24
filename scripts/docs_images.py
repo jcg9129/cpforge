@@ -543,6 +543,10 @@ def generate(item, cpf, destination):
                "COLUMNS": str(item["columns"]), "LINES": str(item["lines"]),
                # The hooks build refuses requests beyond this exact replay.
                "CPF_HTTP_REPLAY": str(root / "replay.json")}
+        if item["id"] == "ui-live":
+            # Freeze spinner, elapsed layout and time-bar style before drawing;
+            # text substitutions cannot repair timing-dependent cell styles.
+            env["CPF_UI_CAPTURE"] = "1"
         exchanges = replay_exchanges(item["replay"]) if "replay" in item else []
         write(root, "replay.json", json.dumps(exchanges))
         work = setup(item["setup"], root, cpf, env)

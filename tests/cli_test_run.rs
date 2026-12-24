@@ -365,11 +365,17 @@ mod execution {
 
     #[cfg(feature = "storage-test-hooks")]
     fn assert_all_published(w: &Workspace, report: &Value, count: usize) {
+        // Check delivery's publication outcome before opening report.json:
+        // failed publication can leave no file, or a complete late file.
+        assert_eq!(
+            report["persistence"]["report"]["kind"], "published",
+            "report persistence: {}; classify as a defect or a recorded platform finding (report contract §9.2)",
+            report["persistence"]
+        );
         let (directory, saved) = w.report();
         let mut delivered = report.clone();
         delivered.as_object_mut().unwrap().remove("persistence");
         assert_eq!(saved, delivered);
-        assert_eq!(report["persistence"]["report"]["kind"], "published");
         assert!(
             report["warnings"]
                 .as_array()
@@ -504,6 +510,7 @@ mod execution {
             cycles.len()
         );
         eprintln!("{evidence}");
+        eprintln!("report persistence: {}", report["persistence"]);
         // Report contract §9.2: a failure here blocks CI until it is
         // classified as a defect or as a recorded platform finding; the
         // evidence above is what that classification needs.

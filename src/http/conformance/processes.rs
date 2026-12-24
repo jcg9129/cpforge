@@ -67,7 +67,9 @@ impl Worker {
         .expect("worker barrier watchdog");
     }
     pub(super) async fn wait(&mut self) -> serde_json::Value {
-        let status = tokio::time::timeout(Duration::from_secs(30), async {
+        // Hang watchdog only. In spacing mode a real attempt may take 30 s;
+        // success and server-observed spacing below are the acceptance checks.
+        let status = tokio::time::timeout(Duration::from_secs(120), async {
             loop {
                 if let Some(status) = self.child.try_wait().unwrap() {
                     break status;
@@ -144,6 +146,10 @@ fn worker() {
         .unwrap()
         .parse()
         .unwrap();
+    // SI-3.01 measures spacing/serialization, not timeout enforcement. Scaling
+    // a connect to 1 s and an attempt to 3 s made load/fsync latency look like
+    // a dispatcher failure. Retain the production timeout bounds in this mode.
+    timing.test.unscaled_timeouts = mode == "spacing";
     let samples: Arc<Mutex<BTreeMap<String, u64>>> = Arc::default();
     let recorded = samples.clone();
     timing.test.record = Some(Arc::new(move |name, at| {
@@ -273,7 +279,7 @@ async fn si_3_01_two_processes_spacing_redirects_and_retries() {
             "a",
             host,
             count,
-            "normal",
+            "spacing",
             divisor,
         );
         let mut b = Worker::start(
@@ -282,7 +288,7 @@ async fn si_3_01_two_processes_spacing_redirects_and_retries() {
             "b",
             host,
             count,
-            "normal",
+            "spacing",
             divisor,
         );
         let ar = a.wait().await;
@@ -293,7 +299,8 @@ async fn si_3_01_two_processes_spacing_redirects_and_retries() {
                     .as_array()
                     .unwrap()
                     .iter()
-                    .all(|result| result["class"] == "success")
+                    .all(|result| result["class"] == "success"),
+                "{host:?}, divisor={divisor}: {result}"
             );
         }
         assert_eq!(

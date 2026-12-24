@@ -185,6 +185,8 @@ absent = ["Loading"]
 
 [[capture]]
 id = "ui-live"
+# docs_images.py freezes live display timing in the fixture build; the job
+# remains running. quiet=0 captures it before completion, without timing styles.
 columns = 100
 lines = 32
 setup = "ui-live"

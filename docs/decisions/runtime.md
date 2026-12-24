@@ -214,6 +214,27 @@ not revoke it.
   bounds: spec ≤ 256 KiB, record ≤ 64 KiB, `cleanup.log` ≤ 64 KiB,
   report ≤ 64 KiB + 12 KiB × planned executions (report contract §3.7).
 
+#### C52: macOS final report publication
+
+Recorded platform finding for report contract §9.2: one `macos-latest,
+heavy` run of the 3 000-test persistence evidence test delivered
+`persistence.report.kind = failed`. All spec/record references succeeded;
+the complete saved `report.json` decoded and equalled the delivered report
+without `persistence`. Credit-release samples: maximum 190 715 µs, p99
+24 405 µs, total credit wait 795 206 µs, 5 973 samples. The rerun passed.
+
+The report consumes zero queue credits, so those service-cycle samples do
+not measure its encoding and publication. Its own fixed 5 s deadline
+includes encoding, filesystem publication (including sync), and scheduling.
+A complete file can therefore coexist with a delivered `failed{timeout}`;
+the controlled `report_deadline_has_its_own_five_second_origin_after_empty_w`
+test pins that case, including the file's bytes. This observation establishes
+no product defect. The original assertion omitted the error enum, so it
+cannot establish which failure path or syscall occurred; attribution to
+APFS specifically remains unproven. The assertion now prints the full
+`persistence` outcome before reading the file. Bounds and acceptance checks
+remain unchanged, and subsequent failures still require classification.
+
 ### 1.7 Cancellation and force exit
 
 - Cancellation records intent and stops admission. It never writes a verdict

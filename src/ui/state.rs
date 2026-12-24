@@ -70,6 +70,9 @@ pub struct State {
     pub filtering: bool,
     pub help: bool,
     pub live: Box<Live>,
+    /// Freeze display-only live timing for guide captures in fixture builds.
+    #[cfg(any(test, feature = "http-test-hooks"))]
+    pub capture_live: bool,
     pub stress: Box<super::stress::Model>,
     pub active: bool,
     pub quit: bool,
@@ -101,6 +104,14 @@ pub struct State {
     pub flows: Box<super::flows::Model>,
 }
 impl State {
+    pub fn live_elapsed(&self, start: Instant) -> std::time::Duration {
+        #[cfg(any(test, feature = "http-test-hooks"))]
+        if self.capture_live {
+            return std::time::Duration::from_millis(125);
+        }
+        start.elapsed()
+    }
+
     pub fn new(no_color: bool) -> Self {
         Self {
             mouse: super::mouse::Mouse::default(),
@@ -121,6 +132,8 @@ impl State {
             filtering: false,
             help: false,
             live: Box::default(),
+            #[cfg(any(test, feature = "http-test-hooks"))]
+            capture_live: false,
             stress: Box::default(),
             active: false,
             quit: false,

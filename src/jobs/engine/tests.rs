@@ -3442,7 +3442,7 @@ fn report_deadline_has_its_own_five_second_origin_after_empty_w() {
         let mut persistence = JobPersistence::controlled(&ready, gate);
         let clock = persistence.clock.clone();
         let (writer, mut events) = ScriptedWriter::new(true);
-        *persistence.script.lock().unwrap() = Some(writer);
+        *persistence.script.lock().unwrap() = Some(writer.clone());
         let engine = Engine::new(ready, JobRequest::Build).unwrap();
         let mut receiver = engine.events().subscribe().unwrap();
         let mut fake = Fake::default();
@@ -3464,6 +3464,12 @@ fn report_deadline_has_its_own_five_second_origin_after_empty_w() {
                 ..
             }
         ));
+        // C52: even a byte-complete report can have missed its publication
+        // deadline. A readable file alone must never upgrade the frozen result.
+        assert_eq!(
+            writer.files.lock().unwrap()[std::path::Path::new("report.json")],
+            crate::report::wire::encode_report_data(report.data()).unwrap()
+        );
         assert_eq!(
             persistence.stats().settlement_elapsed,
             Some(Duration::from_secs(5))
