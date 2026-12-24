@@ -11,6 +11,7 @@ pub use crate::transport::MachineArgs;
 /// Construct a usage error without changing its message for machine consumers.
 /// The stderr renderer attaches the invocation's subcommand usage and help hint.
 pub(crate) fn usage_error(kind: clap::error::ErrorKind, message: impl Into<String>) -> clap::Error {
+    let message: String = message.into();
     clap::Error::raw(kind, message)
 }
 
