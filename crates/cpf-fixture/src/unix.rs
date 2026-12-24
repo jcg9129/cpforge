@@ -155,54 +155,6 @@ fn await_ack(
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn ack_consume_contention_does_not_strand_other_descendants() {
-        for errno in [libc::EAGAIN, libc::EINTR] {
-            let (server, child) = UnixDatagram::pair().unwrap();
-            // Queue the sibling's ACK behind ours: it must remain untouched.
-            server.send(b"ACK 101\n").unwrap();
-            server.send(b"ACK 202\n").unwrap();
-            let mut injected = false;
-            let result = await_ack(101, |peek, buffer| {
-                if !peek && !injected {
-                    injected = true;
-                    return Err(io::Error::from_raw_os_error(errno));
-                }
-                receive(child.as_raw_fd(), peek, buffer)
-            });
-            assert!(injected);
-            assert!(
-                result.is_ok(),
-                "consume failed after a matching peek: {result:?}"
-            );
-            await_ack(202, |peek, buffer| receive(child.as_raw_fd(), peek, buffer)).unwrap();
-            let mut buffer = [0; MAX_MESSAGE];
-            assert_eq!(
-                receive(child.as_raw_fd(), true, &mut buffer)
-                    .unwrap_err()
-                    .kind(),
-                io::ErrorKind::WouldBlock
-            );
-        }
-    }
-
-    #[test]
-    fn ready_receive_timeout_is_reported_as_timeout() {
-        let (server, _child) = channel().unwrap();
-        assert_eq!(
-            server
-                .receive(Duration::from_millis(20))
-                .unwrap_err()
-                .kind(),
-            io::ErrorKind::TimedOut
-        );
-    }
-}
-
 #[derive(Debug)]
 pub(crate) struct Tree {
     pgid: i32,
@@ -388,5 +340,53 @@ pub(crate) fn default_sigpipe() -> io::Result<()> {
         Err(io::Error::last_os_error())
     } else {
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ack_consume_contention_does_not_strand_other_descendants() {
+        for errno in [libc::EAGAIN, libc::EINTR] {
+            let (server, child) = UnixDatagram::pair().unwrap();
+            // Queue the sibling's ACK behind ours: it must remain untouched.
+            server.send(b"ACK 101\n").unwrap();
+            server.send(b"ACK 202\n").unwrap();
+            let mut injected = false;
+            let result = await_ack(101, |peek, buffer| {
+                if !peek && !injected {
+                    injected = true;
+                    return Err(io::Error::from_raw_os_error(errno));
+                }
+                receive(child.as_raw_fd(), peek, buffer)
+            });
+            assert!(injected);
+            assert!(
+                result.is_ok(),
+                "consume failed after a matching peek: {result:?}"
+            );
+            await_ack(202, |peek, buffer| receive(child.as_raw_fd(), peek, buffer)).unwrap();
+            let mut buffer = [0; MAX_MESSAGE];
+            assert_eq!(
+                receive(child.as_raw_fd(), true, &mut buffer)
+                    .unwrap_err()
+                    .kind(),
+                io::ErrorKind::WouldBlock
+            );
+        }
+    }
+
+    #[test]
+    fn ready_receive_timeout_is_reported_as_timeout() {
+        let (server, _child) = channel().unwrap();
+        assert_eq!(
+            server
+                .receive(Duration::from_millis(20))
+                .unwrap_err()
+                .kind(),
+            io::ErrorKind::TimedOut
+        );
     }
 }
