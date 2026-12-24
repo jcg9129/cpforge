@@ -846,7 +846,14 @@ fn header_provenance_is_candidate_only_over_every_captured_source() {
         f.write("problem/checker.cpp", "#include <testlib.h>\n");
         f.write("problem/testlib.h", "changed original\n");
         let ready = prepare_job(job, frozen, &target, f.inputs(&Tools)).unwrap();
-        let provenance = &ready.judging.as_ref().unwrap().roles[0].report.provenance;
+        let role = &ready.judging.as_ref().unwrap().roles[0].report;
+        let expected_warning = match reason {
+            Some(HeaderReason::None) => None,
+            Some(_) => Some(cpforge::report::TestlibHeaderDetail::NotIdentified),
+            None => Some(cpforge::report::TestlibHeaderDetail::NotPinned),
+        };
+        assert_eq!(role.header_warning(), expected_warning);
+        let provenance = &role.provenance;
         match (provenance, reason) {
             (
                 RoleProvenance::Built {

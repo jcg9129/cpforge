@@ -26,7 +26,7 @@ use std::{
 use toml_edit::Item;
 
 fn usage(message: impl Into<String>) -> Error {
-    clap::Error::raw(clap::error::ErrorKind::InvalidValue, message.into()).into()
+    crate::cli::usage_error(clap::error::ErrorKind::InvalidValue, message).into()
 }
 
 pub(crate) fn run(args: FetchArgs, config: Option<PathBuf>) -> Result<ExitCode, Error> {

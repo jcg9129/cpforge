@@ -15,7 +15,7 @@ use crate::exit::ExitCode;
 use crate::{selection, storage, transport};
 
 fn usage(message: &str) -> Error {
-    clap::Error::raw(clap::error::ErrorKind::ArgumentConflict, message).into()
+    crate::cli::usage_error(clap::error::ErrorKind::ArgumentConflict, message).into()
 }
 fn config_error(error: impl std::fmt::Display) -> Error {
     Error::Config(error.to_string())

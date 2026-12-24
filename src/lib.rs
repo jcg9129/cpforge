@@ -78,7 +78,7 @@ pub fn run(cli: Cli) -> Result<exit::ExitCode, Error> {
     let _layout = workspace::layout::Scope::enter();
     cli.validate_surfaces()?;
     if cli.problem.is_some() && matches!(&cli.command, Some(Command::Switch { .. })) {
-        return Err(clap::Error::raw(
+        return Err(crate::cli::usage_error(
             ErrorKind::ArgumentConflict,
             "--problem cannot be used with switch",
         )
@@ -264,7 +264,7 @@ pub fn run(cli: Cli) -> Result<exit::ExitCode, Error> {
             machine,
         }) => {
             if jobs.unwrap_or(1) > 1 && playback.replay_transcript.is_some() {
-                return Err(clap::Error::raw(
+                return Err(crate::cli::usage_error(
                     ErrorKind::ArgumentConflict,
                     "--jobs greater than 1 conflicts with --replay-transcript",
                 )
@@ -279,7 +279,7 @@ pub fn run(cli: Cli) -> Result<exit::ExitCode, Error> {
                     || deadline.is_some()
                     || playback.request().is_some()
                 {
-                    return Err(clap::Error::raw(
+                    return Err(crate::cli::usage_error(
                         ErrorKind::ArgumentConflict,
                         "test job flags, including transcript playback, conflict with catalog subcommands",
                     )
@@ -316,7 +316,7 @@ pub fn run(cli: Cli) -> Result<exit::ExitCode, Error> {
             filters,
         }) => {
             if cli.problem.is_some() && (reference.is_some() || all) {
-                return Err(clap::Error::raw(
+                return Err(crate::cli::usage_error(
                     ErrorKind::ArgumentConflict,
                     "--problem cannot be combined with a status reference or --all",
                 )
@@ -376,5 +376,5 @@ pub fn run(cli: Cli) -> Result<exit::ExitCode, Error> {
         None => {}
     }
     let help = color::missing_command_help();
-    Err(clap::Error::raw(ErrorKind::DisplayHelpOnMissingArgumentOrSubcommand, help).into())
+    Err(crate::cli::usage_error(ErrorKind::DisplayHelpOnMissingArgumentOrSubcommand, help).into())
 }

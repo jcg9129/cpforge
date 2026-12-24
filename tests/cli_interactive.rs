@@ -347,6 +347,17 @@ fn persistent_false_keeps_fresh_pair_judging_available() {
     f.problem("interactor", "", "persistent = false");
     let report = f.report(0, &[]);
     assert_eq!(verdict(&report), "passed");
+    assert_eq!(
+        report["roles"][0]["provenance"]["header"],
+        serde_json::json!({"kind": "not_identified", "reason": "none"})
+    );
+    assert!(
+        !report["warnings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|w| w["kind"] == "testlib_header")
+    );
 }
 
 #[test]

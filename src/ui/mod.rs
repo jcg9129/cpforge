@@ -169,7 +169,7 @@ pub fn run(
     ascii: bool,
 ) -> Result<ExitCode, Error> {
     if !io::stdin().is_terminal() || !io::stderr().is_terminal() {
-        return Err(clap::Error::raw(
+        return Err(crate::cli::usage_error(
             clap::error::ErrorKind::InvalidValue,
             "cpf ui requires terminals on stdin and stderr",
         )

@@ -1677,6 +1677,15 @@ which have no profile). Human output says "header candidate", never "compiled
 header". The compiler and flags are the role build's `executions[]`
 entry (`program`, `spec`), named by `build.execution`.
 
+For a `testlib` role, emit a `testlib_header` warning for an unpinned
+candidate (`detail: not_pinned`), declared provenance (`detail: declared`),
+or `not_identified` with reason `ambiguous`, `not_beside_sources`, or
+`angle_include` (`detail: not_identified`). A pinned candidate and
+`not_identified{reason: none}` emit no header warning. In particular, a
+hand-written role with no captured header and no testlib include stays
+quiet. Keep the provenance object, including reason `none`, in `roles[]`;
+this exception changes only warning emission (decision 2026-12-22).
+
 ### 4.5 Executions
 
 `executions[]` entry, one per planned execution:
@@ -2074,7 +2083,7 @@ occurrence order, and count every omitted ordinary warning in
 | `late_cancellation` | `phase: token` | §2.9 |
 | `progress_dropped` | `lines: u32` | §8, final at E |
 | `judge_scratch` | `run: rid` (or an `irid`), `detail: token` (`staged_copy_kept`, `transcript_kept`) | E §2.1 judge scratch |
-| `testlib_header` | `role: token`, `detail: token` (`not_identified`, `not_pinned`, `declared`) | §4.4 `provenance` |
+| `testlib_header` | `role: token`, `detail: token` (`not_identified`, `not_pinned`, `declared`) | §4.4 `provenance`; no warning for a pinned candidate or `not_identified{reason: none}` |
 | `tool_unpinned` | none | submission contract §3.3: no version probe declared |
 | `clipboard` | `outcome` (the `Submission.clipboard` object) | submission contract §9.3 |
 | `submit_test_dir` | `detail: token` (`leftover`); the path is in `submission.external_dir` (within the 768-byte warning bound: 358 B) | submission contract §7.3 |
@@ -3857,7 +3866,7 @@ same records to show it is deterministic.
 | J-B43 | a role build failing (C++ checker with a syntax error) | later builds and every test run `skipped{build_not_succeeded}`, `build_failed`, status 3, label `CE` "checker build" |
 | J-B45 | a real `testlib` checker writing a valid `accepted` report while the staged input and answer exceed `cwd_bytes` (configured small), and one that itself writes beyond `cwd_bytes` | the first: staged copies removed before measurement, no `CwdOverflow`, `passed`; the second: report read first, `passed`, then `CwdOverflow` and `cwd/` cleared (diagnostic only) |
 | J-B46 | a checker opening a declared asset by a relative path | `passed`; the asset staged at its relative path and removed with the scratch |
-| J-B47 | header provenance: one `testlib.h` beside the checker source (pinned bytes, other bytes); two captured `testlib.h`; one in another directory; none captured; a source with `#include <testlib.h>` (and `#  include <testlib.h>`) beside a captured header; a build with `-include other.h`, an `-I` to an external `testlib.h`, a conditional `#if 0` include and a wrapper compiler, each with a pinned candidate beside the source | `candidate` with `pinned` true / false; `not_identified{ambiguous}`, `{not_beside_sources}`, `{none}`, `{angle_include}`; the last four still `candidate` (the claim is candidate-only and the human output says "header candidate", never "compiled header"); a `testlib_header` warning except for a pinned candidate |
+| J-B47 | header provenance: one `testlib.h` beside the checker source (pinned bytes, other bytes); two captured `testlib.h`; one in another directory; none captured; a source with `#include <testlib.h>` (and `#  include <testlib.h>`) beside a captured header; a build with `-include other.h`, an `-I` to an external `testlib.h`, a conditional `#if 0` include and a wrapper compiler, each with a pinned candidate beside the source | `candidate` with `pinned` true / false; `not_identified{ambiguous}`, `{not_beside_sources}`, `{none}`, `{angle_include}`; the last four still `candidate` (the claim is candidate-only and the human output says "header candidate", never "compiled header"); a `testlib_header` warning except for a pinned candidate or `not_identified{none}`; the `none` provenance fact remains in the report |
 | J-B48 | each role's build failing (checker, validator, interactor), and each with `not_started{create_failed}`, with tests and with zero selected tests | later builds coverage `skipped{build_not_succeeded}`, build result `skipped{build_not_succeeded}`, every test execution `skipped{build_not_succeeded}`; job `build_failed` (3), respectively `infrastructure` (10); zero tests: unused checker not built; validator/interactor failures still win over `no_tests` |
 | J-B49 | intent set while a role build runs (it is stopped), and intent set before a later build's admission after a failed build | the stopped build `cancelled`; every later build coverage `skipped{cancelled}` with build result `cancelled`, test executions `skipped{cancelled}` (cancellation precedes `build_not_succeeded`, §2.1); job `cancelled`, cancellation status; in the second case the failed build stays `failed` and the job is `cancelled` (row 3 precedes row 4) |
 | J-B44 | intent after the checker finished | completed verdict, `cancellation.phase: primary`, fact `not_attempted{cancelled}` |
@@ -4613,7 +4622,8 @@ Top level (§4.1): `schema`, `document`, `platform`, `outcome` (`finished`,
   `late_cancellation` {`phase`}, `progress_dropped` {`lines`},
   `judge_scratch` {`run`, `detail`: `staged_copy_kept`,
   `transcript_kept`}, `testlib_header` {`role`, `detail`:
-  `not_identified`, `not_pinned`, `declared`}, `tool_unpinned`,
+  `not_identified`, `not_pinned`, `declared`} (no warning for
+  `not_identified{reason: none}`, §4.4), `tool_unpinned`,
   `clipboard` {`outcome`}, `submit_test_dir` {`detail`: `leftover`},
   `io_scratch` {`run`, `detail`: `staged_input_kept`, `output_kept`,
   `partial_copy_kept`, `not_measured`}; every warning ends with

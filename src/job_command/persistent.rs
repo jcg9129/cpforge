@@ -9,7 +9,7 @@ pub(super) fn validate(
     for_each_test: bool,
 ) -> Result<(), Error> {
     if jobs > 1 {
-        return Err(clap::Error::raw(
+        return Err(crate::cli::usage_error(
             clap::error::ErrorKind::ArgumentConflict,
             "--jobs greater than 1 is unavailable for persistent sessions",
         )

@@ -309,7 +309,7 @@ impl TestRunCommand {
     ) -> Result<Self, Error> {
         if let Some(job) = &rerun {
             crate::storage::job::JobId::parse(job).map_err(|e| {
-                clap::Error::raw(
+                crate::cli::usage_error(
                     clap::error::ErrorKind::InvalidValue,
                     format!("--rerun: {e}"),
                 )
@@ -317,7 +317,7 @@ impl TestRunCommand {
             let mut seen = std::collections::BTreeSet::new();
             for id in &cases {
                 if !seen.insert(id) {
-                    return Err(clap::Error::raw(
+                    return Err(crate::cli::usage_error(
                         clap::error::ErrorKind::ArgumentConflict,
                         format!("duplicate --case {id:?}"),
                     )
@@ -408,7 +408,7 @@ impl JobCommand for TestRunCommand {
             let mut seen = std::collections::BTreeSet::new();
             for id in &self.cases {
                 if !seen.insert(id) {
-                    return Err(clap::Error::raw(
+                    return Err(crate::cli::usage_error(
                         clap::error::ErrorKind::ArgumentConflict,
                         format!("duplicate --case {id:?}"),
                     )

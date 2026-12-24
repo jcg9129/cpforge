@@ -144,7 +144,9 @@ fn fields(document: &DocumentMut) -> Result<FactRecord, &'static str> {
     if !valid_timestamp(finished_at) {
         return Err("invalid fact finish timestamp");
     }
-    let verdict = JobVerdict::try_from(text("verdict")?).map_err(|()| "invalid job verdict")?;
+    let verdict = text("verdict")?
+        .parse::<JobVerdict>()
+        .map_err(|()| "invalid job verdict")?;
     let judge = document
         .get("judge")
         .map(|_| digest(text("judge")?))

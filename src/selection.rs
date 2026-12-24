@@ -322,7 +322,7 @@ impl From<StorageError> for SelectionError {
 impl From<SelectionError> for Error {
     fn from(error: SelectionError) -> Self {
         if error.is_ambiguous() {
-            clap::Error::raw(clap::error::ErrorKind::InvalidValue, error.to_string()).into()
+            crate::cli::usage_error(clap::error::ErrorKind::InvalidValue, error.to_string()).into()
         } else {
             Self::Workspace(error.to_string())
         }
@@ -874,7 +874,7 @@ pub(crate) fn switch_command(
             };
         }
     }
-    Err(clap::Error::raw(clap::error::ErrorKind::MissingRequiredArgument,
+    Err(crate::cli::usage_error(clap::error::ErrorKind::MissingRequiredArgument,
         "cpf switch needs a problem reference (name, identity, key, URL, short name, . or <contest>/<label>)").into())
 }
 

@@ -1,4 +1,5 @@
 //! Evidence adapters and result values. Token methods implement report §3.4.
+//! Wire tokens parse through `FromStr` with exact spellings and `Err = ()`.
 
 use std::ffi::OsString;
 use std::time::Duration;
@@ -20,12 +21,9 @@ macro_rules! tokens {
                 match self { $(Self::$variant => $token),+ }
             }
         }
-        // Wire tokens convert with TryFrom so generic readers share one bound;
-        // unknown_lints keeps clippy older than 1.101 (MSRV jobs) quiet.
-        #[allow(unknown_lints, clippy::try_from_instead_of_from_str)]
-        impl TryFrom<&str> for $name {
-            type Error = ();
-            fn try_from(value: &str) -> Result<Self, Self::Error> {
+        impl std::str::FromStr for $name {
+            type Err = ();
+            fn from_str(value: &str) -> Result<Self, Self::Err> {
                 match value { $($token => Ok(Self::$variant),)+ _ => Err(()) }
             }
         }

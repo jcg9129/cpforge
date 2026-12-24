@@ -276,7 +276,7 @@ impl Source {
             .to_owned();
         if sid.starts_with("c-") {
             if into {
-                return Err(clap::Error::raw(
+                return Err(crate::cli::usage_error(
                     clap::error::ErrorKind::ArgumentConflict,
                     "--into cannot restore a contest snapshot",
                 )

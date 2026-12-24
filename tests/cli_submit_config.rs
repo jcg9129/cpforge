@@ -207,17 +207,46 @@ fn probe_has_fixed_limits_and_uses_submit_environment() {
 
 #[test]
 fn mode_combinations_and_configuration_precede_kind_and_storage() {
+    use clap::CommandFactory;
+
     let f = Fixture::new();
+    let mut command = cpforge::cli::Cli::command();
+    command.build();
+    let usage = command
+        .find_subcommand("submit-prep")
+        .unwrap()
+        .clone()
+        .render_usage()
+        .to_string();
     for arguments in [
         vec!["submit-prep", "--events"],
         vec!["submit-prep", "--profile", "missing"],
+        vec!["submit-prep", "--profile", "missing", "--json"],
+        vec!["submit", "--profile", "missing"],
         vec!["submit-prep", "--judge", "atcoder"],
         vec!["submit-prep", "--source-copy", "--events"],
         vec!["submit-prep", "--source-copy", "--profile", "missing"],
         vec!["submit-prep", "--source-copy", "--judge", "atcoder"],
     ] {
         let output = f.run(&arguments, 2);
-        assert!(!stderr(&output).contains("not available yet"));
+        let message = stderr(&output);
+        assert!(!message.contains("not available yet"));
+        assert!(output.stdout.is_empty(), "{output:?}");
+        if !arguments.contains(&"--source-copy") {
+            assert!(
+                message.contains("source-copy mode does not accept"),
+                "{message}"
+            );
+            assert!(message.contains(&usage), "{message}");
+            assert!(
+                message.contains("For more information, try 'cpf submit-prep --help'."),
+                "{message}"
+            );
+            assert!(
+                !message.contains("Usage: cpf [OPTIONS] [COMMAND]"),
+                "{message}"
+            );
+        }
     }
     f.problem("answer", "sources=['main.cpp']\n");
     let output = f.run(&["submit-prep", "--source-copy"], 7);

@@ -35,7 +35,7 @@ pub(crate) fn run(
     config_path: Option<std::path::PathBuf>,
 ) -> Result<(), Error> {
     if machine.mode().requested() {
-        return Err(clap::Error::raw(
+        return Err(crate::cli::usage_error(
             clap::error::ErrorKind::ArgumentConflict,
             "machine output is available for test jobs, not catalog subcommands",
         )
@@ -48,7 +48,7 @@ pub(crate) fn run(
     } = &command
     {
         if input == std::path::Path::new("-") && answer == std::path::Path::new("-") {
-            return Err(clap::Error::raw(
+            return Err(crate::cli::usage_error(
                 clap::error::ErrorKind::ArgumentConflict,
                 "--input and --answer cannot both read stdin (-)",
             )

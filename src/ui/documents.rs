@@ -132,7 +132,7 @@ pub fn status(bytes: &[u8]) -> Result<BTreeMap<String, Status>> {
                 continue;
             }
             let verdict = nullable_text(member(t, "last_verdict")?)?.unwrap_or("");
-            if !verdict.is_empty() && crate::report::JobVerdict::try_from(verdict).is_err() {
+            if !verdict.is_empty() && verdict.parse::<crate::report::JobVerdict>().is_err() {
                 return Err("unknown status verdict".into());
             }
             let comparison = text(member(t, "comparison")?)?;

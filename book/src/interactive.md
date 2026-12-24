@@ -111,11 +111,11 @@ cpf test
 
 ![Binary search guesses 100 within seven turns](images/generated/interactive-good.svg)
 
-You may see `warning: interactor: testlib header candidate provenance:
-not_identified`. cpf reports which `testlib.h` an interactor was built with,
-so that a judging result can be traced to exact checker code. This interactor
-does not use testlib, so there is nothing to identify and the warning is
-harmless.
+This interactor does not include testlib, so cpf emits no header provenance
+warning. Its report still records `not_identified` with reason `none`.
+For roles that capture a `testlib.h`, cpf records a header candidate, without
+claiming which header the compiler used. Ambiguous candidates, headers away
+from the sources, angle includes and unpinned candidates still warn.
 
 Now introduce an off-by-one bug: change `lo = mid + 1` to `lo = mid`:
 

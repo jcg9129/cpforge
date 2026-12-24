@@ -66,9 +66,10 @@ impl Schema {
 
 fn token<T>(v: &Json) -> Result<()>
 where
-    for<'a> T: TryFrom<&'a str>,
+    T: std::str::FromStr,
 {
-    T::try_from(string(v)?)
+    string(v)?
+        .parse::<T>()
         .map(|_| ())
         .map_err(|_| Error("unknown report token"))
 }

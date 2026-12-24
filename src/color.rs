@@ -188,11 +188,82 @@ pub fn diagnostic(line: &str) -> Cow<'_, str> {
     paint(line, false, ENABLED.get().copied().unwrap_or(false))
 }
 
+/// Format raw usage errors against the same built command as clap's parser.
+/// Deferring this until stderr keeps raw message bytes unchanged in JSON.
+fn format_clap_error(
+    error: clap::Error,
+    args: impl IntoIterator<Item = OsString>,
+) -> (clap::Error, Option<String>) {
+    use clap::error::{ContextKind, ContextValue, ErrorKind};
+
+    let mut command = clap_command();
+    // Parser errors already carry their own usage and suggestions. Keep their
+    // existing rendering; only cpf's raw errors need an invocation context.
+    if error.context().next().is_some() {
+        return (error.format(&mut command), None);
+    }
+    command.build();
+    let matches = command
+        .clone()
+        .ignore_errors(true)
+        .try_get_matches_from(args);
+    let mut selected = &mut command;
+    let mut is_subcommand = false;
+    if let Ok(matches) = &matches {
+        let mut matches = matches;
+        while let Some((name, child)) = matches.subcommand() {
+            selected = selected
+                .find_subcommand_mut(name)
+                .expect("parsed subcommand belongs to the command tree");
+            matches = child;
+            is_subcommand = true;
+        }
+    }
+    let bin = selected
+        .get_bin_name()
+        .unwrap_or(selected.get_name())
+        .to_owned();
+    let hint = is_subcommand.then(|| format!("{bin} --help"));
+    // render_usage alone treats conditional requirements as optional. Use the
+    // parser's missing-argument usage, including requirements such as fetch's
+    // reference (required unless --history), when the command has any.
+    if let Err(missing) = selected.clone().try_get_matches_from([bin]) {
+        if missing.kind() == ErrorKind::MissingRequiredArgument {
+            if let Some(ContextValue::StyledStr(usage)) = missing.get(ContextKind::Usage) {
+                if let Some(usage) = usage.to_string().strip_prefix("Usage: ") {
+                    *selected = selected.clone().override_usage(usage.to_owned());
+                }
+            }
+        }
+    }
+    (error.format(selected), hint)
+}
+
+fn render_clap_error(error: &clap::Error, hint: Option<&str>) -> String {
+    let rendered = error.render();
+    let mut message = if ENABLED.get().copied().unwrap_or(false) {
+        rendered.ansi().to_string()
+    } else {
+        rendered.to_string()
+    };
+    // clap 4.6 renders a bare --help even for a built subcommand. Qualify only
+    // the footer's flag, preserving its styles and any --help in the message.
+    if let Some(hint) = hint {
+        if let Some(footer) = message.rfind("\nFor more information, try '") {
+            if let Some(flag) = message[footer..].find("--help") {
+                let start = footer + flag;
+                message.replace_range(start..start + "--help".len(), hint);
+            }
+        }
+    }
+    message.replacen("error:", "cpf: error:", 1)
+}
+
 /// Keep clap's help destinations and rich usage/error styling, and extend its
 /// error prefix inside the existing style so the entire prefix is red.
 pub fn print_clap_error(error: clap::Error) -> std::io::Result<()> {
     use clap::error::ErrorKind;
-    let error = error.format(&mut clap_command());
+    let (error, hint) = format_clap_error(error, std::env::args_os());
     if matches!(
         error.kind(),
         ErrorKind::DisplayHelp
@@ -201,15 +272,9 @@ pub fn print_clap_error(error: clap::Error) -> std::io::Result<()> {
     ) {
         return error.print();
     }
-    let rendered = error.render();
-    let message = if ENABLED.get().copied().unwrap_or(false) {
-        rendered.ansi().to_string()
-    } else {
-        rendered.to_string()
-    };
     std::io::stderr()
         .lock()
-        .write_all(message.replacen("error:", "cpf: error:", 1).as_bytes())
+        .write_all(render_clap_error(&error, hint.as_deref()).as_bytes())
 }
 
 pub(crate) fn human_line(line: &str, cap: usize) -> Cow<'_, str> {
@@ -236,6 +301,39 @@ fn paint_bounded(line: &str, cap: usize, enabled: bool) -> Cow<'_, str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn raw_usage_errors_match_clap_context_and_preserve_kind() {
+        let kind = clap::error::ErrorKind::InvalidValue;
+        let raw = crate::cli::usage_error(kind, "bad target; see --help");
+        let legacy: clap::Error = clap::Error::raw(kind, "bad target; see --help");
+        assert_eq!(raw.to_string(), legacy.to_string());
+        let (actual, hint) = format_clap_error(raw, ["cpf", "fetch", "one"].map(OsString::from));
+        let native = clap_command()
+            .try_get_matches_from(["cpf", "fetch"])
+            .unwrap_err();
+        assert_eq!(actual.kind(), kind);
+        assert_eq!(actual.exit_code(), 2);
+        assert!(actual.use_stderr());
+        let actual_usage = actual.to_string();
+        let native_usage = native.to_string();
+        assert_eq!(
+            actual_usage.split_once("Usage:").unwrap().1.lines().next(),
+            native_usage.split_once("Usage:").unwrap().1.lines().next(),
+        );
+        let rendered = render_clap_error(&actual, hint.as_deref());
+        assert!(rendered.contains("bad target; see --help"));
+        assert!(rendered.contains("For more information, try 'cpf fetch --help'."));
+        let (top, hint) = format_clap_error(
+            crate::cli::usage_error(kind, "bad invocation"),
+            ["cpf"].map(OsString::from),
+        );
+        assert_eq!(top.kind(), kind);
+        assert_eq!(top.exit_code(), 2);
+        assert!(top.use_stderr());
+        assert!(hint.is_none());
+        assert!(top.to_string().contains("Usage: cpf [OPTIONS] [COMMAND]"));
+    }
 
     #[test]
     fn resolution_obeys_choice_terminal_and_environment() {

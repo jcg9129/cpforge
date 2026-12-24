@@ -173,8 +173,8 @@ impl RoleReport {
                 header: Header::Candidate { pinned: false, .. },
             } => Some(TestlibHeaderDetail::NotPinned),
             RoleProvenance::Built {
-                header: Header::NotIdentified { .. },
-            } => Some(TestlibHeaderDetail::NotIdentified),
+                header: Header::NotIdentified { reason },
+            } if *reason != HeaderReason::None => Some(TestlibHeaderDetail::NotIdentified),
             _ => None,
         }
     }

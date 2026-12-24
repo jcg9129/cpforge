@@ -67,7 +67,8 @@ fn j_b47_header_provenance_evidence_round_trips() {
         values[1].header_warning(),
         Some(r::TestlibHeaderDetail::NotPinned)
     );
-    for v in &values[2..] {
+    assert_eq!(values[4].header_warning(), None);
+    for v in [&values[2], &values[3], &values[5]] {
         assert_eq!(
             v.header_warning(),
             Some(r::TestlibHeaderDetail::NotIdentified)

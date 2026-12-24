@@ -4,6 +4,11 @@ Commands below describe the shipped CLI. Boolean flags default to off and
 optional operands/values are unset unless a default is stated. Repeat a
 repeatable flag with its value (`--case a --case b`), rather than supplying
 several values after one flag. Unknown commands/options are usage errors (2).
+Usage errors raised by a subcommand show that command's usage and help hint,
+for example `Usage: cpf switch [OPTIONS] [REFERENCE]` and
+`For more information, try 'cpf switch --help'.` Errors without a subcommand
+keep the top-level usage. Machine error documents retain their raw messages;
+usage and help are attached when rendering clap errors to stderr.
 
 ## Global options
 

@@ -344,9 +344,11 @@ pub(super) fn read_hash(v: &Json) -> Result<[u8; 32]> {
 }
 fn read_token<T>(v: &Json) -> Result<T>
 where
-    for<'a> T: TryFrom<&'a str, Error = ()>,
+    T: std::str::FromStr,
 {
-    T::try_from(string(v)?).map_err(|_| Error("unknown role token"))
+    string(v)?
+        .parse::<T>()
+        .map_err(|_| Error("unknown role token"))
 }
 fn read_capture(v: &Json) -> Result<r::RoleCapture> {
     let check = member(v, "check")?;

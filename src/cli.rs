@@ -8,6 +8,12 @@ use clap::{Args, Parser, Subcommand, ValueEnum};
 // metadata commands have no schema-1 machine document.
 pub use crate::transport::MachineArgs;
 
+/// Construct a usage error without changing its message for machine consumers.
+/// The stderr renderer attaches the invocation's subcommand usage and help hint.
+pub(crate) fn usage_error(kind: clap::error::ErrorKind, message: impl Into<String>) -> clap::Error {
+    clap::Error::raw(kind, message)
+}
+
 /// Command-line arguments for `cpf`.
 #[derive(Debug, Parser)]
 #[command(name = "cpf", version, about)]
@@ -640,7 +646,7 @@ impl StressArgs {
                 || (self.replay_binaries.is_some() && self.deadline.is_some())
         };
         if invalid {
-            return Err(clap::Error::raw(
+            return Err(crate::cli::usage_error(
                 clap::error::ErrorKind::ArgumentConflict,
                 "use valueless --replay-binaries with --replay-transcript; ordinary stress --replay-binaries requires a failure id and conflicts with --deadline",
             ));
@@ -987,8 +993,10 @@ impl Cli {
             _ => None,
         };
         if let Some(reason) = reason {
-            use clap::CommandFactory;
-            Err(Self::command().error(clap::error::ErrorKind::ArgumentConflict, reason))
+            Err(usage_error(
+                clap::error::ErrorKind::ArgumentConflict,
+                reason,
+            ))
         } else {
             Ok(())
         }

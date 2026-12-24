@@ -3421,3 +3421,32 @@ fn playback_reduction_checks_raw_solution_before_selecting_diagnostic() {
         }
     }
 }
+
+#[test]
+fn wire_tokens_parse_exact_spellings_and_reject_unknown_values() {
+    macro_rules! check {
+        ($($token:ty),+ $(,)?) => {$(
+            for value in <$token>::ALL {
+                assert_eq!(value.wire_token().parse::<$token>(), Ok(*value));
+                assert_eq!(value.wire_token().to_uppercase().parse::<$token>(), Err(()));
+            }
+            for unknown in ["", "unknown", " passed", "passed "] {
+                assert_eq!(unknown.parse::<$token>(), Err(()));
+            }
+        )+};
+    }
+    check!(
+        JobKind,
+        NotStartedReason,
+        SkipReason,
+        Stream,
+        SupervisorErrorKind,
+        LossKind,
+        Invariant,
+        RunNote,
+        CheckNotAdmitted,
+        ComparisonReason,
+        CheckAdmission,
+        JobVerdict
+    );
+}

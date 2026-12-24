@@ -680,9 +680,9 @@ pub(crate) fn validate_job_source(v: &serde_json::Value, bytes: usize) -> Result
     super::judging::validate_members(v)?;
     let command = match string(&v["command"])? {
         "submit_prep" => crate::report::JobKind::Submit,
-        command => {
-            crate::report::JobKind::try_from(command).map_err(|_| Error("invalid job command"))?
-        }
+        command => command
+            .parse::<crate::report::JobKind>()
+            .map_err(|_| Error("invalid job command"))?,
     };
     let job = member(v, "job")?;
     let id = string(member(job, "id")?)?;

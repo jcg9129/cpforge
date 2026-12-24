@@ -1467,6 +1467,10 @@ fn urls_use_pure_site_resolution_and_require_an_existing_problem() {
 
 #[test]
 fn short_names_are_whole_native_ids_with_existing_forms_first() {
+    use clap::CommandFactory;
+
+    let mut command = cpforge::cli::Cli::command();
+    command.build();
     let workspace = Workspace::new();
     remote(&workspace, "atcoder:abc086_a", "Product");
     remote(&workspace, "codeforces:1950-a", "Stair Peak or Neither");
@@ -1488,12 +1492,30 @@ fn short_names_are_whole_native_ids_with_existing_forms_first() {
         vec!["current", "--problem", "1068"],
         vec!["config", "show", "--problem", "1068"],
     ] {
+        let output = workspace.run("", &args);
         failure(
-            &workspace.run("", &args),
+            &output,
             2,
             &[
                 "1068 matches cses:1068 (Weird Algorithm), timus:1068 (Sum); use one of these identities",
             ],
+        );
+        let path = if args[0] == "config" {
+            "config show"
+        } else {
+            args[0]
+        };
+        let mut selected = &command;
+        for name in path.split(' ') {
+            selected = selected.find_subcommand(name).unwrap();
+        }
+        let usage = selected.clone().render_usage().to_string();
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(stderr.contains(&usage), "{stderr}");
+        assert!(stderr.contains(&format!("'cpf {path} --help'")), "{stderr}");
+        assert!(
+            !stderr.contains("Usage: cpf [OPTIONS] [COMMAND]"),
+            "{stderr}"
         );
     }
     workspace.problem("1068");
