@@ -425,7 +425,7 @@ mod tests {
         future.poll(&mut Context::from_waker(Waker::noop()))
     }
     fn acquire(pool: &Arc<Pool>, charge: usize, cancel: &CancelToken) -> Credit {
-        let mut future = Box::pin(pool.acquire(charge, pool.clock.now(), cancel));
+        let mut future = std::pin::pin!(pool.acquire(charge, pool.clock.now(), cancel));
         match poll(future.as_mut()) {
             Poll::Ready(Ok(credit)) => credit,
             other => panic!("immediate grant expected: {other:?}"),
@@ -447,8 +447,8 @@ mod tests {
         let reservation = budget.reserve(100).unwrap();
         let full = acquire(&pool, CAPACITY - OVERHEAD, &cancel);
         let call = clock.now();
-        let mut large = Box::pin(pool.acquire(2 * OVERHEAD, call, &cancel));
-        let mut small = Box::pin(pool.acquire(OVERHEAD, call, &cancel));
+        let mut large = std::pin::pin!(pool.acquire(2 * OVERHEAD, call, &cancel));
+        let mut small = std::pin::pin!(pool.acquire(OVERHEAD, call, &cancel));
         assert!(poll(large.as_mut()).is_pending());
         assert!(
             poll(small.as_mut()).is_pending(),
@@ -472,7 +472,7 @@ mod tests {
         );
         drop(evidence);
         let full = acquire(&pool, CAPACITY, &cancel);
-        let mut refused = Box::pin(pool.acquire(OVERHEAD, clock.now(), &cancel));
+        let mut refused = std::pin::pin!(pool.acquire(OVERHEAD, clock.now(), &cancel));
         failed(poll(refused.as_mut()), PersistError::Cancelled);
         drop(full);
         assert_eq!(pool.lock().used, 0);
@@ -485,7 +485,7 @@ mod tests {
         let cancel = CancelToken::new();
         let full = acquire(&pool, CAPACITY, &cancel);
         let mut first = Box::pin(pool.acquire(OVERHEAD, pool.clock.now(), &cancel));
-        let mut second = Box::pin(pool.acquire(OVERHEAD, pool.clock.now(), &cancel));
+        let mut second = std::pin::pin!(pool.acquire(OVERHEAD, pool.clock.now(), &cancel));
         assert!(poll(first.as_mut()).is_pending());
         assert!(poll(second.as_mut()).is_pending());
         drop(full);
@@ -513,14 +513,14 @@ mod tests {
                 credits.push_back(acquire(&pool, OVERHEAD, &cancel));
             }
             let call = clock.now();
-            let mut waiting = Box::pin(pool.acquire(OVERHEAD, call, &cancel));
+            let mut waiting = std::pin::pin!(pool.acquire(OVERHEAD, call, &cancel));
             assert!(poll(waiting.as_mut()).is_pending());
             clock.advance(Duration::from_millis(999));
             assert!(poll(waiting.as_mut()).is_pending());
             clock.advance(Duration::from_millis(1));
             failed(poll(waiting.as_mut()), PersistError::QueueFull);
             assert_eq!(clock.now(), call + WAIT_LIMIT);
-            let mut later = Box::pin(pool.acquire(OVERHEAD, clock.now(), &cancel));
+            let mut later = std::pin::pin!(pool.acquire(OVERHEAD, clock.now(), &cancel));
             failed(poll(later.as_mut()), PersistError::QueueFull);
             clock.advance(Duration::from_millis(200));
             drop(credits.pop_front());
@@ -536,7 +536,7 @@ mod tests {
         let pool = Pool::new(clock);
         let cancel = CancelToken::new();
         let full = acquire(&pool, CAPACITY, &cancel);
-        let mut waiting = Box::pin(pool.acquire(OVERHEAD, pool.clock.now(), &cancel));
+        let mut waiting = std::pin::pin!(pool.acquire(OVERHEAD, pool.clock.now(), &cancel));
         assert!(poll(waiting.as_mut()).is_pending());
         drop(CloseOnExit(pool.clone()));
         failed(poll(waiting.as_mut()), PersistError::WorkerUnavailable);
@@ -553,14 +553,14 @@ mod tests {
         // new wait's one-second limit at the same instant.
         let mut publication = pool.publication(clock.now() + WAIT_LIMIT);
         let full = acquire(&pool, CAPACITY, &cancel);
-        let mut waiting = Box::pin(pool.acquire(OVERHEAD, clock.now(), &cancel));
+        let mut waiting = std::pin::pin!(pool.acquire(OVERHEAD, clock.now(), &cancel));
         assert!(poll(waiting.as_mut()).is_pending());
         clock.advance(WAIT_LIMIT);
         failed(poll(waiting.as_mut()), PersistError::WorkerUnavailable);
         assert!(publication.returned());
         drop(full);
         assert_eq!(pool.lock().used, 0);
-        let mut later = Box::pin(pool.acquire(OVERHEAD, clock.now(), &cancel));
+        let mut later = std::pin::pin!(pool.acquire(OVERHEAD, clock.now(), &cancel));
         failed(poll(later.as_mut()), PersistError::WorkerUnavailable);
     }
 
@@ -571,7 +571,7 @@ mod tests {
         let cancel = CancelToken::new();
         let full = acquire(&pool, CAPACITY, &cancel);
         let mut publication = pool.publication(clock.now() + Duration::from_millis(100));
-        let mut waiting = Box::pin(pool.acquire(OVERHEAD, clock.now(), &cancel));
+        let mut waiting = std::pin::pin!(pool.acquire(OVERHEAD, clock.now(), &cancel));
         assert!(poll(waiting.as_mut()).is_pending());
         clock.advance(Duration::from_millis(99));
         assert!(!publication.returned());

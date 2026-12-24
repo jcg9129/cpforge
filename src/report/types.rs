@@ -20,6 +20,9 @@ macro_rules! tokens {
                 match self { $(Self::$variant => $token),+ }
             }
         }
+        // Wire tokens convert with TryFrom so generic readers share one bound;
+        // unknown_lints keeps clippy older than 1.101 (MSRV jobs) quiet.
+        #[allow(unknown_lints, clippy::try_from_instead_of_from_str)]
         impl TryFrom<&str> for $name {
             type Error = ();
             fn try_from(value: &str) -> Result<Self, Self::Error> {
