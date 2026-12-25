@@ -286,7 +286,7 @@ fn label_text(element: Element<'_>) -> String {
 
 /// The laptrinhonline.club rule: free-text labels after an example marker.
 /// The flag reports labels that cannot be paired; no pair is then guessed.
-fn free_samples(statement: Element<'_>) -> Result<(Vec<[Vec<u8>; 2]>, bool), Failure> {
+fn free_samples(statement: Element<'_>) -> Result<(super::zip::SamplePairs, bool), Failure> {
     let mut samples: Vec<[Vec<u8>; 2]> = Vec::new();
     let mut seen_marker = false;
     let mut pending: Option<Vec<u8>> = None;
