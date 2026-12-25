@@ -1,0 +1,12 @@
+adapter = "nzoi"
+input = "https://train.nzoi.org.nz/problems/1040"
+selection = "problem"
+expect = {failure = "auth_required", reason = ""}
+
+[[exchange]]
+url = "https://train.nzoi.org.nz/problems/1040"
+conditional = false
+status = 302
+headers = [["Content-Type", "text/html; charset=utf-8"], ["Location", "/accounts/sign_in"]]
+body = "body-0.html"
+body_encoding = "identity"

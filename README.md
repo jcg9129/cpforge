@@ -50,6 +50,7 @@ Early development. The following commands are implemented:
   UOJ (`uoj.ac` statement metadata and exact sample ZIP bytes; PDFs never fetched),
   USACO (`usaco.org` stdin/stdout contest problems; file I/O is unsupported),
   TIOJ (HTML limits and numbered sample panels),
+  NZOI Training (`train.nzoi.org.nz/problems/<n>`, header limits and highlighted sample lists; synthetic fixtures),
   CodeChef (public PRACTICE JSON API; HTML statements never requested),
   ZeroJudge (public problem JSON API),
   Library Checker (official REST API and public bucket),
@@ -130,7 +131,7 @@ for workflow validation.
 The separate [live smoke workflow](.github/workflows/live-smoke.yml) runs
 weekly and by manual dispatch. It builds the release `cpf` without test hooks
 and fetches a deterministic subset of fixed, old problems selected by the UTC
-ISO week number. The corpus covers thirty wire hosts, including oj.uz and its attachment host;
+ISO week number. The corpus covers thirty-two wire hosts, including oj.uz and its attachment host;
 all adapters run within two ordinary weeks (at most three over a 53-week year
 boundary). `--adapters boj,aoj` or the workflow's `adapters` input selects a
 manual subset. Each run uses a temporary workspace with fresh permits and
@@ -346,7 +347,7 @@ New workspaces use per-site folders, recorded in tool-owned
 `.cpforge/layout.toml`. Remote problems live in
 `problems/atcoder/abc086_a`, `problems/cses/1068`,
 `problems/codeforces/1950-a`, `problems/kattis/hello`,
-`problems/yukicoder/1`, `problems/dmoj/aplusb`, `problems/laptrinhonline/tichpxmst`, `problems/timus/1000`, `problems/poj/1000`, `problems/acmp/1`, `problems/usaco/1444`, `problems/projecteuler/1`, `problems/librarychecker/aplusb`, `problems/boj/1000`, `problems/spoj/TEST`, `problems/eolymp/1`, `problems/ojuz/APIO14_palindrome`, `problems/tioj/1001`, `problems/codechef/FLOW001`, `problems/zerojudge/a001`, `problems/luogu/P1001`, `problems/loj/1`, `problems/ucup/28900`, `problems/szkopul/18l` and `problems/aoj/ITP1_2_A`; local problems live in
+`problems/yukicoder/1`, `problems/dmoj/aplusb`, `problems/laptrinhonline/tichpxmst`, `problems/timus/1000`, `problems/poj/1000`, `problems/acmp/1`, `problems/usaco/1444`, `problems/projecteuler/1`, `problems/librarychecker/aplusb`, `problems/boj/1000`, `problems/spoj/TEST`, `problems/eolymp/1`, `problems/ojuz/APIO14_palindrome`, `problems/tioj/1001`, `problems/nzoi/1040`, `problems/codechef/FLOW001`, `problems/zerojudge/a001`, `problems/luogu/P1001`, `problems/loj/1`, `problems/ucup/28900`, `problems/szkopul/18l` and `problems/aoj/ITP1_2_A`; local problems live in
 `problems/local/sum`. Contests use the same grouping. Keys and references
 stay unchanged (`atcoder:abc086_a`, `atcoder-abc086_a`, `local:sum`,
 `contest/A`); there is no site/native reference syntax. Active links, fetch,

@@ -1,0 +1,4 @@
+adapter = "nzoi"
+input = "https://train.nzoi.org.nz/problems/01040"
+selection = "problem"
+expect = {failure = "unsupported", reason = "url"}

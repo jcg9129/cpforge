@@ -179,7 +179,7 @@ native error, never treated as success.
   | `flat` | `problems/<key>/`, `contests/<key>/` | `problems/<key>/`, `contests/<key>/` |
   | `site` | `problems/local/<name>/`, `contests/local/<name>/` | `problems/<site>/<native>/`, `contests/<site>/<native>/` |
 
-  `<site>` is the exact known site token (`atcoder`, `cses`, `codeforces`, `kattis`, `yukicoder`, `dmoj`, `timus`, `poj`, `laptrinhonline`, `librarychecker`, `projecteuler`, `qoj`, `ucup`, `uoj`, `usaco`, `aoj`, `loj`, `luogu`, `szkopul`, `boj`, `spoj`, `eolymp`, `ojuz`, `ntucpc`, …); `local`
+  `<site>` is the exact known site token (`atcoder`, `cses`, `codeforces`, `kattis`, `yukicoder`, `dmoj`, `timus`, `poj`, `laptrinhonline`, `librarychecker`, `projecteuler`, `qoj`, `ucup`, `uoj`, `usaco`, `aoj`, `loj`, `luogu`, `szkopul`, `boj`, `spoj`, `eolymp`, `ojuz`, `ntucpc`, `nzoi`, …); `local`
   is reserved as a group folder name. The inverse mapping validates the
   site's native grammar. CSES problem native ids match
   `[1-9][0-9]{0,6}(-[a-z][a-z0-9]{0,3})?`: numeric problemset ids or
@@ -257,6 +257,9 @@ native error, never treated as success.
   POJ natives match `[1-9][0-9]{3,4}` (1000–99999); `poj:1000` has key
   `poj-1000`, site location `problems/poj/1000` and flat location
   `problems/poj-1000`. No contest identity or bulk selection (sites §8.32).
+  NZOI Training natives match `[1-9][0-9]{0,5}`; `nzoi:1040` has key
+  `nzoi-1040`, site location `problems/nzoi/1040` and flat location
+  `problems/nzoi-1040`. No contest identity or bulk selection (sites §8.35).
   yukicoder problem native ids match `[1-9][0-9]{0,6}`; contest natives
   match `[1-9][0-9]{0,5}`. `yukicoder:123` has key `yukicoder-123`,
   problem site location `problems/yukicoder/123` and contest site location

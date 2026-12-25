@@ -19,6 +19,7 @@ const SUPPORTED: &[(&str, &str)] = &[
     ("spoj", "ordinary"),
     ("tioj", "ordinary"),
     ("ntucpc", "ordinary"),
+    ("nzoi", "ordinary"),
     ("acmp", "ordinary"),
 ];
 const UNSUPPORTED: &[&str] = &[

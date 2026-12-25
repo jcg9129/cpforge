@@ -348,7 +348,7 @@ mod tests {
             no_parser(&p.identity),
             !matches!(
                 p.identity.site().as_str(),
-                "tioj" | "ntucpc" | "codechef" | "zerojudge" | "acmp" | "poj"
+                "tioj" | "ntucpc" | "nzoi" | "codechef" | "zerojudge" | "acmp" | "poj"
             )
         );
     }
@@ -517,6 +517,12 @@ mod tests {
                 "https://tioj.ck.tp.edu.tw/problems/1",
             ),
             (
+                &["train.nzoi.org.nz"],
+                "/problems/1040",
+                "nzoi:1040",
+                "https://train.nzoi.org.nz/problems/1040",
+            ),
+            (
                 &["zerojudge.tw"],
                 "/ShowProblem?problemid=A001",
                 "zerojudge:a001",
@@ -676,6 +682,10 @@ mod tests {
             "https://oj.vnoi.info/contest/c/problem/a",
             "https://tioj.ck.tp.edu.tw/contests/1",
             "https://tioj.ck.tp.edu.tw/contests/1/problems/1000",
+            "https://train.nzoi.org.nz/contests/176",
+            "https://train.nzoi.org.nz/contests/176/",
+            "https://train.nzoi.org.nz/contests/176/problems/1532",
+            "https://train.nzoi.org.nz/contests/current",
             "https://zerojudge.tw/ShowContest?contestid=1",
             "https://zerojudge.tw/ShowProblem?problemid=a001&contestid=1",
             "https://algotester.com/en/Contest/1",
@@ -727,6 +737,23 @@ mod tests {
             "https://hackerearth.com/problem/algorithm/a_b",
             "https://oj.vnoi.info/problem/A",
             "https://tioj.ck.tp.edu.tw/problems/0",
+            "https://train.nzoi.org.nz/problems/0",
+            "https://train.nzoi.org.nz/problems/01040",
+            "https://train.nzoi.org.nz/problems/1000000",
+            "https://train.nzoi.org.nz/problems/abc",
+            "https://train.nzoi.org.nz/problems",
+            "https://train.nzoi.org.nz/problems/",
+            "https://train.nzoi.org.nz/problems/1040//",
+            "https://train.nzoi.org.nz/problems/1040/submit",
+            "https://train.nzoi.org.nz/problems/1040/files",
+            "https://train.nzoi.org.nz/contests",
+            "https://train.nzoi.org.nz/contests//1",
+            "https://train.nzoi.org.nz/accounts/sign_in",
+            "https://train.nzoi.org.nz/upcoming",
+            "https://train.nzoi.org.nz/past",
+            "https://train.nzoi.org.nz/",
+            "https://www.train.nzoi.org.nz/problems/1040",
+            "https://nzoi.org.nz/problems/1040",
             "https://lightoj.com/problem/A",
             "https://algotester.com/ArchiveProblem/DisplayWithFile/01",
             "https://evil.oj.vnoi.info/problem/a",
@@ -918,6 +945,12 @@ mod tests {
                 vec!["0".into(), "01".into(), "1000000".into()],
             ),
             (
+                "nzoi",
+                "1".into(),
+                "999999".into(),
+                vec!["0".into(), "01".into(), "1000000".into()],
+            ),
+            (
                 "zerojudge",
                 "a000".into(),
                 "z9999".into(),
@@ -969,6 +1002,7 @@ mod tests {
                         site,
                         "tioj"
                             | "ntucpc"
+                            | "nzoi"
                             | "codechef"
                             | "zerojudge"
                             | "acmp"

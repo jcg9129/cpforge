@@ -32,6 +32,7 @@ mod librarychecker;
 mod loj;
 mod luogu;
 mod ntucpc;
+mod nzoi;
 mod ojuz;
 mod poj;
 mod qoj;

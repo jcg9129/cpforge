@@ -28,6 +28,7 @@ The linked site contract lists aliases and id rules.
 | `spoj` | `https://www.spoj.com/problems/TEST/` | No contest parser |
 | `eolymp` | `https://eolymp.com/problems/73` | No contest parser |
 | `ojuz` | `https://oj.uz/problem/view/APIO14_lamps` | No contest parser |
+| `nzoi` | `https://train.nzoi.org.nz/problems/1040` | No contest parser |
 | `codechef` | `https://www.codechef.com/problems/SUMSTAR` | No contest parser |
 | `tioj` | `https://tioj.ck.tp.edu.tw/problems/1001` | No contest parser |
 | `ntucpc` | `https://oj.ntucpc.org/problems/1001` | `https://oj.ntucpc.org/contests/12` |

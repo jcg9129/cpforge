@@ -1,0 +1,4 @@
+adapter = "nzoi"
+input = "https://train.nzoi.org.nz/contests/176/problems/1532"
+selection = "problem"
+expect = {failure = "unsupported", reason = "contest_no_parser"}

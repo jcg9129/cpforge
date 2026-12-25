@@ -155,6 +155,9 @@ jobs:
       - name: NTUCPC synthetic fixture reproducibility
         if: matrix.lane == 'default'
         run: python -B -m unittest discover -s scripts -p 'test_ntucpc_fixtures.py'
+      - name: NZOI Training synthetic fixtures
+        if: matrix.lane == 'default'
+        run: python -B -m unittest discover -s scripts -p 'test_nzoi_fixtures.py'
       - name: acmp legacy fixture reproducibility
         if: matrix.lane == 'default'
         run: python -B -m unittest discover -s scripts -p 'test_acmp_fixtures.py'

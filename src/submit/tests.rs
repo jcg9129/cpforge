@@ -594,6 +594,27 @@ fn c34_submit_urls_validate_existing_identities() {
 }
 
 #[test]
+fn nzoi_submit_urls_validate_numbers() {
+    for number in ["1", "1040", "999999"] {
+        assert_eq!(
+            submit_url(&format!("nzoi:{number}"), None),
+            Some(format!(
+                "https://train.nzoi.org.nz/problems/{number}/submit"
+            ))
+        );
+    }
+    for identity in [
+        "nzoi:",
+        "nzoi:0",
+        "nzoi:01040",
+        "nzoi:1000000",
+        "nzoi:+1040",
+    ] {
+        assert!(submit_url(identity, None).is_none());
+    }
+}
+
+#[test]
 fn acmp_submit_url_preserves_query_identity() {
     assert_eq!(
         submit_url("acmp:42", None).as_deref(),

@@ -242,6 +242,7 @@ fn dry_run_and_apply_both_directions_preserve_keys_bytes_and_selection() {
                     "spoj",
                     "tioj",
                     "ntucpc",
+                    "nzoi",
                     "codechef",
                     "zerojudge",
                     "eolymp",

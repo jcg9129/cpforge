@@ -579,6 +579,7 @@ fn c34_courtesy_uses_separate_two_second_hosts() {
         (Host::Laptrinhonline, "laptrinhonline.club"),
         (Host::Tioj, "tioj.ck.tp.edu.tw"),
         (Host::Ntucpc, "oj.ntucpc.org"),
+        (Host::Nzoi, "train.nzoi.org.nz"),
         (Host::CodeChef, "www.codechef.com"),
         (Host::ZeroJudge, "zerojudge.tw"),
     ] {

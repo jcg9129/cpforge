@@ -68,8 +68,8 @@ class Problem:
 # Luogu P1001 (embedded JSON samples), Szkopuł Narciarze (inline HTML),
 # Baekjoon A+B, SPOJ Life, the Universe, and Everything, Eolymp No.1,
 # oj.uz APIO 2014 Palindrome (PDF metadata, optional sample ZIP),
-# NTUCPC 1001, TIOJ 1001, CodeChef FLOW001 (PRACTICE API), and ZeroJudge a001 (JSON API).
-# Rotate over two UTC ISO weeks (thirty-one wire hosts).
+# NTUCPC 1001, TIOJ 1001, NZOI Training 1040, CodeChef FLOW001 (PRACTICE API), and ZeroJudge a001 (JSON API).
+# Rotate over two UTC ISO weeks (thirty-two wire hosts).
 PROBLEMS = (
     Problem("atcoder:abc086_a", "https://atcoder.jp/contests/abc086/tasks/abc086_a", "atcoder.jp"),
     Problem("cses:1068", "https://cses.fi/problemset/task/1068", "cses.fi"),
@@ -78,6 +78,7 @@ PROBLEMS = (
     Problem("dmoj:aplusb", "https://dmoj.ca/problem/aplusb", "dmoj.ca"),
     Problem("acmp:1", "https://acmp.ru/index.asp?main=task&id_task=1", "acmp.ru"),
     Problem("poj:1000", "http://poj.org/problem?id=1000", "poj.org"),
+    Problem("nzoi:1040", "https://train.nzoi.org.nz/problems/1040", "train.nzoi.org.nz"),
     Problem("timus:1000", "https://acm.timus.ru/problem.aspx?space=1&num=1000", "acm.timus.ru"),
     Problem("ucup:28900", "https://contest.ucup.ac/contest/4937/problem/28900", "contest.ucup.ac"),
     Problem("qoj:1", "https://qoj.ac/problem/1", "qoj.ac"),

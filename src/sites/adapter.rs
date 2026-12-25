@@ -1,7 +1,7 @@
 //! Adapter results and the shared cached-dispatcher entry points.
 use super::{
-    Document, ParseFailure, atcoder, boj, codeforces, cses, dmoj, dom::Element, kattis, luogu, poj,
-    projecteuler, qoj, spoj, szkopul, timus, ucup, uoj, usaco, yukicoder,
+    Document, ParseFailure, atcoder, boj, codeforces, cses, dmoj, dom::Element, kattis, luogu,
+    nzoi, poj, projecteuler, qoj, spoj, szkopul, timus, ucup, uoj, usaco, yukicoder,
 };
 pub use crate::storage::fetch::engine::ParsedProblem as Problem;
 use crate::{
@@ -65,6 +65,9 @@ pub fn resolve(input: &str) -> Result<Resolved, Failure> {
         Some("laptrinhonline.club" | "www.laptrinhonline.club")
     ) {
         return dmoj::resolve_laptrinhonline(&url);
+    }
+    if url.host_str() == Some("train.nzoi.org.nz") {
+        return nzoi::resolve(&url);
     }
     if let Some(resolved) = super::recognized::resolve(&url) {
         return resolved;
@@ -436,6 +439,7 @@ impl Page<'_> {
             Self::Problem(p) if p.identity.site().as_str() == "tioj" => Host::Tioj,
             Self::Problem(p) if p.identity.site().as_str() == "ntucpc" => Host::Ntucpc,
             Self::Contest(c) if c.identity.starts_with("ntucpc:") => Host::Ntucpc,
+            Self::Problem(p) if p.identity.site().as_str() == "nzoi" => Host::Nzoi,
             Self::Section => Host::Cses,
             _ => Host::AtCoder,
         }
@@ -516,6 +520,9 @@ impl Page<'_> {
         if self.host() == Host::Poj {
             return poj::recognize(doc);
         }
+        if self.host() == Host::Nzoi {
+            return nzoi::recognize(doc);
+        }
         if self.host() == Host::Timus {
             return timus::recognize(doc);
         }
@@ -548,6 +555,8 @@ impl Policy for Page<'_> {
         }
         let login_path = if matches!(self.host(), Host::Tioj | Host::Ntucpc) {
             super::tioj::markers::LOGIN_PATH
+        } else if self.host() == Host::Nzoi {
+            nzoi::markers::LOGIN_PATH
         } else if self.host() == Host::Eolymp {
             "/signin"
         } else if self.host() == Host::Luogu {
@@ -645,7 +654,7 @@ pub fn supports_from_html(reference: &ProblemRef) -> Result<(), Failure> {
     match reference.identity.site().as_str() {
         "atcoder" | "cses" | "codeforces" | "kattis" | "yukicoder" | "dmoj" | "laptrinhonline"
         | "timus" | "poj" | "projecteuler" | "usaco" | "luogu" | "boj" | "spoj" | "tioj"
-        | "ntucpc" | "acmp" => Ok(()),
+        | "ntucpc" | "acmp" | "nzoi" => Ok(()),
         _ => Err(fail("unsupported", "from_html")),
     }
 }
@@ -761,6 +770,8 @@ pub async fn fetch_problem(
         timus::parse(&doc, reference)?
     } else if matches!(reference.identity.site().as_str(), "tioj" | "ntucpc") {
         super::tioj::parse(&doc, reference)?
+    } else if reference.identity.site().as_str() == "nzoi" {
+        nzoi::parse(&doc, reference)?
     } else if reference.identity.site().as_str() == "spoj" {
         spoj::parse(&doc, reference)?
     } else if reference.identity.site().as_str() == "boj" {

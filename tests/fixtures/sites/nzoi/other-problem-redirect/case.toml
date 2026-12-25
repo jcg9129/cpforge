@@ -1,0 +1,12 @@
+adapter = "nzoi"
+input = "https://train.nzoi.org.nz/problems/1040"
+selection = "problem"
+expect = {failure = "unrecognized", reason = "redirect"}
+
+[[exchange]]
+url = "https://train.nzoi.org.nz/problems/1040"
+conditional = false
+status = 302
+headers = [["Content-Type", "text/html; charset=utf-8"], ["Location", "/problems/1041"]]
+body = "body-0.html"
+body_encoding = "identity"

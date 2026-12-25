@@ -534,6 +534,7 @@ fn saved_page_support_covers_every_registered_site() {
         "tioj",
         "ntucpc",
         "acmp",
+        "nzoi",
     ];
     let unsupported = [
         "librarychecker",

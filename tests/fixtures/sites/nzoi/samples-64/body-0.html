@@ -1,0 +1,273 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><title> - NZOI Training</title></head>
+<body><div id="nav"><a id="sign_in" href="/accounts/sign_in">Sign in</a></div>
+<div id="main-page-title-box"><h1>Lantern Counting</h1></div>
+<div id="main-container">
+<b>Input: </b>Standard Input (stdin)<br />
+<b>Output: </b>Standard Output (stdout)<br />
+<b>Memory limit: </b>256 megabytes<br />
+<b>Time limit: </b>1.0 seconds<br />
+<ul class="tab_menu"><li id="statement">Statement</li><li id="submit">Submit</li></ul>
+<div class="tab_box">
+<div class="statement"><h2 id="input">Input</h2><p>The first line holds the lantern counts of two streets.</p><h2 id="output">Output</h2><p>Print the total number of lanterns.</p></div>
+<ul class="samples">
+<li><div class="input"><h3>Sample Input 1</h3><div class="highlight"><pre><span></span><span id="line-1">1 2
+</span></pre></div></div>
+<div class="output"><h3>Sample Output 1</h3><div class="highlight"><pre><span></span><span id="line-1">3
+</span></pre></div></div></li>
+<li><div class="input"><h3>Sample Input 2</h3><div class="highlight"><pre><span></span><span id="line-1">2 3
+</span></pre></div></div>
+<div class="output"><h3>Sample Output 2</h3><div class="highlight"><pre><span></span><span id="line-1">5
+</span></pre></div></div></li>
+<li><div class="input"><h3>Sample Input 3</h3><div class="highlight"><pre><span></span><span id="line-1">3 4
+</span></pre></div></div>
+<div class="output"><h3>Sample Output 3</h3><div class="highlight"><pre><span></span><span id="line-1">7
+</span></pre></div></div></li>
+<li><div class="input"><h3>Sample Input 4</h3><div class="highlight"><pre><span></span><span id="line-1">4 5
+</span></pre></div></div>
+<div class="output"><h3>Sample Output 4</h3><div class="highlight"><pre><span></span><span id="line-1">9
+</span></pre></div></div></li>
+<li><div class="input"><h3>Sample Input 5</h3><div class="highlight"><pre><span></span><span id="line-1">5 6
+</span></pre></div></div>
+<div class="output"><h3>Sample Output 5</h3><div class="highlight"><pre><span></span><span id="line-1">11
+</span></pre></div></div></li>
+<li><div class="input"><h3>Sample Input 6</h3><div class="highlight"><pre><span></span><span id="line-1">6 7
+</span></pre></div></div>
+<div class="output"><h3>Sample Output 6</h3><div class="highlight"><pre><span></span><span id="line-1">13
+</span></pre></div></div></li>
+<li><div class="input"><h3>Sample Input 7</h3><div class="highlight"><pre><span></span><span id="line-1">7 8
+</span></pre></div></div>
+<div class="output"><h3>Sample Output 7</h3><div class="highlight"><pre><span></span><span id="line-1">15
+</span></pre></div></div></li>
+<li><div class="input"><h3>Sample Input 8</h3><div class="highlight"><pre><span></span><span id="line-1">8 9
+</span></pre></div></div>
+<div class="output"><h3>Sample Output 8</h3><div class="highlight"><pre><span></span><span id="line-1">17
+</span></pre></div></div></li>
+<li><div class="input"><h3>Sample Input 9</h3><div class="highlight"><pre><span></span><span id="line-1">9 10
+</span></pre></div></div>
+<div class="output"><h3>Sample Output 9</h3><div class="highlight"><pre><span></span><span id="line-1">19
+</span></pre></div></div></li>
+<li><div class="input"><h3>Sample Input 10</h3><div class="highlight"><pre><span></span><span id="line-1">10 11
+</span></pre></div></div>
+<div class="output"><h3>Sample Output 10</h3><div class="highlight"><pre><span></span><span id="line-1">21
+</span></pre></div></div></li>
+<li><div class="input"><h3>Sample Input 11</h3><div class="highlight"><pre><span></span><span id="line-1">11 12
+</span></pre></div></div>
+<div class="output"><h3>Sample Output 11</h3><div class="highlight"><pre><span></span><span id="line-1">23
+</span></pre></div></div></li>
+<li><div class="input"><h3>Sample Input 12</h3><div class="highlight"><pre><span></span><span id="line-1">12 13
+</span></pre></div></div>
+<div class="output"><h3>Sample Output 12</h3><div class="highlight"><pre><span></span><span id="line-1">25
+</span></pre></div></div></li>
+<li><div class="input"><h3>Sample Input 13</h3><div class="highlight"><pre><span></span><span id="line-1">13 14
+</span></pre></div></div>
+<div class="output"><h3>Sample Output 13</h3><div class="highlight"><pre><span></span><span id="line-1">27
+</span></pre></div></div></li>
+<li><div class="input"><h3>Sample Input 14</h3><div class="highlight"><pre><span></span><span id="line-1">14 15
+</span></pre></div></div>
+<div class="output"><h3>Sample Output 14</h3><div class="highlight"><pre><span></span><span id="line-1">29
+</span></pre></div></div></li>
+<li><div class="input"><h3>Sample Input 15</h3><div class="highlight"><pre><span></span><span id="line-1">15 16
+</span></pre></div></div>
+<div class="output"><h3>Sample Output 15</h3><div class="highlight"><pre><span></span><span id="line-1">31
+</span></pre></div></div></li>
+<li><div class="input"><h3>Sample Input 16</h3><div class="highlight"><pre><span></span><span id="line-1">16 17
+</span></pre></div></div>
+<div class="output"><h3>Sample Output 16</h3><div class="highlight"><pre><span></span><span id="line-1">33
+</span></pre></div></div></li>
+<li><div class="input"><h3>Sample Input 17</h3><div class="highlight"><pre><span></span><span id="line-1">17 18
+</span></pre></div></div>
+<div class="output"><h3>Sample Output 17</h3><div class="highlight"><pre><span></span><span id="line-1">35
+</span></pre></div></div></li>
+<li><div class="input"><h3>Sample Input 18</h3><div class="highlight"><pre><span></span><span id="line-1">18 19
+</span></pre></div></div>
+<div class="output"><h3>Sample Output 18</h3><div class="highlight"><pre><span></span><span id="line-1">37
+</span></pre></div></div></li>
+<li><div class="input"><h3>Sample Input 19</h3><div class="highlight"><pre><span></span><span id="line-1">19 20
+</span></pre></div></div>
+<div class="output"><h3>Sample Output 19</h3><div class="highlight"><pre><span></span><span id="line-1">39
+</span></pre></div></div></li>
+<li><div class="input"><h3>Sample Input 20</h3><div class="highlight"><pre><span></span><span id="line-1">20 21
+</span></pre></div></div>
+<div class="output"><h3>Sample Output 20</h3><div class="highlight"><pre><span></span><span id="line-1">41
+</span></pre></div></div></li>
+<li><div class="input"><h3>Sample Input 21</h3><div class="highlight"><pre><span></span><span id="line-1">21 22
+</span></pre></div></div>
+<div class="output"><h3>Sample Output 21</h3><div class="highlight"><pre><span></span><span id="line-1">43
+</span></pre></div></div></li>
+<li><div class="input"><h3>Sample Input 22</h3><div class="highlight"><pre><span></span><span id="line-1">22 23
+</span></pre></div></div>
+<div class="output"><h3>Sample Output 22</h3><div class="highlight"><pre><span></span><span id="line-1">45
+</span></pre></div></div></li>
+<li><div class="input"><h3>Sample Input 23</h3><div class="highlight"><pre><span></span><span id="line-1">23 24
+</span></pre></div></div>
+<div class="output"><h3>Sample Output 23</h3><div class="highlight"><pre><span></span><span id="line-1">47
+</span></pre></div></div></li>
+<li><div class="input"><h3>Sample Input 24</h3><div class="highlight"><pre><span></span><span id="line-1">24 25
+</span></pre></div></div>
+<div class="output"><h3>Sample Output 24</h3><div class="highlight"><pre><span></span><span id="line-1">49
+</span></pre></div></div></li>
+<li><div class="input"><h3>Sample Input 25</h3><div class="highlight"><pre><span></span><span id="line-1">25 26
+</span></pre></div></div>
+<div class="output"><h3>Sample Output 25</h3><div class="highlight"><pre><span></span><span id="line-1">51
+</span></pre></div></div></li>
+<li><div class="input"><h3>Sample Input 26</h3><div class="highlight"><pre><span></span><span id="line-1">26 27
+</span></pre></div></div>
+<div class="output"><h3>Sample Output 26</h3><div class="highlight"><pre><span></span><span id="line-1">53
+</span></pre></div></div></li>
+<li><div class="input"><h3>Sample Input 27</h3><div class="highlight"><pre><span></span><span id="line-1">27 28
+</span></pre></div></div>
+<div class="output"><h3>Sample Output 27</h3><div class="highlight"><pre><span></span><span id="line-1">55
+</span></pre></div></div></li>
+<li><div class="input"><h3>Sample Input 28</h3><div class="highlight"><pre><span></span><span id="line-1">28 29
+</span></pre></div></div>
+<div class="output"><h3>Sample Output 28</h3><div class="highlight"><pre><span></span><span id="line-1">57
+</span></pre></div></div></li>
+<li><div class="input"><h3>Sample Input 29</h3><div class="highlight"><pre><span></span><span id="line-1">29 30
+</span></pre></div></div>
+<div class="output"><h3>Sample Output 29</h3><div class="highlight"><pre><span></span><span id="line-1">59
+</span></pre></div></div></li>
+<li><div class="input"><h3>Sample Input 30</h3><div class="highlight"><pre><span></span><span id="line-1">30 31
+</span></pre></div></div>
+<div class="output"><h3>Sample Output 30</h3><div class="highlight"><pre><span></span><span id="line-1">61
+</span></pre></div></div></li>
+<li><div class="input"><h3>Sample Input 31</h3><div class="highlight"><pre><span></span><span id="line-1">31 32
+</span></pre></div></div>
+<div class="output"><h3>Sample Output 31</h3><div class="highlight"><pre><span></span><span id="line-1">63
+</span></pre></div></div></li>
+<li><div class="input"><h3>Sample Input 32</h3><div class="highlight"><pre><span></span><span id="line-1">32 33
+</span></pre></div></div>
+<div class="output"><h3>Sample Output 32</h3><div class="highlight"><pre><span></span><span id="line-1">65
+</span></pre></div></div></li>
+<li><div class="input"><h3>Sample Input 33</h3><div class="highlight"><pre><span></span><span id="line-1">33 34
+</span></pre></div></div>
+<div class="output"><h3>Sample Output 33</h3><div class="highlight"><pre><span></span><span id="line-1">67
+</span></pre></div></div></li>
+<li><div class="input"><h3>Sample Input 34</h3><div class="highlight"><pre><span></span><span id="line-1">34 35
+</span></pre></div></div>
+<div class="output"><h3>Sample Output 34</h3><div class="highlight"><pre><span></span><span id="line-1">69
+</span></pre></div></div></li>
+<li><div class="input"><h3>Sample Input 35</h3><div class="highlight"><pre><span></span><span id="line-1">35 36
+</span></pre></div></div>
+<div class="output"><h3>Sample Output 35</h3><div class="highlight"><pre><span></span><span id="line-1">71
+</span></pre></div></div></li>
+<li><div class="input"><h3>Sample Input 36</h3><div class="highlight"><pre><span></span><span id="line-1">36 37
+</span></pre></div></div>
+<div class="output"><h3>Sample Output 36</h3><div class="highlight"><pre><span></span><span id="line-1">73
+</span></pre></div></div></li>
+<li><div class="input"><h3>Sample Input 37</h3><div class="highlight"><pre><span></span><span id="line-1">37 38
+</span></pre></div></div>
+<div class="output"><h3>Sample Output 37</h3><div class="highlight"><pre><span></span><span id="line-1">75
+</span></pre></div></div></li>
+<li><div class="input"><h3>Sample Input 38</h3><div class="highlight"><pre><span></span><span id="line-1">38 39
+</span></pre></div></div>
+<div class="output"><h3>Sample Output 38</h3><div class="highlight"><pre><span></span><span id="line-1">77
+</span></pre></div></div></li>
+<li><div class="input"><h3>Sample Input 39</h3><div class="highlight"><pre><span></span><span id="line-1">39 40
+</span></pre></div></div>
+<div class="output"><h3>Sample Output 39</h3><div class="highlight"><pre><span></span><span id="line-1">79
+</span></pre></div></div></li>
+<li><div class="input"><h3>Sample Input 40</h3><div class="highlight"><pre><span></span><span id="line-1">40 41
+</span></pre></div></div>
+<div class="output"><h3>Sample Output 40</h3><div class="highlight"><pre><span></span><span id="line-1">81
+</span></pre></div></div></li>
+<li><div class="input"><h3>Sample Input 41</h3><div class="highlight"><pre><span></span><span id="line-1">41 42
+</span></pre></div></div>
+<div class="output"><h3>Sample Output 41</h3><div class="highlight"><pre><span></span><span id="line-1">83
+</span></pre></div></div></li>
+<li><div class="input"><h3>Sample Input 42</h3><div class="highlight"><pre><span></span><span id="line-1">42 43
+</span></pre></div></div>
+<div class="output"><h3>Sample Output 42</h3><div class="highlight"><pre><span></span><span id="line-1">85
+</span></pre></div></div></li>
+<li><div class="input"><h3>Sample Input 43</h3><div class="highlight"><pre><span></span><span id="line-1">43 44
+</span></pre></div></div>
+<div class="output"><h3>Sample Output 43</h3><div class="highlight"><pre><span></span><span id="line-1">87
+</span></pre></div></div></li>
+<li><div class="input"><h3>Sample Input 44</h3><div class="highlight"><pre><span></span><span id="line-1">44 45
+</span></pre></div></div>
+<div class="output"><h3>Sample Output 44</h3><div class="highlight"><pre><span></span><span id="line-1">89
+</span></pre></div></div></li>
+<li><div class="input"><h3>Sample Input 45</h3><div class="highlight"><pre><span></span><span id="line-1">45 46
+</span></pre></div></div>
+<div class="output"><h3>Sample Output 45</h3><div class="highlight"><pre><span></span><span id="line-1">91
+</span></pre></div></div></li>
+<li><div class="input"><h3>Sample Input 46</h3><div class="highlight"><pre><span></span><span id="line-1">46 47
+</span></pre></div></div>
+<div class="output"><h3>Sample Output 46</h3><div class="highlight"><pre><span></span><span id="line-1">93
+</span></pre></div></div></li>
+<li><div class="input"><h3>Sample Input 47</h3><div class="highlight"><pre><span></span><span id="line-1">47 48
+</span></pre></div></div>
+<div class="output"><h3>Sample Output 47</h3><div class="highlight"><pre><span></span><span id="line-1">95
+</span></pre></div></div></li>
+<li><div class="input"><h3>Sample Input 48</h3><div class="highlight"><pre><span></span><span id="line-1">48 49
+</span></pre></div></div>
+<div class="output"><h3>Sample Output 48</h3><div class="highlight"><pre><span></span><span id="line-1">97
+</span></pre></div></div></li>
+<li><div class="input"><h3>Sample Input 49</h3><div class="highlight"><pre><span></span><span id="line-1">49 50
+</span></pre></div></div>
+<div class="output"><h3>Sample Output 49</h3><div class="highlight"><pre><span></span><span id="line-1">99
+</span></pre></div></div></li>
+<li><div class="input"><h3>Sample Input 50</h3><div class="highlight"><pre><span></span><span id="line-1">50 51
+</span></pre></div></div>
+<div class="output"><h3>Sample Output 50</h3><div class="highlight"><pre><span></span><span id="line-1">101
+</span></pre></div></div></li>
+<li><div class="input"><h3>Sample Input 51</h3><div class="highlight"><pre><span></span><span id="line-1">51 52
+</span></pre></div></div>
+<div class="output"><h3>Sample Output 51</h3><div class="highlight"><pre><span></span><span id="line-1">103
+</span></pre></div></div></li>
+<li><div class="input"><h3>Sample Input 52</h3><div class="highlight"><pre><span></span><span id="line-1">52 53
+</span></pre></div></div>
+<div class="output"><h3>Sample Output 52</h3><div class="highlight"><pre><span></span><span id="line-1">105
+</span></pre></div></div></li>
+<li><div class="input"><h3>Sample Input 53</h3><div class="highlight"><pre><span></span><span id="line-1">53 54
+</span></pre></div></div>
+<div class="output"><h3>Sample Output 53</h3><div class="highlight"><pre><span></span><span id="line-1">107
+</span></pre></div></div></li>
+<li><div class="input"><h3>Sample Input 54</h3><div class="highlight"><pre><span></span><span id="line-1">54 55
+</span></pre></div></div>
+<div class="output"><h3>Sample Output 54</h3><div class="highlight"><pre><span></span><span id="line-1">109
+</span></pre></div></div></li>
+<li><div class="input"><h3>Sample Input 55</h3><div class="highlight"><pre><span></span><span id="line-1">55 56
+</span></pre></div></div>
+<div class="output"><h3>Sample Output 55</h3><div class="highlight"><pre><span></span><span id="line-1">111
+</span></pre></div></div></li>
+<li><div class="input"><h3>Sample Input 56</h3><div class="highlight"><pre><span></span><span id="line-1">56 57
+</span></pre></div></div>
+<div class="output"><h3>Sample Output 56</h3><div class="highlight"><pre><span></span><span id="line-1">113
+</span></pre></div></div></li>
+<li><div class="input"><h3>Sample Input 57</h3><div class="highlight"><pre><span></span><span id="line-1">57 58
+</span></pre></div></div>
+<div class="output"><h3>Sample Output 57</h3><div class="highlight"><pre><span></span><span id="line-1">115
+</span></pre></div></div></li>
+<li><div class="input"><h3>Sample Input 58</h3><div class="highlight"><pre><span></span><span id="line-1">58 59
+</span></pre></div></div>
+<div class="output"><h3>Sample Output 58</h3><div class="highlight"><pre><span></span><span id="line-1">117
+</span></pre></div></div></li>
+<li><div class="input"><h3>Sample Input 59</h3><div class="highlight"><pre><span></span><span id="line-1">59 60
+</span></pre></div></div>
+<div class="output"><h3>Sample Output 59</h3><div class="highlight"><pre><span></span><span id="line-1">119
+</span></pre></div></div></li>
+<li><div class="input"><h3>Sample Input 60</h3><div class="highlight"><pre><span></span><span id="line-1">60 61
+</span></pre></div></div>
+<div class="output"><h3>Sample Output 60</h3><div class="highlight"><pre><span></span><span id="line-1">121
+</span></pre></div></div></li>
+<li><div class="input"><h3>Sample Input 61</h3><div class="highlight"><pre><span></span><span id="line-1">61 62
+</span></pre></div></div>
+<div class="output"><h3>Sample Output 61</h3><div class="highlight"><pre><span></span><span id="line-1">123
+</span></pre></div></div></li>
+<li><div class="input"><h3>Sample Input 62</h3><div class="highlight"><pre><span></span><span id="line-1">62 63
+</span></pre></div></div>
+<div class="output"><h3>Sample Output 62</h3><div class="highlight"><pre><span></span><span id="line-1">125
+</span></pre></div></div></li>
+<li><div class="input"><h3>Sample Input 63</h3><div class="highlight"><pre><span></span><span id="line-1">63 64
+</span></pre></div></div>
+<div class="output"><h3>Sample Output 63</h3><div class="highlight"><pre><span></span><span id="line-1">127
+</span></pre></div></div></li>
+<li><div class="input"><h3>Sample Input 64</h3><div class="highlight"><pre><span></span><span id="line-1">64 65
+</span></pre></div></div>
+<div class="output"><h3>Sample Output 64</h3><div class="highlight"><pre><span></span><span id="line-1">129
+</span></pre></div></div></li>
+</ul>
+</div>
+</div>
+</body></html>

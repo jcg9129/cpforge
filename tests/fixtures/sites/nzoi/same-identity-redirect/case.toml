@@ -1,0 +1,20 @@
+adapter = "nzoi"
+input = "https://train.nzoi.org.nz/problems/1040"
+selection = "problem"
+expect = {identity = "nzoi:1040", url = "https://train.nzoi.org.nz/problems/1040", kind = "batch", limits = {time_ms = 1000, memory_bytes = 268435456}, availability = {title = true, kind = true, time_ms = true, memory_bytes = true}, warnings = [], samples = [{input = "3 4\n", answer = "7\n"}, {input = "10 20\n", answer = "30\n"}], title = "Lantern Counting"}
+
+[[exchange]]
+url = "https://train.nzoi.org.nz/problems/1040"
+conditional = false
+status = 302
+headers = [["Content-Type", "text/html; charset=utf-8"], ["Location", "https://train.nzoi.org.nz/problems/1040/"]]
+body = "body-0.html"
+body_encoding = "identity"
+
+[[exchange]]
+url = "https://train.nzoi.org.nz/problems/1040/"
+conditional = false
+status = 200
+headers = [["Content-Type", "text/html; charset=utf-8"]]
+body = "body-1.html"
+body_encoding = "identity"
