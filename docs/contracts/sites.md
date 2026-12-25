@@ -3807,7 +3807,7 @@ The synthetic corpus is `tests/fixtures/sites/ntucpc/`. Its problem rules are
 
 ### 10.38 laptrinhonline.club
 
-The synthetic corpus is `tests/fixtures/sites/laptrinhonline/` (§8.33). Every
+The synthetic corpus is `tests/fixtures/sites/laptrinhonline/` (§8.34). Every
 successful replay also verifies an offline fetch without wire requests.
 
 | ID | Input / condition | Required result |
