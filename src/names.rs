@@ -341,6 +341,7 @@ pub(crate) const SITES: &[&str] = &[
     "dmoj",
     "timus",
     "poj",
+    "laptrinhonline",
     "librarychecker",
     "projecteuler",
     "qoj",
@@ -459,6 +460,13 @@ impl RemoteIdentity {
                 native.len() == 4 && cses_contest_native(native),
             ),
             "dmoj" => (
+                "[a-z0-9]{1,20}",
+                (1..=20).contains(&native.len())
+                    && native
+                        .bytes()
+                        .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit()),
+            ),
+            "laptrinhonline" => (
                 "[a-z0-9]{1,20}",
                 (1..=20).contains(&native.len())
                     && native
@@ -1407,6 +1415,15 @@ mod tests {
                 format!("dmoj:{}", "z".repeat(20)),
                 format!("dmoj-{}", "z".repeat(20)),
             ),
+            ("laptrinhonline:0".to_owned(), "laptrinhonline-0".to_owned()),
+            (
+                "laptrinhonline:a0".to_owned(),
+                "laptrinhonline-a0".to_owned(),
+            ),
+            (
+                format!("laptrinhonline:{}", "z".repeat(20)),
+                format!("laptrinhonline-{}", "z".repeat(20)),
+            ),
             ("yukicoder:1".to_owned(), "yukicoder-1".to_owned()),
             (
                 "librarychecker:a_plus_b".to_owned(),
@@ -1526,6 +1543,12 @@ mod tests {
             "dmoj:a_b".to_owned(),
             "dmoj:é".to_owned(),
             format!("dmoj:{}", "a".repeat(21)),
+            "laptrinhonline:".to_owned(),
+            "laptrinhonline:Upper".to_owned(),
+            "laptrinhonline:a-b".to_owned(),
+            "laptrinhonline:a_b".to_owned(),
+            "laptrinhonline:é".to_owned(),
+            format!("laptrinhonline:{}", "a".repeat(21)),
             "yukicoder:".to_owned(),
             "yukicoder:0".to_owned(),
             "yukicoder:01".to_owned(),
@@ -1627,6 +1650,7 @@ mod tests {
             "szkopul:kzUlU--NjB0KKAGvz2es62f8",
             "aoj:ITP1_2_A",
             "dmoj:sum1",
+            "laptrinhonline:sum1",
             "timus:1000",
             "codeforces:1950-a",
             "codeforces:gym1",

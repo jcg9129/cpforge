@@ -61,7 +61,7 @@ class Problem:
 
 # Keep the fixed, long-lived problems in this one place: Product (2018) and
 # Weird Algorithm (the first CSES introductory task), Hello World, yukicoder No.1,
-# DMOJ A + B, POJ A + B (plain HTTP), Timus A + B, Universal Cup Acrobats, QOJ and UOJ No.1 (sample archives),
+# DMOJ A + B, laptrinhonline tichpxmst (a DMOJ instance), POJ A + B (plain HTTP), Timus A + B, Universal Cup Acrobats, QOJ and UOJ No.1 (sample archives),
 # Library Checker A + B (API and bucket), Project Euler problem 1
 # (answer-only, no samples), LibreOJ A + B (read-only POST),
 # USACO stdin/stdout contest problem 1444, AOJ Comparison (description and samples APIs),
@@ -69,7 +69,7 @@ class Problem:
 # Baekjoon A+B, SPOJ Life, the Universe, and Everything, Eolymp No.1,
 # oj.uz APIO 2014 Palindrome (PDF metadata, optional sample ZIP),
 # NTUCPC 1001, TIOJ 1001, CodeChef FLOW001 (PRACTICE API), and ZeroJudge a001 (JSON API).
-# Rotate over two UTC ISO weeks (thirty wire hosts).
+# Rotate over two UTC ISO weeks (thirty-one wire hosts).
 PROBLEMS = (
     Problem("atcoder:abc086_a", "https://atcoder.jp/contests/abc086/tasks/abc086_a", "atcoder.jp"),
     Problem("cses:1068", "https://cses.fi/problemset/task/1068", "cses.fi"),
@@ -97,6 +97,7 @@ PROBLEMS = (
     Problem("zerojudge:a001", "https://zerojudge.tw/ShowProblem?problemid=a001", "zerojudge.tw"),
     Problem("eolymp:1", "https://eolymp.com/problems/1", "eolymp.com"),
     Problem("ntucpc:1001", "https://oj.ntucpc.org/problems/1001", "oj.ntucpc.org"),
+    Problem("laptrinhonline:tichpxmst", "https://laptrinhonline.club/problem/tichpxmst", "laptrinhonline.club"),
 )
 REQUEST_BUDGET = 24
 CLASSES = {

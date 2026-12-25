@@ -228,6 +228,7 @@ const FIXTURE_HOSTS: [&str; 31] = [
     "dmoj.ca",
     "acm.timus.ru",
     "poj.org",
+    "laptrinhonline.club",
     "acmp.ru",
     "projecteuler.net",
     "qoj.ac",

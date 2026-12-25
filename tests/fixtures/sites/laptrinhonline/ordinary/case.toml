@@ -1,0 +1,11 @@
+adapter = "laptrinhonline"
+input = "https://laptrinhonline.club/problem/sum1"
+selection = "problem"
+expect = {identity = "laptrinhonline:sum1", url = "https://laptrinhonline.club/problem/sum1", title = "Tổng hai số", kind = "batch", limits = {time_ms = 1000, memory_bytes = 268435456}, availability = {title = true, kind = true, time_ms = true, memory_bytes = true}, warnings = [], samples = [{input = "1 2\n", answer = "3\n"}]}
+[[exchange]]
+url = "https://laptrinhonline.club/problem/sum1"
+conditional = false
+status = 200
+headers = [["Content-Type", "text/html; charset=utf-8"]]
+body = "body-0.html"
+body_encoding = "identity"

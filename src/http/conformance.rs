@@ -302,6 +302,7 @@ async fn si_2_06_identity_redirect_policy() {
         Host::Kattis,
         Host::Yukicoder,
         Host::Dmoj,
+        Host::Laptrinhonline,
         Host::Timus,
         Host::Acmp,
         Host::Qoj,

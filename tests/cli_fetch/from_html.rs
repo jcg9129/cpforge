@@ -9,6 +9,7 @@ const SUPPORTED: &[(&str, &str)] = &[
     ("kattis", "ordinary"),
     ("yukicoder", "ordinary"),
     ("dmoj", "ordinary"),
+    ("laptrinhonline", "ordinary"),
     ("timus", "ordinary"),
     ("poj", "ordinary"),
     ("projecteuler", "ordinary"),

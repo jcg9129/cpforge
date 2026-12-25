@@ -1,0 +1,4 @@
+adapter = "laptrinhonline"
+input = "https://laptrinhonline.club/contest/olp1"
+selection = "problem"
+expect = {failure = "unsupported", reason = "contest_no_parser"}

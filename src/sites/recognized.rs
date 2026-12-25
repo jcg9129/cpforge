@@ -900,6 +900,12 @@ mod tests {
                 vec!["999".into(), "100000".into(), "0".into()],
             ),
             (
+                "laptrinhonline",
+                "0".into(),
+                "z".repeat(20),
+                vec!["a".repeat(21), "A".into(), "a-b".into(), "a_b".into()],
+            ),
+            (
                 "vnoj",
                 "_".into(),
                 "a".repeat(32),
@@ -961,7 +967,13 @@ mod tests {
                     no_parser(&id),
                     !matches!(
                         site,
-                        "tioj" | "ntucpc" | "codechef" | "zerojudge" | "acmp" | "poj"
+                        "tioj"
+                            | "ntucpc"
+                            | "codechef"
+                            | "zerojudge"
+                            | "acmp"
+                            | "poj"
+                            | "laptrinhonline"
                     )
                 );
                 let inverse =

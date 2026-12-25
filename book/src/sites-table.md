@@ -13,6 +13,7 @@ The linked site contract lists aliases and id rules.
 | `dmoj` | `https://dmoj.ca/problem/sum1` | No contest parser |
 | `timus` | `https://acm.timus.ru/problem.aspx?space=1&num=1000` | No contest parser |
 | `poj` | `http://poj.org/problem?id=1000` (fetched over plain HTTP) | No contest parser |
+| `laptrinhonline` | `https://laptrinhonline.club/problem/sum1` | No contest parser |
 | `librarychecker` | `https://judge.yosupo.jp/problem/a_plus_b` | No contest parser |
 | `projecteuler` | `https://projecteuler.net/problem=1` | No contest parser |
 | `qoj` | `https://qoj.ac/problem/1` | No contest parser |

@@ -1,17 +1,39 @@
 //! Public dmoj.ca statements following DMOJ's open-source problem templates.
+//! The parser is shared with laptrinhonline.club through an instance profile.
 use super::{
     Document,
-    adapter::{Marker, Problem, ProblemRef, classify, collapse, fail, hints, quantity, unique},
+    adapter::{
+        Marker, Problem, ProblemRef, Resolved, classify, collapse, fail, hints, quantity, unique,
+    },
     canonical_sample,
     dom::Element,
 };
-use crate::http::Failure;
+use crate::{http::Failure, names::RemoteIdentity};
+use icu_normalizer::DecomposingNormalizer;
+use reqwest::Url;
+
+/// The DMOJ deployments this parser serves. Every difference lives here.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum Instance {
+    DmojCa,
+    Laptrinhonline,
+}
+impl Instance {
+    pub(crate) fn of(site: &str) -> Self {
+        if site == "laptrinhonline" {
+            Self::Laptrinhonline
+        } else {
+            Self::DmojCa
+        }
+    }
+}
 
 pub mod markers {
     use super::Marker;
     pub const TITLE: Marker = Marker::new("div", "", "problem-title", "");
     pub const H2: Marker = Marker::new("h2", "", "", "");
     pub const STATEMENT: Marker = Marker::new("div", "", "content-description", "");
+    pub const CONTENT_LEFT: Marker = Marker::new("div", "content-left", "", "");
     pub const LANG_LIMITS: Marker = Marker::new("div", "", "problem-lang-limits", "");
     pub const ENTRY: Marker = Marker::new("div", "", "problem-info-entry", "");
     pub const NAME: Marker = Marker::new("span", "", "pi-name", "");
@@ -30,6 +52,11 @@ pub mod markers {
     pub const INPUT: &str = "sample input";
     pub const OUTPUTS: &[&str] = &["sample output", "output for sample input"];
     pub const INTERACTIVE: &str = "this is an interactive problem";
+    /// laptrinhonline.club example markers, input labels and output labels.
+    /// Compared after Unicode lower-casing and normalization.
+    pub const EXAMPLES: &[&str] = &["ví dụ", "example", "examples", "sample", "samples"];
+    pub const INPUT_LABELS: &[&str] = &["input", "đầu vào", "dữ liệu vào"];
+    pub const OUTPUT_LABELS: &[&str] = &["output", "đầu ra", "dữ liệu ra"];
     pub const LOGIN_PATH: &str = "/accounts/login";
     pub const CHALLENGE: &[Marker] = super::super::cses::markers::CHALLENGE;
     pub const TOLERANCE: &[&str] = super::super::cses::markers::TOLERANCE;
@@ -72,10 +99,50 @@ fn limit<'a>(doc: &'a Document, name: &str) -> Result<Element<'a>, Failure> {
     one_descendant(entry, markers::VALUE)
 }
 
-pub(crate) fn recognize(doc: &Document) -> Result<(), Failure> {
+/// laptrinhonline.club comments reuse `content-description`, so the statement
+/// is the one such `div` that is a direct child of `div#content-left`.
+fn statement(doc: &Document, instance: Instance) -> Result<Element<'_>, Failure> {
+    if instance == Instance::DmojCa {
+        return unique(markers::STATEMENT, doc);
+    }
+    let mut found = doc.elements().filter(|&e| {
+        markers::STATEMENT.matches(e)
+            && e.parent().is_some_and(|p| markers::CONTENT_LEFT.matches(p))
+    });
+    let element = found
+        .next()
+        .ok_or_else(|| fail("unrecognized", "markers"))?;
+    if found.next().is_some() {
+        return Err(fail("unrecognized", "markers"));
+    }
+    Ok(element)
+}
+
+/// Only `/problem/<code>` resolves; contests have no labels and no parser.
+pub(crate) fn resolve_laptrinhonline(url: &Url) -> Result<Resolved, Failure> {
+    let path = url.path().strip_suffix('/').unwrap_or(url.path());
+    let parts: Vec<_> = path.split('/').collect();
+    match parts.as_slice() {
+        ["", "problem", code] => {
+            let identity = RemoteIdentity::parse(&format!("laptrinhonline:{code}"))
+                .map_err(|_| fail("unsupported", "url"))?;
+            Ok(Resolved::Problem(ProblemRef {
+                identity,
+                url: format!("https://laptrinhonline.club/problem/{code}"),
+                contest: None,
+            }))
+        }
+        ["", "contest", key, ..] if !key.is_empty() => {
+            Err(fail("unsupported", "contest_no_parser"))
+        }
+        _ => Err(fail("unsupported", "url")),
+    }
+}
+
+pub(crate) fn recognize(doc: &Document, instance: Instance) -> Result<(), Failure> {
     classify(doc, &[("challenge", markers::CHALLENGE)])?;
     one_descendant(unique(markers::TITLE, doc)?, markers::H2)?;
-    unique(markers::STATEMENT, doc)?;
+    statement(doc, instance)?;
     limit(doc, markers::TIME)?;
     limit(doc, markers::MEMORY)?;
     Ok(())
@@ -126,12 +193,151 @@ fn heading(text: &str) -> Option<(bool, Option<&str>)> {
     None
 }
 
+/// The dmoj.ca rule: numbered or plain `Sample Input` / `Sample Output` headings.
+fn heading_samples(statement: Element<'_>) -> Result<Vec<[Vec<u8>; 2]>, Failure> {
+    let pairing = || fail("parser_failure", "pairing");
+    let mut samples: Vec<[Vec<u8>; 2]> = Vec::new();
+    let mut numbered = None;
+    let mut pending = None;
+    for element in statement
+        .descendants()
+        .filter(|&e| markers::HEADINGS.iter().any(|m| m.matches(e)))
+    {
+        let text = collapse(&element.text()).to_lowercase();
+        let Some((input, number)) = heading(&text) else {
+            continue;
+        };
+        if numbered.is_some_and(|mode| mode != number.is_some())
+            || input == pending.is_some()
+            || samples.len() >= 64
+        {
+            return Err(pairing());
+        }
+        numbered = Some(number.is_some());
+        if let Some(number) = number {
+            if number.parse::<usize>().ok() != Some(samples.len() + 1) {
+                return Err(pairing());
+            }
+        }
+        let pre = element
+            .next_element_sibling()
+            .filter(|&e| markers::PRE.matches(e))
+            .ok_or_else(pairing)?;
+        let bytes = canonical_sample(pre)?;
+        if input {
+            pending = Some(bytes);
+        } else {
+            samples.push([pending.take().ok_or_else(pairing)?, bytes]);
+        }
+    }
+    if pending.is_some() {
+        return Err(pairing());
+    }
+    Ok(samples)
+}
+
+/// Unicode lower-case, then NFD; canonically equivalent spellings compare equal.
+fn fold(text: &str) -> String {
+    DecomposingNormalizer::new_nfd()
+        .normalize(&text.to_lowercase())
+        .into_owned()
+}
+
+fn listed(folded: &str, words: &[&str]) -> bool {
+    words.iter().any(|word| fold(word) == folded)
+}
+
+/// An example marker word, optionally followed by a space and digits.
+fn example_marker(folded: &str) -> bool {
+    markers::EXAMPLES.iter().any(|word| {
+        let word = fold(word);
+        folded == word
+            || folded
+                .strip_prefix(word.as_str())
+                .and_then(|rest| rest.strip_prefix(' '))
+                .is_some_and(|number| {
+                    !number.is_empty() && number.bytes().all(|b| b.is_ascii_digit())
+                })
+    })
+}
+
+/// A marker or label element: `h1`-`h6`, or a `p` whose only content is one
+/// `strong`, `em` or `b`.
+fn label_element(element: Element<'_>) -> bool {
+    if markers::HEADINGS.iter().any(|m| m.matches(element)) {
+        return true;
+    }
+    if !element.is_tag("p") {
+        return false;
+    }
+    let mut children = element.children();
+    let Some(only) = children.next() else {
+        return false;
+    };
+    children.next().is_none()
+        && (only.is_tag("strong") || only.is_tag("em") || only.is_tag("b"))
+        && collapse(&element.text()) == collapse(&only.text())
+}
+
+fn label_text(element: Element<'_>) -> String {
+    let text = collapse(&element.text());
+    fold(text.strip_suffix(':').unwrap_or(&text))
+}
+
+/// The laptrinhonline.club rule: free-text labels after an example marker.
+/// The flag reports labels that cannot be paired; no pair is then guessed.
+fn free_samples(statement: Element<'_>) -> Result<(Vec<[Vec<u8>; 2]>, bool), Failure> {
+    let mut samples: Vec<[Vec<u8>; 2]> = Vec::new();
+    let mut seen_marker = false;
+    let mut pending: Option<Vec<u8>> = None;
+    for element in statement.descendants().filter(|&e| label_element(e)) {
+        let text = label_text(element);
+        if example_marker(&text) {
+            seen_marker = true;
+            continue;
+        }
+        if !seen_marker {
+            continue;
+        }
+        let input = if listed(&text, markers::INPUT_LABELS) {
+            true
+        } else if listed(&text, markers::OUTPUT_LABELS) {
+            false
+        } else {
+            continue;
+        };
+        let Some(pre) = element
+            .next_element_sibling()
+            .filter(|&e| markers::PRE.matches(e))
+        else {
+            return Ok((Vec::new(), true));
+        };
+        if input == pending.is_some() {
+            return Ok((Vec::new(), true));
+        }
+        let bytes = canonical_sample(pre)?;
+        if input {
+            pending = Some(bytes);
+        } else if let Some(first) = pending.take() {
+            if samples.len() >= 64 {
+                return Err(fail("parser_failure", "too_many_samples"));
+            }
+            samples.push([first, bytes]);
+        }
+    }
+    if pending.is_some() {
+        return Ok((Vec::new(), true));
+    }
+    Ok((samples, false))
+}
+
 pub(crate) fn parse(
     doc: &Document,
     reference: &ProblemRef,
+    instance: Instance,
 ) -> Result<(Box<Problem>, Vec<String>), Failure> {
-    recognize(doc)?;
-    let statement = unique(markers::STATEMENT, doc)?;
+    recognize(doc, instance)?;
+    let statement = statement(doc, instance)?;
     let mut warnings = Vec::new();
     let title = collapse(&one_descendant(unique(markers::TITLE, doc)?, markers::H2)?.text());
     let title = (!title.is_empty() && title.len() <= 1024).then_some(title);
@@ -165,47 +371,23 @@ pub(crate) fn parse(
         warnings.push("interactive_samples_skipped".into());
         return Ok((parsed, warnings));
     }
-    let pairing = || fail("parser_failure", "pairing");
-    let mut numbered = None;
-    let mut pending = None;
-    for element in statement
-        .descendants()
-        .filter(|&e| markers::HEADINGS.iter().any(|m| m.matches(e)))
-    {
-        let text = collapse(&element.text()).to_lowercase();
-        let Some((input, number)) = heading(&text) else {
-            continue;
-        };
-        if numbered.is_some_and(|mode| mode != number.is_some())
-            || input == pending.is_some()
-            || parsed.samples.len() >= 64
-        {
-            return Err(pairing());
-        }
-        numbered = Some(number.is_some());
-        if let Some(number) = number {
-            if number.parse::<usize>().ok() != Some(parsed.samples.len() + 1) {
-                return Err(pairing());
-            }
-        }
-        let pre = element
-            .next_element_sibling()
-            .filter(|&e| markers::PRE.matches(e))
-            .ok_or_else(pairing)?;
-        let bytes = canonical_sample(pre)?;
-        if input {
-            pending = Some(bytes);
-        } else {
-            parsed
-                .samples
-                .push([pending.take().ok_or_else(pairing)?, bytes]);
-        }
-    }
-    if pending.is_some() {
-        return Err(pairing());
-    }
+    let dmoj_headings = statement.descendants().any(|e| {
+        markers::HEADINGS.iter().any(|m| m.matches(e))
+            && heading(&collapse(&e.text()).to_lowercase()).is_some()
+    });
+    let unparsed = if instance == Instance::DmojCa || dmoj_headings {
+        parsed.samples = heading_samples(statement)?;
+        false
+    } else {
+        let (samples, bad) = free_samples(statement)?;
+        parsed.samples = samples;
+        bad
+    };
     if parsed.samples.is_empty() {
         warnings.push("no_samples".into());
+    }
+    if unparsed {
+        warnings.push("samples_unparsed".into());
     }
     Ok((parsed, warnings))
 }
@@ -247,6 +429,70 @@ mod tests {
             "sample output 1.0",
         ] {
             assert_eq!(heading(text), None, "{text}");
+        }
+    }
+
+    #[test]
+    fn laptrinhonline_labels_fold_case_and_canonical_equivalence() {
+        // "Ví dụ" spelled with combining marks equals the precomposed spelling.
+        assert_eq!(fold("V\u{69}\u{301} d\u{75}\u{323}"), fold("Ví dụ"));
+        assert_eq!(fold("ĐẦU VÀO"), fold("đầu vào"));
+        assert!(example_marker(&fold("Ví dụ")));
+        assert!(example_marker(&fold("VÍ DỤ 12")));
+        assert!(example_marker(&fold("Examples")));
+        assert!(example_marker(&fold("sample 3")));
+        for text in [
+            "ví dụ ",
+            "ví dụ x",
+            "ví dụ 1a",
+            "ví dụ  1",
+            "examples 1.5",
+            "input",
+            "",
+        ] {
+            assert!(!example_marker(&fold(text)), "{text}");
+        }
+        assert!(listed(&fold("Dữ liệu vào"), markers::INPUT_LABELS));
+        assert!(listed(&fold("OUTPUT"), markers::OUTPUT_LABELS));
+        assert!(!listed(&fold("outputs"), markers::OUTPUT_LABELS));
+    }
+
+    #[test]
+    fn laptrinhonline_resolution_accepts_only_problem_paths() {
+        let url = |s: &str| Url::parse(s).unwrap();
+        let Ok(Resolved::Problem(p)) =
+            resolve_laptrinhonline(&url("http://www.laptrinhonline.club/problem/12ab/?x=1#y"))
+        else {
+            panic!("problem");
+        };
+        assert_eq!(p.identity.to_string(), "laptrinhonline:12ab");
+        assert_eq!(p.url, "https://laptrinhonline.club/problem/12ab");
+        for input in [
+            "https://laptrinhonline.club/contest/k",
+            "https://laptrinhonline.club/contest/k/ranking/",
+        ] {
+            let failure = resolve_laptrinhonline(&url(input)).unwrap_err();
+            assert_eq!(
+                (failure.class, failure.reason),
+                ("unsupported", "contest_no_parser")
+            );
+        }
+        for input in [
+            "https://laptrinhonline.club/problem/Sum1",
+            "https://laptrinhonline.club/problem/a-b",
+            "https://laptrinhonline.club/problem/abcdefghijklmnopqrstu",
+            "https://laptrinhonline.club/problem/a1/submit",
+            "https://laptrinhonline.club/problem/a1/pdf",
+            "https://laptrinhonline.club/problems",
+            "https://laptrinhonline.club/contest",
+            "https://laptrinhonline.club/",
+        ] {
+            let failure = resolve_laptrinhonline(&url(input)).unwrap_err();
+            assert_eq!(
+                (failure.class, failure.reason),
+                ("unsupported", "url"),
+                "{input}"
+            );
         }
     }
 }

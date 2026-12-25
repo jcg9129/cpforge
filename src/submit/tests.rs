@@ -324,6 +324,25 @@ fn yukicoder_submit_urls_use_validated_problem_numbers() {
 }
 
 #[test]
+fn laptrinhonline_submit_urls_validate_codes() {
+    for code in ["a", "0", "12345", "abcdefghijklmnopqrst"] {
+        assert_eq!(
+            submit_url(&format!("laptrinhonline:{code}"), None),
+            Some(format!("https://laptrinhonline.club/problem/{code}/submit"))
+        );
+    }
+    for identity in [
+        "laptrinhonline:",
+        "laptrinhonline:Upper",
+        "laptrinhonline:a-b",
+        "laptrinhonline:a_b",
+        "laptrinhonline:abcdefghijklmnopqrstu",
+    ] {
+        assert_eq!(submit_url(identity, None), None);
+    }
+}
+
+#[test]
 fn dmoj_submit_urls_validate_codes() {
     for code in ["a", "0", "ccc24s1", "abcdefghijklmnopqrst"] {
         assert_eq!(

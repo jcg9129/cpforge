@@ -55,6 +55,7 @@ Also implemented:
   Kattis (`open.kattis.com` problems from statement HTML),
   yukicoder (`yukicoder.me` numbered problems and contests),
   DMOJ (`dmoj.ca` problem HTML, synthetic fixture coverage),
+  laptrinhonline.club (a DMOJ instance; free-text sample labels; synthetic fixtures),
   Timus (`acm.timus.ru` archive problems), POJ (`poj.org`, plain HTTP; synthetic fixtures),
   acmp (`acmp.ru` numbered problems; strict Windows-1251 HTML and table samples),
   Baekjoon (`acmicpc.net/problem/<n>`, numbered problems and HTML samples),

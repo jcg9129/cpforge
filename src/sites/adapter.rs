@@ -60,6 +60,12 @@ pub fn resolve(input: &str) -> Result<Resolved, Failure> {
     if matches!(url.host_str(), Some("poj.org" | "www.poj.org")) {
         return poj::resolve(&url);
     }
+    if matches!(
+        url.host_str(),
+        Some("laptrinhonline.club" | "www.laptrinhonline.club")
+    ) {
+        return dmoj::resolve_laptrinhonline(&url);
+    }
     if let Some(resolved) = super::recognized::resolve(&url) {
         return resolved;
     }
@@ -409,6 +415,9 @@ impl Page<'_> {
             Self::Problem(p) if p.identity.site().as_str() == "yukicoder" => Host::Yukicoder,
             Self::Contest(c) if c.identity.starts_with("yukicoder:") => Host::Yukicoder,
             Self::Problem(p) if p.identity.site().as_str() == "dmoj" => Host::Dmoj,
+            Self::Problem(p) if p.identity.site().as_str() == "laptrinhonline" => {
+                Host::Laptrinhonline
+            }
             Self::Problem(p) if p.identity.site().as_str() == "timus" => Host::Timus,
             Self::Problem(p) if p.identity.site().as_str() == "poj" => Host::Poj,
             Self::Problem(p) if p.identity.site().as_str() == "acmp" => Host::Acmp,
@@ -511,7 +520,10 @@ impl Page<'_> {
             return timus::recognize(doc);
         }
         if self.host() == Host::Dmoj {
-            return dmoj::recognize(doc);
+            return dmoj::recognize(doc, dmoj::Instance::DmojCa);
+        }
+        if self.host() == Host::Laptrinhonline {
+            return dmoj::recognize(doc, dmoj::Instance::Laptrinhonline);
         }
         if self.host() == Host::Kattis {
             return kattis::recognize(doc);
@@ -546,7 +558,7 @@ impl Policy for Page<'_> {
             projecteuler::markers::LOGIN_PATH
         } else if self.host() == Host::Timus {
             timus::markers::LOGIN_PATH
-        } else if self.host() == Host::Dmoj {
+        } else if matches!(self.host(), Host::Dmoj | Host::Laptrinhonline) {
             dmoj::markers::LOGIN_PATH
         } else {
             "/login"
@@ -631,10 +643,9 @@ pub fn supports_from_html(reference: &ProblemRef) -> Result<(), Failure> {
         return Err(fail("unsupported", "no_parser"));
     }
     match reference.identity.site().as_str() {
-        "atcoder" | "cses" | "codeforces" | "kattis" | "yukicoder" | "dmoj" | "timus" | "poj"
-        | "projecteuler" | "usaco" | "luogu" | "boj" | "spoj" | "tioj" | "ntucpc" | "acmp" => {
-            Ok(())
-        }
+        "atcoder" | "cses" | "codeforces" | "kattis" | "yukicoder" | "dmoj" | "laptrinhonline"
+        | "timus" | "poj" | "projecteuler" | "usaco" | "luogu" | "boj" | "spoj" | "tioj"
+        | "ntucpc" | "acmp" => Ok(()),
         _ => Err(fail("unsupported", "from_html")),
     }
 }
@@ -729,8 +740,15 @@ pub async fn fetch_problem(
         codeforces::parse(&doc, reference)?
     } else if reference.identity.site().as_str() == "yukicoder" {
         yukicoder::parse(&doc, reference)?
-    } else if reference.identity.site().as_str() == "dmoj" {
-        dmoj::parse(&doc, reference)?
+    } else if matches!(
+        reference.identity.site().as_str(),
+        "dmoj" | "laptrinhonline"
+    ) {
+        dmoj::parse(
+            &doc,
+            reference,
+            dmoj::Instance::of(reference.identity.site().as_str()),
+        )?
     } else if reference.identity.site().as_str() == "projecteuler" {
         projecteuler::parse(&doc, reference)?
     } else if reference.identity.site().as_str() == "usaco" {

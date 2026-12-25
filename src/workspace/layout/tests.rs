@@ -102,6 +102,11 @@ fn mapping_and_inverse_preserve_keys() {
         ("poj:1000", "poj-1000", ["poj", "1000"]),
         ("timus:1000", "timus-1000", ["timus", "1000"]),
         ("dmoj:sum1", "dmoj-sum1", ["dmoj", "sum1"]),
+        (
+            "laptrinhonline:sum1",
+            "laptrinhonline-sum1",
+            ["laptrinhonline", "sum1"],
+        ),
         ("yukicoder:123", "yukicoder-123", ["yukicoder", "123"]),
         (
             "librarychecker:a_plus_b",
@@ -204,6 +209,8 @@ fn mapping_and_inverse_preserve_keys() {
         &["timus", "0100"][..],
         &["dmoj", "Sum1"][..],
         &["dmoj", "a-b"][..],
+        &["laptrinhonline", "Sum1"][..],
+        &["laptrinhonline", "a-b"][..],
         &["kattis", "Pebbles"][..],
         &["kattis", "two-sum"][..],
         &["local", "p", "nested"][..],
@@ -231,6 +238,7 @@ fn binding_and_cwd_use_the_whole_location() {
             "kattis:pebbles",
             "yukicoder:123",
             "dmoj:sum1",
+            "laptrinhonline:sum1",
             "timus:1000",
             "qoj:1",
             "ucup:1",

@@ -1,0 +1,4 @@
+adapter = "laptrinhonline"
+input = "https://laptrinhonline.club/problems"
+selection = "problem"
+expect = {failure = "unsupported", reason = "url"}

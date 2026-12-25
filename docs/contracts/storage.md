@@ -179,7 +179,7 @@ native error, never treated as success.
   | `flat` | `problems/<key>/`, `contests/<key>/` | `problems/<key>/`, `contests/<key>/` |
   | `site` | `problems/local/<name>/`, `contests/local/<name>/` | `problems/<site>/<native>/`, `contests/<site>/<native>/` |
 
-  `<site>` is the exact known site token (`atcoder`, `cses`, `codeforces`, `kattis`, `yukicoder`, `dmoj`, `timus`, `poj`, `librarychecker`, `projecteuler`, `qoj`, `ucup`, `uoj`, `usaco`, `aoj`, `loj`, `luogu`, `szkopul`, `boj`, `spoj`, `eolymp`, `ojuz`, `ntucpc`, …); `local`
+  `<site>` is the exact known site token (`atcoder`, `cses`, `codeforces`, `kattis`, `yukicoder`, `dmoj`, `timus`, `poj`, `laptrinhonline`, `librarychecker`, `projecteuler`, `qoj`, `ucup`, `uoj`, `usaco`, `aoj`, `loj`, `luogu`, `szkopul`, `boj`, `spoj`, `eolymp`, `ojuz`, `ntucpc`, …); `local`
   is reserved as a group folder name. The inverse mapping validates the
   site's native grammar. CSES problem native ids match
   `[1-9][0-9]{0,6}(-[a-z][a-z0-9]{0,3})?`: numeric problemset ids or
@@ -193,7 +193,9 @@ native error, never treated as success.
   DMOJ problem native ids match `[a-z0-9]{1,20}`, without case conversion.
   `dmoj:ccc24s1` has key `dmoj-ccc24s1` and site location
   `problems/dmoj/ccc24s1` (flat `problems/dmoj-ccc24s1`). DMOJ has no
-  contest identities.
+  contest identities. laptrinhonline problem natives match the same
+  `[a-z0-9]{1,20}`; `laptrinhonline:sum1` has key `laptrinhonline-sum1` and site
+  location `problems/laptrinhonline/sum1`. It has no contest identities.
   Project Euler problem natives match `[1-9][0-9]{0,3}`; `projecteuler:<n>`
   has key `projecteuler-<n>`, site location `problems/projecteuler/<n>` and
   flat location `problems/projecteuler-<n>`. No contest grammar or bulk selection.

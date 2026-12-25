@@ -27,6 +27,7 @@ mod boj;
 mod c34;
 mod connections;
 mod eolymp;
+mod laptrinhonline;
 mod librarychecker;
 mod loj;
 mod luogu;
@@ -367,6 +368,10 @@ fn replay_first_fetch_and_offline_refetch() {
                 ("dmoj", "half-second"),
                 ("dmoj", "fractional-ms"),
                 ("dmoj", "canonical-bytes"),
+                ("laptrinhonline", "ordinary"),
+                ("laptrinhonline", "two-examples"),
+                ("laptrinhonline", "comments"),
+                ("laptrinhonline", "decomposed-labels"),
             ] {
                 let root = Directory::new();
                 write(
@@ -519,6 +524,9 @@ fn adapter_failure_and_offline_miss_publish_status_only() {
             ("cses", "empty-example"),
             ("dmoj", "missing-content-description"),
             ("dmoj", "no-pre"),
+            ("laptrinhonline", "duplicate-statement"),
+            ("laptrinhonline", "statement-not-direct-child"),
+            ("laptrinhonline", "samples-65"),
         ] {
             let root = Directory::new();
             let (doc, exchange) = fixture(site, name);
