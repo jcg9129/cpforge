@@ -120,15 +120,15 @@ No release date is set.
 - QOJ contests require login and remain unsupported; Universal Cup public
   dashboards use the shared contest selection path. UOJ contests and multi-file
   submissions remain future work.
-- More site adapters as parser fixtures allow.
+- More site adapters as parser fixtures allow (next: judges from the 2026-12-24
+  reference survey with server-rendered statements).
 - oj.uz real-page fixtures (synthetic page metadata and attachment ZIP coverage is in place).
 - Eolymp real-page fixtures (current coverage uses synthetic Flight metadata
   and raw samples, written from scratch).
 - Saved browser HTML (`cpf fetch --from-html`) provides a manual path for
-  Cloudflare-blocked SPOJ, DMOJ and Project Euler; no challenge bypass or HTTP
-  state is involved. Real-page fixture coverage below is still pending.
-- Project Euler real-page fixtures (synthetic coverage only; the site returned
-  a Security Verification challenge even for robots.txt).
+  Cloudflare-blocked SPOJ and DMOJ, and for Project Euler when it answers with
+  its Security Verification challenge; no challenge bypass or HTTP state is
+  involved. Real-page fixture coverage below is still pending.
 - SPOJ real-page fixtures (synthetic coverage follows Competitive Companion;
   `/problems/TEST/` returned a Cloudflare 403 challenge).
 - DMOJ real-page fixtures (current coverage follows the open-source templates;
