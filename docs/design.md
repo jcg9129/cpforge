@@ -642,8 +642,10 @@ Initial feature release adapters:
   Problem-page metadata and samples from its attachments ZIP, with one
   restricted cached-download redirect. Exact raw sample bytes, CRC/size
   validation, bounded inflation of selected entries only; no PDF requests,
-  contests or bulk. One answer suffix means batch; HTML exposes no reliable
-  interactive marker, so interactive detection is not attempted.
+  contests or bulk. Require one distinct answer suffix, then an exact
+  `Interactive` badge inside `div.uoj-content` means interactive with empty
+  samples and `interactive_samples_skipped`; skip the archive request and
+  `no_samples` warning. Otherwise batch. This badge rule applies only to QOJ.
 - **Universal Cup:** `contest.ucup.ac/contest/<c>/problem/<p>` identifies
   `ucup:<p>`; `/contest/<c>` identifies `ucup:<c>`. Both numbers use the QOJ
   grammar. Reuse QOJ page parsing, submission placeholders, ZIP reader and

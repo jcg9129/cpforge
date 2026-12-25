@@ -1362,17 +1362,24 @@ answer, published unchanged by fetch and read unchanged by comparators
   `span.badge` texts `Time Limit: <num> s` and `Memory Limit: <num> MB`
   provide limits. Decimal arithmetic must yield whole milliseconds and
   bytes (MB = 2^20); otherwise warn `limits_unparsed{time_ms}` or
-  `limits_unparsed{memory_bytes}`. Ignore other badges, including total points.
+  `limits_unparsed{memory_bytes}`. Other badges do not affect limits.
 - **Submission kind:** deduplicate the suffixes `<x>` of the
   `div.form-group` placeholders with id `form-group-answer_<x>` inside the
   form in `#tab-submit-answer` (the page builds the file inputs with
   scripts; real pages carry only these placeholders). Exactly one distinct nonempty
-  suffix means `batch`; none or more than one means `unsupported{kind}`
-  (including multi-file `config`, `input_test`, `output_test` submissions).
-  QOJ exposes no reliable interactive marker in HTML: interactive detection
-  is not attempted. The PDF iframe `#statements-pdf` is neither requested
-  nor parsed.
-- **Attachments:** require exactly one
+  suffix is required; none or more than one means `unsupported{kind}`
+  (including multi-file `config`, `input_test`, `output_test` submissions),
+  even with an interactive badge. For QOJ only, a `span.badge` inside
+  `div.uoj-content` whose collapsed text is exactly `Interactive`
+  (case-sensitive) means `interactive`, samples `[]` and warning
+  `interactive_samples_skipped`. Do not request the attachments ZIP or warn
+  `no_samples`, whether or not its link exists: exactly one page exchange.
+  Otherwise kind is `batch`; green badges with other text and lower-case
+  `interactive` do not qualify. The observed marker is
+  `span.badge.badge-success` beside the limit/total-points badges (six
+  interactive pages collected 2026-12-24). The PDF iframe `#statements-pdf`
+  is neither requested nor parsed.
+- **Batch attachments:** require exactly one
   `a[href="/download.php?type=problem&id=<n>"]`. Otherwise return the parsed
   problem with `no_samples` and stop. GET that URL; follow exactly one
   `302` to `https://qoj.ac/cached-downloads/<64 hex>/<64 hex>`, with no
@@ -3121,6 +3128,9 @@ The synthetic corpus is `tests/fixtures/sites/qoj/`, written from scratch.
 | SI-18.12 | offline both logical requests, missing either cache entry, 3-request remaining budget / exhaustion after redirect | exact cached samples; offline_miss; shared budget and no partial publication |
 | SI-18.13 | unsupported paths/hosts/native ids, names grammar, layout and inverse, both migrations, submit, status/fsck | stable identity, canonical problem-page submit URL; unsupported has 0 requests |
 | SI-18.14 | CLI end-to-end replay in both layouts; TLS and smoke host lists | samples published exactly, offline refetch unchanged, shared host policy |
+| SI-18.15 | exact Interactive badge inside content, with and without attachments link; collapsed whitespace/nested text; unparsed limits | interactive, samples [], interactive_samples_skipped, no no_samples; one page exchange, no ZIP request; title/limits and other warnings unchanged |
+| SI-18.16 | green badge with another label, lower-case interactive, longer text, badge outside content, non-badge span | batch, unchanged ZIP requests and exact samples |
+| SI-18.17 | Interactive badge with multiple or no answer suffixes; same badge on Universal Cup's shared parser | unsupported{kind} before ZIP for invalid QOJ submissions; Universal Cup stays batch with unchanged ZIP requests |
 
 ### 10.19 AOJ
 

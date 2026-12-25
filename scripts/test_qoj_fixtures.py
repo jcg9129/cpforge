@@ -65,6 +65,44 @@ class QojFixtures(unittest.TestCase):
             count += 1
         self.assertGreaterEqual(count, 12)
 
+    def test_interactive_badge_records_skip_all_attachment_exchanges(self):
+        for name in ("interactive-badge", "interactive-no-attachments", "interactive-collapsed",
+                     "interactive-unparsed-limits"):
+            with self.subTest(case=name):
+                directory = fixtures.ROOT / name
+                record = tomllib.loads((directory / "case.toml").read_text(encoding="utf-8"))
+                expected = record["expect"]
+                self.assertEqual(expected["kind"], "interactive")
+                self.assertEqual(expected["samples"], [])
+                warnings = (["limits_unparsed{time_ms}", "limits_unparsed{memory_bytes}"]
+                            if name == "interactive-unparsed-limits" else [])
+                self.assertEqual(expected["warnings"], warnings + ["interactive_samples_skipped"])
+                self.assertEqual(expected["title"], "Archive Sum")
+                self.assertEqual(expected["limits"], {} if warnings else {
+                    "time_ms": 1000, "memory_bytes": 268435456})
+                self.assertEqual([e["url"] for e in record["exchange"]], [fixtures.URL])
+                self.assertEqual({p.name for p in directory.iterdir()}, {"case.toml", "body-0.bin"})
+                page = (directory / "body-0.bin").read_text(encoding="utf-8")
+                self.assertEqual('>Attachments</a>' in page, name != "interactive-no-attachments")
+
+    def test_badge_near_misses_keep_batch_archive_requests(self):
+        for name in ("green-other-label", "lowercase-interactive", "interactive-other-text",
+                     "interactive-outside-content", "interactive-not-badge"):
+            with self.subTest(case=name):
+                record = tomllib.loads((fixtures.ROOT / name / "case.toml").read_text(encoding="utf-8"))
+                self.assertEqual(record["expect"]["kind"], "batch")
+                self.assertEqual(record["expect"]["warnings"], [])
+                self.assertEqual(record["expect"]["samples"], [{"input": "1 2\r\n", "answer": "3"}])
+                self.assertEqual([e["url"] for e in record["exchange"]],
+                                 [fixtures.URL, fixtures.DOWNLOAD, fixtures.CACHED])
+
+    def test_badge_does_not_override_invalid_submission_placeholders(self):
+        for name in ("interactive-multi-file", "interactive-no-answer"):
+            with self.subTest(case=name):
+                record = tomllib.loads((fixtures.ROOT / name / "case.toml").read_text(encoding="utf-8"))
+                self.assertEqual(record["expect"], {"failure": "unsupported", "reason": "kind"})
+                self.assertEqual([e["url"] for e in record["exchange"]], [fixtures.URL])
+
     def test_bad_crc_and_unselected_payload_vectors_are_effective(self):
         def archive(name):
             return zipfile.ZipFile(io.BytesIO((fixtures.ROOT / name / "body-2.bin").read_bytes()))

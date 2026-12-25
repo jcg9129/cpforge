@@ -1,0 +1,12 @@
+adapter = "qoj"
+input = "https://qoj.ac/problem/1"
+selection = "problem"
+expect = {identity = "qoj:1", url = "https://qoj.ac/problem/1", title = "Archive Sum", kind = "interactive", limits = {time_ms = 1000, memory_bytes = 268435456}, availability = {title = true, kind = true, time_ms = true, memory_bytes = true}, warnings = ["interactive_samples_skipped"], samples = []}
+
+[[exchange]]
+url = "https://qoj.ac/problem/1"
+conditional = false
+status = 200
+headers = [["Content-Type", "text/html; charset=utf-8"]]
+body = "body-0.bin"
+body_encoding = "identity"

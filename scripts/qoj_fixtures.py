@@ -60,7 +60,7 @@ def exchange(url, body, status=200, headers=()):
 
 def case(name, page=PAGE, zip_body=None, pairs=None, failure=None, reason=None,
          title="Archive Sum", time=1000, memory=268435456, warnings=(), exchanges=None,
-         input_url=URL):
+         input_url=URL, kind="batch"):
     directory = ROOT / name
     directory.mkdir(parents=True, exist_ok=True)
     if failure:
@@ -79,7 +79,7 @@ def case(name, page=PAGE, zip_body=None, pairs=None, failure=None, reason=None,
             return f'{key} = {json.dumps(value)}'
         samples = ", ".join("{" + side("input", a) + ", " + side("answer", b) + "}"
                             for a, b in (pairs or []))
-        expect = (f'identity = "qoj:1", url = "{URL}", title = {json.dumps(title)}, kind = "batch", '
+        expect = (f'identity = "qoj:1", url = "{URL}", title = {json.dumps(title)}, kind = {json.dumps(kind)}, '
                   f'limits = {{{", ".join(limits)}}}, availability = {{title = true, kind = true, '
                   f'time_ms = {str(time is not None).lower()}, memory_bytes = {str(memory is not None).lower()}}}, '
                   f'warnings = {json.dumps(list(warnings))}, samples = [{samples}]')
@@ -101,6 +101,31 @@ def main():
     pair = [("ex_1.in", b"1 2\r\n"), ("ex_1.ans", b"3")]
     ordinary = archive(pair)
     case("ordinary", zip_body=ordinary, pairs=[("1 2\r\n", "3")])
+    badge = '<span class="badge badge-success">Interactive</span>'
+    # Keep these synthetic pages minimal while matching QOJ's badge-row classes.
+    badge_page = PAGE.replace('class="badge"', 'class="badge badge-secondary"')
+    interactive = badge_page.replace('Total points: 100</span>', 'Total points: 100</span>' + badge)
+    case("interactive-badge", page=interactive, kind="interactive", warnings=["interactive_samples_skipped"])
+    case("interactive-no-attachments", page=interactive.replace('<a href="/download.php?type=problem&amp;id=1">Attachments</a>', ""),
+         kind="interactive", warnings=["interactive_samples_skipped"])
+    case("interactive-collapsed", page=interactive.replace('>Interactive</span>', '> \n <b>Interactive</b>\t </span>'),
+         kind="interactive", warnings=["interactive_samples_skipped"])
+    for name, page in [
+        ("green-other-label", interactive.replace('>Interactive</span>', '>Hackable: ✓</span>')),
+        ("lowercase-interactive", interactive.replace('>Interactive</span>', '>interactive</span>')),
+        ("interactive-other-text", interactive.replace('>Interactive</span>', '>Interactive problem</span>')),
+        ("interactive-outside-content", badge_page + badge),
+        ("interactive-not-badge", interactive.replace(badge, '<span class="badge-success">Interactive</span>')),
+    ]:
+        case(name, page=page, zip_body=ordinary, pairs=[("1 2\r\n", "3")])
+    for name, page in [
+        ("interactive-multi-file", interactive.replace('id="form-group-answer_code"', 'id="form-group-answer_config"', 1)),
+        ("interactive-no-answer", interactive.replace('id="form-group-answer_code"', 'id="other"')),
+    ]:
+        case(name, page=page, failure="unsupported", reason="kind")
+    case("interactive-unparsed-limits", page=interactive.replace('1 s', 'unknown s').replace('256 MB', 'unknown MB'),
+         kind="interactive", time=None, memory=None,
+         warnings=["limits_unparsed{time_ms}", "limits_unparsed{memory_bytes}", "interactive_samples_skipped"])
     case("binary-samples", zip_body=archive([("ex_1.in", b"\xff\x00\r\n"), ("ex_1.ans", b"\xfe")]), pairs=[(b"\xff\x00\r\n", b"\xfe")])
     boundary = b"z" * 8388608
     case("sample-cap-boundary", zip_body=archive([("ex_1.in", boundary, {"method": 8}), ("ex_1.ans", b"done")]), pairs=[(boundary, "done")])

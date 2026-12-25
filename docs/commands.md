@@ -1172,7 +1172,10 @@ Kattis contest lists give `contest_no_parser`; a task not public on open fails
   without a leading zero. Metadata comes from HTML; samples come from the
   attachments ZIP and preserve their exact bytes. PDF statements are never
   requested or parsed, and no other attachment contents are used or written.
-  One answer field suffix means batch; interactive detection is not attempted.
+  Require one distinct answer field suffix. A badge inside `div.uoj-content`
+  whose collapsed text is exactly `Interactive` (case-sensitive) means
+  interactive: empty samples, `interactive_samples_skipped`, no attachments
+  request and no `no_samples` warning. Otherwise batch. This rule is QOJ-only.
   Multi-file submissions, contests and bulk selection are unsupported. QOJ
   contest dashboards require login; use Universal Cup URLs for public dashboards.
   Archives are capped at 32 MiB, each sample file at 8 MiB and all selected

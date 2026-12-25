@@ -49,7 +49,19 @@ fn parse(doc: &Document, reference: &ProblemRef) -> Result<Parsed, Failure> {
     };
     let time_ms = limit("Time Limit: ", "s", 1000);
     let memory_bytes = limit("Memory Limit: ", "MB", 1 << 20);
-    uoj_common::metadata(doc, reference, time_ms, memory_bytes)
+    // Validate submission placeholders before applying QOJ's interactive marker.
+    // Universal Cup also uses this parser and keeps the shared batch behavior.
+    let (mut parsed, mut warnings, attachment) =
+        uoj_common::metadata(doc, reference, time_ms, memory_bytes)?;
+    if reference.identity.site().as_str() == "qoj"
+        && badges.iter().any(|text| text == "Interactive")
+    {
+        parsed.kind = Some("interactive".into());
+        warnings.retain(|warning| warning != "no_samples");
+        warnings.push("interactive_samples_skipped".into());
+        return Ok((parsed, warnings, false));
+    }
+    Ok((parsed, warnings, attachment))
 }
 
 pub(crate) async fn fetch(

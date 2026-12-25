@@ -1,5 +1,5 @@
 schema = 1
-version = "2026-12-25.1"
-bundle_sha256 = "8353e0ee059aa3dacb7f36145cd66a579f2f6fd1c879df4df85d8c94f0fa0b75"
-plaintext_sha256 = "0bfe3d86d59f8f5b61ffe6419e335287d8d56888e59755c601368d4b7b90858b"
-cases = 91
+version = "2026-12-25.2"
+bundle_sha256 = "d8bc756cfe7d73e8f4cc7dc07a3ee17cbbb694d1276e5be7d4433a1628828db1"
+plaintext_sha256 = "b9d3512f16c4000066e8f8c36ef528efc7f6760234796643d16725f2cf94f74b"
+cases = 101

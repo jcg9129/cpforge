@@ -46,6 +46,75 @@ fn task() -> ProblemRef {
 }
 
 #[test]
+fn interactive_badge_needs_only_the_page_budget_and_cache_entry() {
+    run_test(move || async move {
+        for name in ["interactive-badge", "interactive-no-attachments"] {
+            let root = Directory::new();
+            let replay = Replay::new(archive_fixture("qoj", name));
+            let mut http = client(&root, Transport::replay(replay.clone()).unwrap());
+            http.dispatcher.counts.wire_requests = 199;
+            http.dispatcher.counts.connection_attempts = 199;
+            let reference = task();
+            let cancel = CancelToken::new();
+            let fetched = sites::fetch_problem(&mut http, &reference, Language::English, &cancel)
+                .await
+                .unwrap();
+            assert_eq!(fetched.parsed.kind.as_deref(), Some("interactive"));
+            assert!(fetched.parsed.samples.is_empty());
+            assert_eq!(fetched.warnings, ["interactive_samples_skipped"]);
+            assert_eq!(http.dispatcher.wire_requests(), 200);
+            assert_eq!(http.dispatcher.counts.redirects, 0);
+            replay.assert_finished(1);
+
+            http.offline = true;
+            let cached = sites::fetch_problem(&mut http, &reference, Language::English, &cancel)
+                .await
+                .unwrap();
+            assert_eq!(cached.parsed.kind, fetched.parsed.kind);
+            assert_eq!(cached.parsed.samples, fetched.parsed.samples);
+            assert_eq!(cached.warnings, fetched.warnings);
+            assert_eq!(http.dispatcher.wire_requests(), 200);
+            replay.assert_finished(1);
+        }
+    });
+}
+
+#[test]
+fn interactive_badge_does_not_change_universal_cup_shared_parser() {
+    run_test(move || async move {
+        let root = Directory::new();
+        let mut exchanges = archive_fixture("ucup", "ordinary");
+        let Resolved::Problem(reference) = sites::resolve(&exchanges[0].url).unwrap() else {
+            panic!("problem")
+        };
+        let page = String::from_utf8(exchanges[0].body.clone()).unwrap();
+        assert!(page.contains("<div class=\"uoj-content\">"));
+        exchanges[0].body = page
+            .replace(
+                "<div class=\"uoj-content\">",
+                "<div class=\"uoj-content\"><span class=\"badge badge-success\">Interactive</span>",
+            )
+            .into_bytes();
+        let count = exchanges.len() as u32;
+        let replay = Replay::new(exchanges);
+        let mut http = client(&root, Transport::replay(replay.clone()).unwrap());
+        let fetched = sites::fetch_problem(
+            &mut http,
+            &reference,
+            Language::English,
+            &CancelToken::new(),
+        )
+        .await
+        .unwrap();
+        assert_eq!(fetched.parsed.kind.as_deref(), Some("batch"));
+        assert!(!fetched.parsed.samples.is_empty());
+        assert!(fetched.warnings.is_empty());
+        assert_eq!(http.dispatcher.wire_requests(), count);
+        replay.assert_finished(count);
+    });
+}
+
+#[test]
 fn three_wire_requests_and_two_cache_entries_share_the_budget() {
     run_test(move || async move {
         let root = Directory::new();
