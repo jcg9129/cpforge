@@ -409,6 +409,13 @@ def setup(recipe, root, cpf, env):
     # Match the quick start's one-time setting, preserving init's workspace config.
     config = Path(env["XDG_CONFIG_HOME"]) / "cpforge"
     write(config, "config.toml", 'schema = 1\ndefault_language = "cpp"\n')
+    if recipe == "active-link":
+        with (work / "cpforge.toml").open("a") as file:
+            file.write('\n[workspace]\nactive = "active"\n')
+        for name in ("sum", "other"):
+            run(cpf, env, work, "add", name, "--language", "cpp")
+            write(work, f"problems/local/{name}/main.cpp", SUM_GOOD)
+        return work
     if recipe == "sites":
         with (config / "config.toml").open("a") as file:
             file.write(SITE_CONFIG)

@@ -42,12 +42,6 @@ The older `flat` layout puts the same problems at `problems/sum/` and
 use `cpf layout flat --apply` to migrate. Use `site` to move back. Do not
 move problem directories or edit `.cpforge/layout.toml` yourself.
 
-To keep one editing path, set `[workspace] active = "active"` in
-`cpforge.toml`. Then `switch` updates a relative link. Your editor can keep
-`active/main.cpp` open while you switch problems.
-A real file at `active` is preserved with a warning. Windows does not create
-active links yet. `cpf current --path` gives the real path on every platform.
-
 Selection comes from `--problem`, your current problem directory, then the
 saved `switch` selection. `cpf status` compares files with the last completed
 run; `cpf status --all` covers the workspace. `cpf ls` lists metadata.
@@ -106,6 +100,40 @@ Then `add --language cpp` copies your template to the configured source
 path. Named language profiles let you choose build variants with `--profile`.
 See the [language and template rules](https://github.com/jcg9129/cpforge/blob/main/docs/contracts/config.md#6-languages-and-targets).
 Next, [fetch problems](fetching.md) or [register tests](testing.md).
+
+## Edit in one place
+
+To keep one editing path, add this to your workspace's `cpforge.toml`:
+
+```toml
+[workspace]
+active = "active"
+```
+
+After `cpf switch sum`, `active/` is a link to sum's real problem directory.
+Your editor can keep `active/main.cpp` open and follow each switch.
+Files stay in the real problem directory. Here two local C++ problems,
+`sum` and `other`, show the link following the selection:
+
+![Switching problems updates the active link shown by cpf doctor](images/generated/active-link.svg)
+
+`cd active && cpf test` tests the selected problem. A running
+`cpf test --watch` keeps the problem it started with.
+
+This setting belongs only in workspace config, not user or problem config.
+Use a relative path inside the workspace, outside `.cpforge`, `problems`
+and `contests`. There is one link for the single saved selection.
+Two terminals share it. An existing real file or directory at that path
+is left alone with a warning. Windows does not support active links yet;
+cpf prints a note.
+
+For several problems at once, use `active/` for the one you edit.
+For work running in parallel, use the real directory from `cpf current --path`
+or pass `--problem`, so a `cpf switch` elsewhere does not move it.
+
+Review the ignore entry with `cpf gitignore`, or write it with
+`cpf gitignore --write`. `cpf fsck --apply` repairs a broken link against
+the saved selection. `cpf doctor` shows its state.
 
 ## Build like your judge
 

@@ -8,6 +8,7 @@ import json
 from pathlib import Path
 import re
 import tempfile
+import tomllib
 import unittest
 from unittest.mock import Mock, patch
 import xml.etree.ElementTree as ET
@@ -310,7 +311,7 @@ class SubstitutionTests(unittest.TestCase):
 class DeterminismTests(unittest.TestCase):
     def test_two_generations_for_all_ids_then_committed_check(self):
         items = images.captures()
-        self.assertEqual(len(items), 53)
+        self.assertEqual(len(items), 54)
         with tempfile.TemporaryDirectory(dir=images.ROOT) as temp:
             committed = Path(temp)
             calls = []
@@ -424,7 +425,7 @@ class BookTests(unittest.TestCase):
         self.assertEqual(ids, refs)
 
     def test_all_capture_recipes_exist_and_ui_waits_are_bounded(self):
-        recipes = {'submit', 'sites', 'selection', 'empty', 'init', 'saved-html', 'quick-bad', 'quick-good', 'local', 'checker',
+        recipes = {'active-link', 'submit', 'sites', 'selection', 'empty', 'init', 'saved-html', 'quick-bad', 'quick-good', 'local', 'checker',
                    'interactive', 'interactive-good', 'interactive-register', 'stress',
                    'interactive-adaptive-good', 'interactive-adaptive-bad',
                    'stress-samples', 'stress-config', 'stress-details', 'stress-promote',
@@ -553,6 +554,41 @@ class BookTests(unittest.TestCase):
             self.assertEqual((work / 'cpforge.toml').read_text(), 'schema = 1\n')
             self.assertIn(('add', 'sum', '--language', 'cpp'), [c.args[3:] for c in run.call_args_list])
             self.assertFalse((work / 'saved.html').exists())
+
+    def test_active_link_capture_uses_two_local_cpp_problems_and_no_jobs(self):
+        item = next(item for item in images.captures() if item['id'] == 'active-link')
+        self.assertEqual(item['setup'], 'active-link')
+        self.assertEqual(item['cwd'], '.')
+        self.assertFalse(item['metrics'])
+        self.assertEqual(item['command'].split(' && '), [
+            'cpf switch sum', "cpf doctor | grep '^active'",
+            'cpf switch other', "cpf doctor | grep '^active'"])
+        self.assertLessEqual(len(item['command']), item['columns'])
+        records = []
+        for _ in range(2):
+            with tempfile.TemporaryDirectory(dir=images.ROOT) as temp:
+                root = Path(temp)
+                initial = 'schema = 1\n# init settings\n'
+
+                def init_config(cpf, env, cwd, *args, **kwargs):
+                    if args == ('init',):
+                        images.write(cwd, 'cpforge.toml', initial)
+
+                with patch.object(images, 'run', side_effect=init_config) as run:
+                    work = images.setup(item['setup'], root, Path('cpf'),
+                                        {'XDG_CONFIG_HOME': str(root / 'config')})
+                self.assertEqual([call.args[3:] for call in run.call_args_list], [
+                    ('init',), ('add', 'sum', '--language', 'cpp'),
+                    ('add', 'other', '--language', 'cpp')])
+                config = (work / 'cpforge.toml').read_text()
+                self.assertTrue(config.startswith(initial))
+                self.assertEqual(tomllib.loads(config)['workspace'], {'active': 'active'})
+                for name in ('sum', 'other'):
+                    self.assertEqual((work / f'problems/local/{name}/main.cpp').read_text(),
+                                     images.SUM_GOOD)
+                records.append({str(path.relative_to(work)): path.read_bytes()
+                                for path in work.rglob('*') if path.is_file()})
+        self.assertEqual(records[0], records[1])
 
     def test_quick_start_preserves_workspace_and_fetched_metadata(self):
         chapter = (images.ROOT / 'book/src/quick-start.md').read_text()

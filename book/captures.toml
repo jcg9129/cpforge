@@ -86,6 +86,15 @@ command = "cpf ls"
 metrics = false
 
 [[capture]]
+id = "active-link"
+columns = 100
+lines = 22
+setup = "active-link"
+cwd = "."
+command = "cpf switch sum && cpf doctor | grep '^active' && cpf switch other && cpf doctor | grep '^active'"
+metrics = false
+
+[[capture]]
 id = "catalog"
 columns = 100
 lines = 22

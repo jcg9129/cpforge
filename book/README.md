@@ -41,6 +41,10 @@ cpf or makes HTTP requests.
 Every UI capture enters through the real `cpf ui` or the `cpf switch` picker; no UI model is fabricated.
 The selection recipe uses fixed existing problem records. The picker capture
 types `weird` and waits for the filtered CSES row; it starts no jobs.
+The `active-link` capture adds local `sum` and `other` problems with C++ sources
+and enables `[workspace] active = "active"`. It switches to each in turn and
+filters `cpf doctor` to its `active link:` line.
+It starts no jobs and needs no timestamps or measurement substitutions.
 Each key step waits for visible text, then a quiet screen, with a timeout.
 Recipes mirror the quick start's user `default_language = "cpp"` setting;
 local examples also use `add --language cpp`. Recipes preserve the workspace
