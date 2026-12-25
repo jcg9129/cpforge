@@ -1333,9 +1333,12 @@ answer, published unchanged by fetch and read unchanged by comparators
   judged. Use the existing `output_only` kind; no new `answer` kind is
   introduced. Samples are always `[]` with `no_samples`, including pages
   with illustrative examples. Never fetch images or linked data files.
-- Fixtures are synthetic and written from scratch using the public problem
-  page layout. Real pages, including robots.txt, returned `401` with a
-  Security Verification bot check; no real-page corpus is claimed.
+- Fixtures: synthetic cases for every response class, plus private
+  real-page excerpts (§9.1) of three problem pages collected on 2026-12-24
+  (robots.txt `404`, pages `200`). On 2026-12-19 the same requests had
+  returned `401` with a Security Verification bot check, which stays
+  classified `challenge`. No real not-found or challenge page is in the
+  corpus.
 
 ### 8.14 QOJ
 
