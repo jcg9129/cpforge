@@ -375,7 +375,7 @@ fn source_copy_prints_the_primary_file_byte_count_and_kib_when_needed() {
             let report: Value = serde_json::from_slice(&out.stdout).unwrap();
             let path = f.version(id(&report)).join("files").join(name);
             assert_eq!(fs::read(&path).unwrap(), source.as_bytes());
-            assert_eq!(report["submission"]["files"][0]["bytes"], bytes);
+            assert_eq!(report["submission"]["files"][0]["bytes"], bytes.to_string());
             let manifest = f.manifest(id(&report));
             assert_eq!(
                 manifest["file"]

@@ -112,8 +112,8 @@ fn second_output_is_listed_after_the_tested_primary_without_another_build() {
     assert_eq!(submission["files_count"], 2);
     assert_eq!(submission["files"][0]["path"]["head"]["utf8"], "full.cpp");
     assert_eq!(submission["files"][1]["path"]["head"]["utf8"], "main.cpp");
-    assert_eq!(submission["files"][0]["bytes"], full_bytes);
-    assert_eq!(submission["files"][1]["bytes"], main_bytes);
+    assert_eq!(submission["files"][0]["bytes"], full_bytes.to_string());
+    assert_eq!(submission["files"][1]["bytes"], main_bytes.to_string());
     let manifest = t.f.manifest(&report);
     let artifacts = manifest["file"].as_array_of_tables().unwrap();
     assert_eq!(artifacts.len(), 2);
@@ -196,7 +196,7 @@ fn other_stage_files_are_bounded_and_follow_relative_path_byte_order() {
                 .len(),
             42183
         );
-        assert_eq!(report["submission"]["files"][index]["bytes"], 42183);
+        assert_eq!(report["submission"]["files"][index]["bytes"], "42183");
     }
     expected.push_str(&format!(
         "also: … and 4 more files in {}\n",
