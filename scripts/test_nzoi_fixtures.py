@@ -46,7 +46,7 @@ class NzoiFixtures(unittest.TestCase):
             self.assertEqual(tree(root), tree(fixtures.ROOT))
 
     def test_samples_and_registry(self):
-        records = {p.parent.name: tomllib.loads(p.read_text()) for p in fixtures.ROOT.glob('*/case.toml')}
+        records = {p.parent.name: tomllib.loads(p.read_text(encoding="utf-8")) for p in fixtures.ROOT.glob('*/case.toml')}
         self.assertTrue({'ordinary', 'multiline-pygments', 'mathjax-tolerance', 'statement-sample-heading', 'no-samples',
                          'half-second', 'two-and-a-half-seconds', 'memory-64', 'memory-100', 'unknown-time-unit',
                          'missing-time-label', 'duplicate-memory-label', 'file-io-input', 'http-404', 'login-redirect',
@@ -64,7 +64,7 @@ class NzoiFixtures(unittest.TestCase):
                 self.assertEqual(expected['kind'], 'batch')
                 if pairs:
                     parser = Samples()
-                    parser.feed((fixtures.ROOT / name / record['exchange'][-1]['body']).read_text())
+                    parser.feed((fixtures.ROOT / name / record['exchange'][-1]['body']).read_text(encoding="utf-8"))
                     if name == 'statement-sample-heading':
                         parser.parts = parser.parts[1:]
                     sides = [s + ('\n' if s and not s.endswith('\n') else '') for s in parser.parts]
@@ -81,7 +81,7 @@ class NzoiFixtures(unittest.TestCase):
 
     def test_all_synthetic_expected_pairs_are_distinct(self):
         for path in (REPO / 'tests/fixtures/sites').glob('*/*/case.toml'):
-            record = tomllib.loads(path.read_text())
+            record = tomllib.loads(path.read_text(encoding="utf-8"))
             pairs = [(p['input'], p['answer']) for p in record.get('expect', {}).get('samples', [])
                      if 'input' in p and 'answer' in p]
             self.assertEqual(len(pairs), len(set(pairs)), str(path))

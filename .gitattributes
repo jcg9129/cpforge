@@ -54,3 +54,6 @@ tests/fixtures/sites/acmp/**/body-*.html binary
 
 # NTUCPC HTML samples preserve literal CRLF bytes.
 tests/fixtures/sites/ntucpc/** -text
+
+# NZOI synthetic fixtures keep LF line endings.
+tests/fixtures/sites/nzoi/** -text
