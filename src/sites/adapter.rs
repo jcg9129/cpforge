@@ -115,6 +115,9 @@ pub fn resolve(input: &str) -> Result<Resolved, Failure> {
     if url.host_str() == Some("yukicoder.me") {
         return yukicoder::resolve(&parts);
     }
+    if url.host_str() == Some("oj.ntucpc.org") {
+        return super::ntucpc::resolve(&parts);
+    }
     if url.host_str() == Some("contest.ucup.ac") {
         return ucup::resolve(&parts);
     }
@@ -422,6 +425,8 @@ impl Page<'_> {
             Self::Problem(p) if p.identity.site().as_str() == "eolymp" => Host::Eolymp,
             Self::Problem(p) if p.identity.site().as_str() == "ojuz" => Host::Ojuz,
             Self::Problem(p) if p.identity.site().as_str() == "tioj" => Host::Tioj,
+            Self::Problem(p) if p.identity.site().as_str() == "ntucpc" => Host::Ntucpc,
+            Self::Contest(c) if c.identity.starts_with("ntucpc:") => Host::Ntucpc,
             Self::Section => Host::Cses,
             _ => Host::AtCoder,
         }
@@ -455,7 +460,7 @@ impl Page<'_> {
             if self.host() == Host::Acmp {
                 return super::acmp::recognize(doc, p);
             }
-            if self.host() == Host::Tioj {
+            if matches!(self.host(), Host::Tioj | Host::Ntucpc) {
                 return super::tioj::recognize(doc, p.identity.native());
             }
             if self.host() == Host::Eolymp {
@@ -479,6 +484,9 @@ impl Page<'_> {
         }
         if self.host() == Host::Uoj {
             return uoj::recognize(doc);
+        }
+        if self.host() == Host::Ntucpc {
+            return super::ntucpc::recognize_contest(doc);
         }
         if self.host() == Host::Ucup {
             return if matches!(self, Self::Contest(_)) {
@@ -526,7 +534,7 @@ impl Policy for Page<'_> {
         {
             return Err(fail("auth_required", ""));
         }
-        let login_path = if self.host() == Host::Tioj {
+        let login_path = if matches!(self.host(), Host::Tioj | Host::Ntucpc) {
             super::tioj::markers::LOGIN_PATH
         } else if self.host() == Host::Eolymp {
             "/signin"
@@ -624,7 +632,9 @@ pub fn supports_from_html(reference: &ProblemRef) -> Result<(), Failure> {
     }
     match reference.identity.site().as_str() {
         "atcoder" | "cses" | "codeforces" | "kattis" | "yukicoder" | "dmoj" | "timus" | "poj"
-        | "projecteuler" | "usaco" | "luogu" | "boj" | "spoj" | "tioj" | "acmp" => Ok(()),
+        | "projecteuler" | "usaco" | "luogu" | "boj" | "spoj" | "tioj" | "ntucpc" | "acmp" => {
+            Ok(())
+        }
         _ => Err(fail("unsupported", "from_html")),
     }
 }
@@ -731,7 +741,7 @@ pub async fn fetch_problem(
         poj::parse(&doc, reference)?
     } else if reference.identity.site().as_str() == "timus" {
         timus::parse(&doc, reference)?
-    } else if reference.identity.site().as_str() == "tioj" {
+    } else if matches!(reference.identity.site().as_str(), "tioj" | "ntucpc") {
         super::tioj::parse(&doc, reference)?
     } else if reference.identity.site().as_str() == "spoj" {
         spoj::parse(&doc, reference)?
@@ -768,6 +778,8 @@ pub async fn fetch_contest(
         cses::contest(&doc, reference)?
     } else if reference.identity.starts_with("codeforces:") {
         codeforces::contest(&doc, reference)?
+    } else if reference.identity.starts_with("ntucpc:") {
+        super::ntucpc::contest(&doc, reference)?
     } else if reference.identity.starts_with("ucup:") {
         ucup::contest(&doc, reference)?
     } else if reference.identity.starts_with("yukicoder:") {

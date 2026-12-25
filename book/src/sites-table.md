@@ -29,6 +29,7 @@ The linked site contract lists aliases and id rules.
 | `ojuz` | `https://oj.uz/problem/view/APIO14_lamps` | No contest parser |
 | `codechef` | `https://www.codechef.com/problems/SUMSTAR` | No contest parser |
 | `tioj` | `https://tioj.ck.tp.edu.tw/problems/1001` | No contest parser |
+| `ntucpc` | `https://oj.ntucpc.org/problems/1001` | `https://oj.ntucpc.org/contests/12` |
 | `zerojudge` | `https://zerojudge.tw/ShowProblem?problemid=b321` | No contest parser |
 | `acmp` | `https://acmp.ru/index.asp?main=task&id_task=42` | No contest parser |
 

@@ -597,3 +597,18 @@ fn poj_submit_urls_are_display_only_and_validate_numbers() {
         assert!(submit_url(identity, None).is_none());
     }
 }
+
+#[test]
+fn ntucpc_submit_uses_the_global_problem_number() {
+    for number in ["1", "999999"] {
+        assert_eq!(
+            submit_url(&format!("ntucpc:{number}"), None),
+            Some(format!(
+                "https://oj.ntucpc.org/problems/{number}/submissions/new"
+            ))
+        );
+    }
+    for number in ["0", "01", "1000000", "1a"] {
+        assert!(submit_url(&format!("ntucpc:{number}"), None).is_none());
+    }
+}

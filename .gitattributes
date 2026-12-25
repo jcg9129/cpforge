@@ -51,3 +51,6 @@ tests/fixtures/sites/zerojudge/** -text
 # acmp legacy response bodies are Windows-1251 and include literal CR bytes.
 tests/fixtures/sites/acmp/** -text
 tests/fixtures/sites/acmp/**/body-*.html binary
+
+# NTUCPC HTML samples preserve literal CRLF bytes.
+tests/fixtures/sites/ntucpc/** -text

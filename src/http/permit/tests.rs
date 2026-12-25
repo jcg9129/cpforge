@@ -577,6 +577,7 @@ fn c34_courtesy_uses_separate_two_second_hosts() {
     for (host, name) in [
         (Host::Acmp, "acmp.ru"),
         (Host::Tioj, "tioj.ck.tp.edu.tw"),
+        (Host::Ntucpc, "oj.ntucpc.org"),
         (Host::CodeChef, "www.codechef.com"),
         (Host::ZeroJudge, "zerojudge.tw"),
     ] {

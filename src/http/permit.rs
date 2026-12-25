@@ -43,6 +43,7 @@ pub enum Host {
     Boj,
     Spoj,
     Tioj,
+    Ntucpc,
     CodeChef,
     ZeroJudge,
     AojDescriptions,
@@ -75,6 +76,7 @@ impl Host {
             Self::Loj => "api.loj.ac",
             Self::Boj => "acmicpc.net",
             Self::Tioj => "tioj.ck.tp.edu.tw",
+            Self::Ntucpc => "oj.ntucpc.org",
             Self::CodeChef => "www.codechef.com",
             Self::ZeroJudge => "zerojudge.tw",
             Self::Spoj => "www.spoj.com",
@@ -104,6 +106,7 @@ impl Host {
             | Self::Boj
             | Self::Spoj
             | Self::Tioj
+            | Self::Ntucpc
             | Self::CodeChef
             | Self::ZeroJudge
             | Self::Szkopul

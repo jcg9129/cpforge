@@ -21,6 +21,7 @@ pub mod kattis;
 pub mod librarychecker;
 pub mod loj;
 pub mod luogu;
+pub mod ntucpc;
 pub mod ojuz;
 pub mod poj;
 pub mod projecteuler;

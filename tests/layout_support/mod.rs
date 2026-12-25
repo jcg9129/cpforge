@@ -38,6 +38,7 @@ pub fn path(root: &Path, relative: impl AsRef<Path>) -> PathBuf {
                 "boj",
                 "spoj",
                 "tioj",
+                "ntucpc",
                 "codechef",
                 "zerojudge",
                 "eolymp",

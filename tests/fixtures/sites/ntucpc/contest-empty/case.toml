@@ -1,0 +1,12 @@
+adapter = "ntucpc"
+input = "https://oj.ntucpc.org/contests/12"
+selection = "contest"
+expect = {identity = "ntucpc:12", url = "https://oj.ntucpc.org/contests/12", availability = {title = true, kind = false, time_ms = false, memory_bytes = false}, warnings = [], members = [], title = "Synthetic NTU CPC"}
+
+[[exchange]]
+url = "https://oj.ntucpc.org/contests/12"
+conditional = false
+status = 200
+headers = [["Content-Type", "text/html; charset=utf-8"]]
+body = "body-0.html"
+body_encoding = "identity"

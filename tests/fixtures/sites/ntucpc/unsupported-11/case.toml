@@ -1,0 +1,4 @@
+adapter = "ntucpc"
+input = "https://oj.ntucpc.org/contests/0/problems/1001"
+selection = "problem"
+expect = {failure = "unsupported", reason = "url"}

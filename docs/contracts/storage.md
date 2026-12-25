@@ -179,7 +179,7 @@ native error, never treated as success.
   | `flat` | `problems/<key>/`, `contests/<key>/` | `problems/<key>/`, `contests/<key>/` |
   | `site` | `problems/local/<name>/`, `contests/local/<name>/` | `problems/<site>/<native>/`, `contests/<site>/<native>/` |
 
-  `<site>` is the exact known site token (`atcoder`, `cses`, `codeforces`, `kattis`, `yukicoder`, `dmoj`, `timus`, `poj`, `librarychecker`, `projecteuler`, `qoj`, `ucup`, `uoj`, `usaco`, `aoj`, `loj`, `luogu`, `szkopul`, `boj`, `spoj`, `eolymp`, `ojuz`, …); `local`
+  `<site>` is the exact known site token (`atcoder`, `cses`, `codeforces`, `kattis`, `yukicoder`, `dmoj`, `timus`, `poj`, `librarychecker`, `projecteuler`, `qoj`, `ucup`, `uoj`, `usaco`, `aoj`, `loj`, `luogu`, `szkopul`, `boj`, `spoj`, `eolymp`, `ojuz`, `ntucpc`, …); `local`
   is reserved as a group folder name. The inverse mapping validates the
   site's native grammar. CSES problem native ids match
   `[1-9][0-9]{0,6}(-[a-z][a-z0-9]{0,3})?`: numeric problemset ids or
@@ -207,6 +207,11 @@ native error, never treated as success.
   `contests/ucup-<c>`. The contest in a problem URL is request context,
   not problem identity; fetching through another contest updates `url`
   while preserving the problem key (sites §8.21).
+  NTUCPC global problem `ntucpc:<n>` has key `ntucpc-<n>` and site location
+  `problems/ntucpc/<n>`; contest `ntucpc:<c>` has key `ntucpc-<c>` and site
+  location `contests/ntucpc/<c>`. Both numbers match `[1-9][0-9]{0,5}`;
+  contest-scoped problem URLs canonicalize to the global problem URL.
+
   UOJ problem natives match `[1-9][0-9]{0,6}`; `uoj:<n>` has key `uoj-<n>`,
   site location `problems/uoj/<n>` and flat location `problems/uoj-<n>`.
   No contest identity or bulk selection (sites §8.17).

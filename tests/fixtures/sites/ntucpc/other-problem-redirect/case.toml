@@ -1,0 +1,12 @@
+adapter = "ntucpc"
+input = "https://oj.ntucpc.org/problems/1001"
+selection = "problem"
+expect = {failure = "unrecognized", reason = "redirect"}
+
+[[exchange]]
+url = "https://oj.ntucpc.org/problems/1001"
+conditional = false
+status = 302
+headers = [["Location", "/problems/1002"]]
+body = "body-0.html"
+body_encoding = "identity"

@@ -3,7 +3,7 @@
 Status: v1. Normative for the `http` and `sites` modules and the
 site-fixture CI job. It covers the HTTP client and its configuration, the
 request dispatcher, the cross-process request permit and cooldown, the
-response cache, the canonical sample bytes, the AtCoder, CSES, Codeforces, Kattis, yukicoder, DMOJ, Timus, POJ, USACO, QOJ, Universal Cup, UOJ, AOJ, LibreOJ, Luogu, Szkopuł, Baekjoon, SPOJ, Eolymp, oj.uz, TIOJ, CodeChef, ZeroJudge, acmp, Library Checker and Project Euler adapters,
+response cache, the canonical sample bytes, the AtCoder, CSES, Codeforces, Kattis, yukicoder, DMOJ, Timus, POJ, USACO, QOJ, Universal Cup, UOJ, AOJ, LibreOJ, Luogu, Szkopuł, Baekjoon, SPOJ, Eolymp, oj.uz, TIOJ, NTUCPC, CodeChef, ZeroJudge, acmp, Library Checker and Project Euler adapters,
 recognised sites without parsers (§8.26), bulk selections and the fixture
 corpus with its private delivery. It ends
 where storage §5.8 starts: an adapter result (storage §5.8.1) or a
@@ -337,7 +337,7 @@ the counts of wire requests, hops and retries it used.
   Acquisition polls every 50 ms, is cancellable, and gives up at the bound
   of §3.4 (`network{permit_busy}` after 120 s, `network{budget}` at `D`). A
   holder holds it for at most one attempt plus its state writes.
-- **Spacing** (*fixed*): `atcoder.jp`, `codeforces.com`, `open.kattis.com`, `yukicoder.me`, `dmoj.ca`, `acm.timus.ru`, `poj.org`, `acmp.ru`, `qoj.ac`, `contest.ucup.ac`, `uoj.ac`, `usaco.org`, `www.luogu.com.cn`, `szkopul.edu.pl`, `acmicpc.net`, `www.spoj.com`, `eolymp.com`, `eolympusercontent.com`, `oj.uz`, `static.oj.uz`, `api.loj.ac`, `tioj.ck.tp.edu.tw`, `www.codechef.com`, `zerojudge.tw`,
+- **Spacing** (*fixed*): `atcoder.jp`, `codeforces.com`, `open.kattis.com`, `yukicoder.me`, `dmoj.ca`, `acm.timus.ru`, `poj.org`, `acmp.ru`, `qoj.ac`, `contest.ucup.ac`, `uoj.ac`, `usaco.org`, `www.luogu.com.cn`, `szkopul.edu.pl`, `acmicpc.net`, `www.spoj.com`, `eolymp.com`, `eolympusercontent.com`, `oj.uz`, `static.oj.uz`, `api.loj.ac`, `tioj.ck.tp.edu.tw`, `oj.ntucpc.org`, `www.codechef.com`, `zerojudge.tw`,
   `v3.api.judge.yosupo.jp`, `storage.googleapis.com`,
   `judgeapi.u-aizu.ac.jp` and `judgedat.u-aizu.ac.jp` 2 s, `cses.fi` 1 s, `projecteuler.net` 5 s, measured from the
   **end** of the previous wire request to `h` (§4.2 step 8). Concurrency 1
@@ -688,9 +688,9 @@ answer, published unchanged by fetch and read unchanged by comparators
   the canonical identity query in requests, cache keys and provenance. Recognised
   query-based sites (§8.26) likewise resolve the raw query, without requests.
 - `fetch_problem(ProblemRef) → Problem(parsed problem) | failure` (including
-  TIOJ, CodeChef, ZeroJudge, acmp and POJ, §8.27–8.30 and §8.32);
+  TIOJ, NTUCPC, CodeChef, ZeroJudge, acmp and POJ, §8.27–8.30 and §8.32–8.33);
   `fetch_contest(ContestRef) → Contest{identity, url, title?, members} |
-  failure` (AtCoder, CSES, Codeforces, yukicoder and Universal Cup); `fetch_section(SectionRef) → ProblemSet{site,
+  failure` (AtCoder, CSES, Codeforces, yukicoder, Universal Cup and NTUCPC); `fetch_section(SectionRef) → ProblemSet{site,
   section, members} | failure` (CSES). The shapes are those of storage
   §5.8.1. Recognised sites without a parser (§8.26), including Codeforces EDU,
   fail `fetch_problem` before any request, permit, cache lookup or budget use.
@@ -2305,6 +2305,7 @@ or login page still fails with the adapter's usual class.
   | Baekjoon | one HTML page | supported |
   | SPOJ | one HTML page | supported |
   | TIOJ | one HTML page | supported |
+  | NTUCPC | one HTML page | supported |
   | Library Checker | metadata and assets | unsupported |
   | AOJ | description and samples API | unsupported |
   | QOJ | page and optional archive | unsupported |
@@ -2414,6 +2415,61 @@ or login page still fails with the adapter's usual class.
   POJ HTTP entry, including a stored allowed HTTPS final URL, with zero
   requests. Synthetic fixtures in `tests/fixtures/sites/poj/` are written
   from scratch by `scripts/poj_fixtures.py`; all pairs within a case differ.
+
+### 8.33 NTUCPC
+
+- **Identity/access:** token `ntucpc`, exact host `oj.ntucpc.org` (lower-case
+  normalized). Problem and contest numbers both match `[1-9][0-9]{0,5}`.
+  `/problems/<n>` and `/contests/<c>/problems/<n>` resolve to the global
+  identity `ntucpc:<n>`, key `ntucpc-<n>`, canonical URL and one logical GET
+  `https://oj.ntucpc.org/problems/<n>`. Contest chrome never changes problem
+  identity (the §8.26 Kattis precedent). `/contests/<c>` selects a contest,
+  identity `ntucpc:<c>`, key `ntucpc-<c>`, canonical URL and one enumeration
+  GET `https://oj.ntucpc.org/contests/<c>`. Site layouts are
+  `problems/ntucpc/<n>` and `contests/ntucpc/<c>`; flat layouts use the keys.
+  Normalize HTTP to HTTPS; ignore one trailing slash, query and fragment.
+  Every other path, including `/problems`, `/problems/tag/...`, problem
+  submission paths, `/contests/<c>/submissions`, `/posts`, `/dashboard`,
+  `/single_contest/<c>` and `/users/...`, gives `unsupported{url}` with zero
+  requests. Login prefix `/users/sign_in` gives `auth_required`; HTTP 404,
+  even with an HTML body, gives `not_found`. Shared Cloudflare markers and
+  §3.2 redirects apply; another problem is `unrecognized{redirect}`. Courtesy
+  spacing is 2 s, concurrency 1; shared dispatcher, permit, budgets, cache,
+  offline, status, fsck and layout rules apply unchanged.
+- **Problem parser:** use §8.27 unchanged, with the site and host supplied by
+  the problem reference; do not copy the parser. The additional four-header
+  table (`No.`, `Testdata Range`, `Constraints`, `Score`) is ignored. CJK titles
+  and bracketed prefixes such as `[Tutorial]` are retained; LF and CRLF sample
+  bodies use §7. Kind is batch; tolerance prose adds no checker or hint rules.
+  Submit URL is `https://oj.ntucpc.org/problems/<n>/submissions/new`.
+- **Contest parser:** title is the collapsed text of the unique
+  `h4.page-header`, at most 1024 UTF-8 bytes; missing, duplicate, empty or
+  overlong titles give `title_unparsed`. Require exactly one `div.panel`
+  with `h1.panel-title` collapsed text exactly `Tasks`; zero or several gives
+  `unrecognized{markers}`. Read anchors from its `div.panel-body` in order.
+  Each href must literally be `/contests/<c>/problems/<n>` for this contest,
+  with valid n; foreign/absolute links, another contest, query, fragment or
+  extra path give `parser_failure{member}`. Collapsed anchor text must match
+  `^p([A-Z]{1,3}) ([1-9][0-9]{0,5})\. .+$`, with number equal to the href;
+  otherwise `parser_failure{label}`. Capture letters only as label (`pAA`
+  becomes `AA`); member identity is `ntucpc:<n>`. Duplicate labels or identities
+  give `parser_failure{duplicate}`; more than 10 000 gives
+  `parser_failure{too_many}`. A Tasks panel with no anchors is a valid empty
+  contest. Bulk membership, `--only`, the 50-member bound, shared budgets,
+  refetch, offline and placeholder rules are §8.6, as for Universal Cup (§8.21).
+- **Fixtures:** invented from this description, never copied from real pages,
+  under `tests/fixtures/sites/ntucpc/`, generated by
+  `scripts/ntucpc_fixtures.py`. The shared TIOJ behavior and corpus stay unchanged.
+
+| ID | Input / condition | Required result |
+|---|---|---|
+| SI-37.01 | ordinary, contest-scoped and normalized problem URLs | global identity and canonical single GET; §8.27 rules unchanged |
+| SI-37.02 | CJK/prefix title, CRLF samples and extra score table | preserved title, §7 sample bytes, subtask limit maxima |
+| SI-37.03 | header mismatch, missing limits, HTML 404, login or another problem redirect | markers, not_found, auth_required or redirect failure; no target request |
+| SI-37.04 | contest A/B/C, AA, empty/missing/duplicate Tasks, unavailable title | ordered global members; empty allowed, markers or title warning as specified |
+| SI-37.05 | label/number mismatch, foreign/other-contest/query/fragment/extra-path links, duplicates, 10 001 members | exact label/member/duplicate/too_many failures |
+| SI-37.06 | unsupported paths, invalid numbers | unsupported{url}, zero requests |
+| SI-37.07 | --only, 51 members, invocation budget, offline, placeholders, status/fsck and layout migration | shared §8.6 semantics and durable identities |
 
 ## 9. Fixtures
 
@@ -3014,8 +3070,8 @@ exactly 1 request. The problem-level and selection-level assertions of
   adapter indices in the fixed corpus whose parity matches the week number.
   The corpus has AtCoder, CSES, Kattis, yukicoder, DMOJ, Timus, POJ, acmp, USACO, QOJ,
   Universal Cup, UOJ, Library Checker, Project Euler, AOJ, LibreOJ, Luogu,
-  Szkopuł Narciarze, Baekjoon A+B, SPOJ TEST, Eolymp No.1, oj.uz APIO14_palindrome, TIOJ 1001, CodeChef FLOW001 and ZeroJudge a001
-  (twenty-nine wire hosts). Every adapter is
+  Szkopuł Narciarze, Baekjoon A+B, SPOJ TEST, Eolymp No.1, oj.uz APIO14_palindrome, TIOJ 1001, NTUCPC 1001, CodeChef FLOW001 and ZeroJudge a001
+  (thirty wire hosts). Every adapter is
   covered in two ordinary consecutive weeks, or at most three across a
   53-week year boundary. Manual runs may supply `--adapters a,b` (also a
   workflow-dispatch input); unknown/empty/duplicate tokens or a selection
@@ -3190,7 +3246,7 @@ Every successful replay also verifies offline parsing without wire requests.
 | SI-17.07 | archives, minimal, resources, project/resources, news, recent, invalid numbers, extra paths, other host | unsupported; zero requests |
 | SI-17.08 | names grammar, layout mapping/inverse, both migrations, status/fsck and canonical submit URL | stable identity/key/location and existing output-only model |
 | SI-17.09 | CLI replay with linked assets, offline by key, durable challenge deadline | one online/zero offline requests; no publication for challenge; persisted cooldown |
-| SI-17.10 | permit spacing, TLS hosts, fixture delivery and smoke host accounting | 5 s; concurrency 1; twenty-nine smoke wire hosts; answer-only smoke accepts zero samples |
+| SI-17.10 | permit spacing, TLS hosts, fixture delivery and smoke host accounting | 5 s; concurrency 1; thirty smoke wire hosts; answer-only smoke accepts zero samples |
 
 ### 10.18 QOJ
 
@@ -3232,7 +3288,7 @@ also parses offline without additional wire requests.
 | SI-19.07 | courses, challenges sources/search, legacy query, HTTP, slash/query/fragment; unsupported paths/hosts | same case-sensitive identity; unsupported costs zero requests |
 | SI-19.08 | numeric/uppercase/underscore ids, leading zeroes, grammar bounds; mapping/inverse, both migrations | case preserved in identities and keys; no contests |
 | SI-19.09 | two-host cache/offline, missing either entry, invocation budget exhausted between hosts; TLS transport | zero offline requests, offline_miss; no partial publication; shared host policy |
-| SI-19.10 | CLI replay fetch, offline by key/identity, status/fsck in both layouts, fixture delivery and smoke hosts | exact input/answer publication; two online requests; twenty-nine smoke hosts |
+| SI-19.10 | CLI replay fetch, offline by key/identity, status/fsck in both layouts, fixture delivery and smoke hosts | exact input/answer publication; two online requests; thirty smoke hosts |
 
 ### 10.20 LibreOJ
 
@@ -3250,7 +3306,7 @@ and CLI replay tests cover cache, transport and publication behavior.
 | SI-20.07 | exact POST/body/Content-Type, wrong method, changed/missing body, changed id/flags/whitespace | replay rejects every mismatch; every other adapter stays GET |
 | SI-20.08 | same URL with two identities, copied cache entry, offline missing entry, parser failure/not_found eviction, request budget | body-dependent cache keys, zero offline requests, offline_miss, shared budget |
 | SI-20.09 | challenge body/header, 403, 429, redirects, unsupported paths/hosts/numbers | shared cooldown/failures, no redirects followed; unsupported has zero requests |
-| SI-20.10 | names grammar, layout/inverse, both migrations, submit URL, CLI fetch/offline/status/fsck, fixture delivery, TLS and smoke hosts | stable identity/key, exact input/answer publication, 2 s permit; twenty-nine smoke wire hosts |
+| SI-20.10 | names grammar, layout/inverse, both migrations, submit URL, CLI fetch/offline/status/fsck, fixture delivery, TLS and smoke hosts | stable identity/key, exact input/answer publication, 2 s permit; thirty smoke wire hosts |
 
 ### 10.21 UOJ
 
@@ -3270,7 +3326,7 @@ add the direct-response and prose-limit cases below.
 | SI-21.08 | real-shaped 404, login redirect, challenge header/title; unsupported paths/hosts/native numbers | shared failures/cooldowns; unsupported URLs cost zero requests |
 | SI-21.09 | empty sides, missing/both partners, CRC mismatch, invalid ZIP, archive/entry size refusal | raw bytes unchanged; shared QOJ pairing, integrity and size failures |
 | SI-21.10 | direct/redirected cache and offline, missing entry, budget exhaustion before archive, >8 MiB archive revalidation | shared invocation budget/caps; zero offline requests; no partial publication |
-| SI-21.11 | names, layout/inverse and both migrations, submit, CLI fetch/offline/status/fsck, fixture delivery, TLS and smoke | stable identity/key; exact sample publication; 2 s permit; twenty-nine smoke wire hosts subject to the 24-request bound |
+| SI-21.11 | names, layout/inverse and both migrations, submit, CLI fetch/offline/status/fsck, fixture delivery, TLS and smoke | stable identity/key; exact sample publication; 2 s permit; thirty smoke wire hosts subject to the 24-request bound |
 
 ### 10.22 USACO
 
@@ -3288,7 +3344,7 @@ real-engine cache/publication checks share those exact bodies.
 | SI-22.07 | missing/wrong/interposed pre, output first, repeated/unpaired input, extra pre, missing sample heading | parser_failure{pairing}; no partial publication |
 | SI-22.08 | wrong/extra/repeated/missing query parameters, wrong page/path/host, training/results/contest, invalid cpid/userinfo/port | unsupported; zero requests |
 | SI-22.09 | names bounds, mapping/inverse, both migrations, no submit URL, CLI fetch/offline/status/fsck, cpid cache separation | stable identity/key, exact input/answer publication, unchanged offline with zero requests; other cpid offline_miss |
-| SI-22.10 | fixture delivery, TLS generator/routing, permits, smoke hosts and budget | shared 2 s host policy; twenty-nine smoke wire hosts subject to the 24-request bound |
+| SI-22.10 | fixture delivery, TLS generator/routing, permits, smoke hosts and budget | shared 2 s host policy; thirty smoke wire hosts subject to the 24-request bound |
 
 ### 10.23 Luogu
 
@@ -3307,7 +3363,7 @@ The synthetic corpus is `tests/fixtures/sites/luogu/`; real-engine cases use
 | SI-23.08 | login redirect, challenge body/header, 403, 429, redirect to record | shared failures/cooldowns; forbidden redirect target never requested |
 | SI-23.09 | unsupported record/recordnew/paste and other paths, invalid pid/host/userinfo/port, host normalization | unsupported with zero requests; bare host canonicalizes to www |
 | SI-23.10 | native grammar bounds/case, mapping/inverse, both migrations, submit URL, CLI fetch/offline/status/fsck | stable key/path and exact publication; zero offline requests |
-| SI-23.11 | TLS generator/routing, fixture delivery, permits, smoke host accounting, wire/decoded caps and request budget | shared 2 s policy, twenty-nine smoke hosts; ordinary cap/budget failures without publication |
+| SI-23.11 | TLS generator/routing, fixture delivery, permits, smoke host accounting, wire/decoded caps and request budget | shared 2 s policy, thirty smoke hosts; ordinary cap/budget failures without publication |
 
 ### 10.24 Szkopuł
 
@@ -3326,7 +3382,7 @@ uses §10's `run_test(move || async move { .. })` watchdog helper.
 | SI-24.08 | PDF URL, submissions/submit, contests/list, invalid keys/host/userinfo/port | unsupported, zero requests, never request an attachment |
 | SI-24.09 | native grammar bounds/case, names mapping/inverse, both migrations, no submit URL, CLI fetch/offline/status/fsck | stable key/path, exact publication; unchanged offline with zero requests |
 | SI-24.10 | pl/en keys with and without Vary, copied cache entry, independent 304s, retries, replay header mismatch, budget exhaustion before second request | independent cache entries/validators, offline_miss on mismatch, fixed language on every attempt; failed fallback publishes nothing |
-| SI-24.11 | fixture builder/harness, TLS generator/routing, permit spacing, smoke host accounting | shared 2 s policy; twenty-nine smoke wire hosts subject to the unchanged 24-request bound |
+| SI-24.11 | fixture builder/harness, TLS generator/routing, permit spacing, smoke host accounting | shared 2 s policy; thirty smoke wire hosts subject to the unchanged 24-request bound |
 
 ### 10.25 Universal Cup
 
@@ -3346,7 +3402,7 @@ use §10's `run_test(move || async move { .. })` real-time watchdog.
 | SI-25.09 | native grammar, inverse mapping, both layouts/migrations, submit URL, full 14-member CLI contest fetch/status/fsck/offline | stable problem/contest keys, exact input and separate answer files, stored membership and zero offline requests |
 | SI-25.10 | another contest fetches the same problem, refetch by stored identity/key | same problem key; stored URL and subsequent cache requests use the latest contest |
 | SI-25.11 | direct/redirect cache reads, independent 304 validators, missing archive offline, shared request budget exhaustion | same raw bytes; offline_miss; no samples published after budget failure |
-| SI-25.12 | fixture builder/harness, TLS generator/routing, permit spacing, smoke host accounting | shared 2 s policy; twenty-nine smoke wire hosts subject to the unchanged 24-request bound |
+| SI-25.12 | fixture builder/harness, TLS generator/routing, permit spacing, smoke host accounting | shared 2 s policy; thirty smoke wire hosts subject to the unchanged 24-request bound |
 
 ### 10.26 Baekjoon
 
@@ -3363,7 +3419,7 @@ The synthetic corpus is `tests/fixtures/sites/boj/`; real-engine checks use
 | SI-26.06 | 404, login redirect, challenge, missing/empty title, redirects to status/submit | shared failures; refused target never requested; title warning for empty recognized title |
 | SI-26.07 | www normalization, unsupported paths including robots exclusions, invalid native numbers | canonical bare host request; unsupported with zero requests |
 | SI-26.08 | names/inverse mapping, both layouts/migrations, submit URL, CLI fetch/offline/status/fsck | stable key/path and exact publication, unchanged offline with zero requests |
-| SI-26.09 | fixture builder/harness, TLS generator/routing, permit spacing, rotated smoke host accounting | 2 s policy, twenty-nine smoke wire hosts; unchanged 24-request ceiling |
+| SI-26.09 | fixture builder/harness, TLS generator/routing, permit spacing, rotated smoke host accounting | 2 s policy, thirty smoke wire hosts; unchanged 24-request ceiling |
 
 ### 10.27 SPOJ
 
@@ -3381,7 +3437,7 @@ real cases are stated in §8.23. Real-engine checks use §10's real-time watchdo
 | SI-27.07 | 404, Cloudflare 403/title, login redirect, redirects to status/ranks/submit | shared failures/cooldowns; refused targets never requested |
 | SI-27.08 | bare host, optional slash, uppercase/digit/underscore code boundaries; lowercase, invalid codes, category/list/status/ranks/submit/contest/foreign host paths | canonical www URL and stable identity; unsupported sends zero requests |
 | SI-27.09 | names/layout/inverse, both migrations, submit, CLI fetch/offline/status/fsck | stable key/path, exact input and answer publication; zero offline requests |
-| SI-27.10 | fixture builder/harness, TLS generator/routing, host permits and smoke rotation | 2 s shared policy; twenty-nine smoke wire hosts within unchanged 24-request ceiling |
+| SI-27.10 | fixture builder/harness, TLS generator/routing, host permits and smoke rotation | 2 s shared policy; thirty smoke wire hosts within unchanged 24-request ceiling |
 
 ### 10.28 Eolymp
 
@@ -3403,7 +3459,7 @@ storage checks use §10's real-time watchdog. No real page text is included.
 | SI-28.11 | /compete, /signin, /problems lists, /users, unrelated paths, malformed language prefix, leading-zero/0/8-digit ids, foreign host/userinfo/port | unsupported with zero requests |
 | SI-28.12 | names/inverse, site/flat layouts and both migrations, submit URL; CLI fetch/offline/status/fsck, failed sample | stable key/path and canonical submit; exact publication, unchanged offline with zero requests, no partial problem |
 | SI-28.13 | seven-request budget boundary, missing cached asset, budget failure between assets, wire cap, page/asset TLS | all logical requests share budget/cache/caps; offline_miss and budget failure publish nothing; both TLS hosts verified |
-| SI-28.14 | fixture reproducibility/builder/harness, permit routing/spacing, smoke host count/rotation | 2 s separate host entries, twenty-nine smoke wire hosts, unchanged 24-request ceiling |
+| SI-28.14 | fixture reproducibility/builder/harness, permit routing/spacing, smoke host count/rotation | 2 s separate host entries, thirty smoke wire hosts, unchanged 24-request ceiling |
 
 ### 10.29 oj.uz
 
@@ -3430,7 +3486,7 @@ The Library Checker checker tests continue to exercise the unchanged old format.
 | SI-29.14 | first publication; identical refetch; owned upstream change; user reverts to earlier bytes; occupied regular/non-regular name | no-clobber; unchanged; atomic replacement with attachment predecessor; attachment_kept_edited without claiming user bytes |
 | SI-29.15 | creation/replacement crash after asset publication; fsck recovery/status; offline refetch in both layouts | shared commit marker and unchanged recovery; attachment side/role provenance; zero offline requests |
 | SI-29.16 | paired host permits and verified TLS, shared budget/cache, missing cached archive | 2 s separate permits; shared invocation cap; optional unavailable archive or required-page offline_miss; PDF and second ZIP never requested |
-| SI-29.17 | fixture reproducibility/private builder/harness, site lists and smoke rotation | deterministic bytes; both hosts accepted; twenty-nine smoke wire hosts within unchanged 24-request ceiling; valid metadata-only/grader tasks accepted |
+| SI-29.17 | fixture reproducibility/private builder/harness, site lists and smoke rotation | deterministic bytes; both hosts accepted; thirty smoke wire hosts within unchanged 24-request ceiling; valid metadata-only/grader tasks accepted |
 | SI-29.18 | Library Checker first/refetch/edited/recovery/status tests | existing checker.cpp history, journal keys, limits and configuration behavior unchanged |
 
 ### 10.28 Placeholders (fixture-transport rows; `http-test-hooks`)
@@ -3495,7 +3551,7 @@ are run locally for C34; CI runs these with `http-test-hooks`.
 | SI-31.07 | HTTP 404, Cloudflare 200/403, login, wrong-problem and same-identity redirects | not_found, challenge and durable cooldown, auth_required, unrecognized; refused target never requested |
 | SI-31.08 | existing URL/native/key grammar and aliases; contest refusal; submit | unchanged identity/canonical URL; contest_no_parser before HTTP; validated submit URL |
 | SI-31.09 | CLI fetch, offline by key/identity, status/fsck, both layouts and migrations | exact input/answer files, unchanged offline with zero requests |
-| SI-31.10 | verified TLS endpoint, 199-request boundary, exhausted invocation, missing cache; fixture reproducibility/private builder/harness, courtesy and smoke rotation | one GET; shared budget/offline_miss; 2 s, 29 smoke wire hosts within 24-request ceiling |
+| SI-31.10 | verified TLS endpoint, 199-request boundary, exhausted invocation, missing cache; fixture reproducibility/private builder/harness, courtesy and smoke rotation | one GET; shared budget/offline_miss; 2 s, 30 smoke wire hosts within 24-request ceiling |
 
 ### 10.32 CodeChef (C34)
 
@@ -3514,7 +3570,7 @@ canonical page metadata through publication and both layout migrations.
 | SI-32.07 | Cloudflare 200/403, login, HTML/other-problem and same-identity API redirects | challenge/cooldown; auth_required; robots-excluded HTML never requested |
 | SI-32.08 | contest-problem alias, original native/key/URL rules, contest-list refusal, submit | same PRACTICE request and codechef identity; canonical /problems URL; contest_no_parser; validated submit |
 | SI-32.09 | CLI fetch, offline refetch, status/fsck in both layouts/migrations; C33 placeholder moved to HDU | API provenance, canonical problem.toml URL, exact samples, zero offline requests; remaining no_parser behavior unchanged |
-| SI-32.10 | TLS, cap/budget/cache, fixture reproducibility/private builder/harness, courtesy and smoke rotation | shared transport/caps/budget, 2 s; 29 smoke wire hosts within 24-request ceiling |
+| SI-32.10 | TLS, cap/budget/cache, fixture reproducibility/private builder/harness, courtesy and smoke rotation | shared transport/caps/budget, 2 s; 30 smoke wire hosts within 24-request ceiling |
 
 ### 10.33 ZeroJudge (C34)
 
@@ -3535,7 +3591,7 @@ expected normalized JSON samples and private delivery adapter acceptance.
 | SI-33.07 | Cloudflare 200/403, /Login, different-problem and same-identity redirects | shared challenge cooldown, auth_required, unrecognized before following |
 | SI-33.08 | unchanged raw-query identity/key/grammar/URL forms, contest refusal, submit | canonical ShowProblem URL, stable lower-case key, contest_no_parser, validated submit |
 | SI-33.09 | CLI fetch/offline/status/fsck, both layouts and migrations | API provenance, canonical URL in problem.toml, unchanged offline with zero requests |
-| SI-33.10 | verified TLS, shared budget/cache/caps, fixture generation/delivery/harness, courtesy, host count/rotation | 2 s permit, no partial publication; 29 smoke wire hosts under unchanged 24-request ceiling |
+| SI-33.10 | verified TLS, shared budget/cache/caps, fixture generation/delivery/harness, courtesy, host count/rotation | 2 s permit, no partial publication; 30 smoke wire hosts under unchanged 24-request ceiling |
 
 ### 10.34 acmp and per-adapter charsets (C35)
 
@@ -3563,7 +3619,7 @@ live-smoke rotation tests. No live pages are needed for these tests.
 | SI-34.13 | aliases/query/native grammar, submit, login/wrong-identity redirect | stable identity/key/canonical URL and validated submit; refused target never requested |
 | SI-34.14 | CLI fetch/offline refetch/status/fsck, both layouts and migrations | exact publication, unchanged offline with zero requests, raw body_sha256 preserved |
 | SI-34.15 | TLS, final request-budget slot, exhausted budget, cached legacy response and missing cache | verified single GET; offline decodes raw bytes again; offline_miss without publication |
-| SI-34.16 | fixture generation/private builder/harness, all fixture wire hosts intercepted, courtesy and smoke rotation | reproducible raw bytes; 2 s permit; 29 smoke wire hosts under unchanged 24-request ceiling |
+| SI-34.16 | fixture generation/private builder/harness, all fixture wire hosts intercepted, courtesy and smoke rotation | reproducible raw bytes; 2 s permit; 30 smoke wire hosts under unchanged 24-request ceiling |
 
 ### 10.35 Saved pages (C42; synthetic fixtures, no network)
 
@@ -3592,7 +3648,22 @@ live-smoke rotation tests. No live pages are needed for these tests.
 | SI-36.06 | one/two numbered pairs, entities/br/final LF; absent or unpairable sample headings/missing pre | ordered canonical distinct pairs; no_samples or samples_unparsed plus no_samples, problem retained |
 | SI-36.07 | unknown marker/no required markers, login redirects | not_found (unverified marker), unrecognized{markers}, auth_required; login target never requested |
 | SI-36.08 | plain loopback server, cache scheme distinction, HTTP/HTTPS-final offline entries, CLI status/fsck/layout migration/saved HTML | plain request needs no TLS; schemes differ in keys; zero offline requests; ordinary shared publication and validation |
-| SI-36.09 | fixture builder/harness, smoke rotation, submit, doctor | reproducible fixtures, 2 s/concurrency 1; 29 smoke wire hosts under 24-request ceiling; submit display only; doctor makes no TLS probes |
+| SI-36.09 | fixture builder/harness, smoke rotation, submit, doctor | reproducible fixtures, 2 s/concurrency 1; 30 smoke wire hosts under 24-request ceiling; submit display only; doctor makes no TLS probes |
+
+### 10.37 NTUCPC
+
+The synthetic corpus is `tests/fixtures/sites/ntucpc/`. Its problem rules are
+§8.27; §8.33 adds URL and contest rules. Fixtures are reproducible with
+`scripts/ntucpc_fixtures.py`, independently checked by
+`scripts/test_ntucpc_fixtures.py`, and replayed by `sites::fixtures`.
+`http::conformance::fetch::ntucpc` covers TLS, cache and shared budgets;
+`tests/cli_fetch/ntucpc.rs` covers durable selection and workspace behavior.
+
+| IDs | Verification |
+|---|---|
+| SI-37.01–37.03 | problem fixtures, resolution/submit tests, TLS conformance, CLI publication |
+| SI-37.04–37.06 | contest and unsupported fixtures; independent sample/member and reproducibility checks |
+| SI-37.07 | CLI --only/bound/placeholder/offline/status/fsck/layout tests and shared-budget conformance |
 
 ## 11. Amendments to other documents
 

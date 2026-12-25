@@ -1,0 +1,12 @@
+adapter = "ntucpc"
+input = "https://oj.ntucpc.org/contests/12"
+selection = "contest"
+expect = {identity = "ntucpc:12", url = "https://oj.ntucpc.org/contests/12", availability = {title = true, kind = false, time_ms = false, memory_bytes = false}, warnings = [], members = [["AAA", "ntucpc:1"], ["AAB", "ntucpc:2"], ["AAC", "ntucpc:3"], ["AAD", "ntucpc:4"], ["AAE", "ntucpc:5"], ["AAF", "ntucpc:6"], ["AAG", "ntucpc:7"], ["AAH", "ntucpc:8"], ["AAI", "ntucpc:9"], ["AAJ", "ntucpc:10"], ["AAK", "ntucpc:11"], ["AAL", "ntucpc:12"], ["AAM", "ntucpc:13"], ["AAN", "ntucpc:14"], ["AAO", "ntucpc:15"], ["AAP", "ntucpc:16"], ["AAQ", "ntucpc:17"], ["AAR", "ntucpc:18"], ["AAS", "ntucpc:19"], ["AAT", "ntucpc:20"], ["AAU", "ntucpc:21"], ["AAV", "ntucpc:22"], ["AAW", "ntucpc:23"], ["AAX", "ntucpc:24"], ["AAY", "ntucpc:25"], ["AAZ", "ntucpc:26"], ["ABA", "ntucpc:27"], ["ABB", "ntucpc:28"], ["ABC", "ntucpc:29"], ["ABD", "ntucpc:30"], ["ABE", "ntucpc:31"], ["ABF", "ntucpc:32"], ["ABG", "ntucpc:33"], ["ABH", "ntucpc:34"], ["ABI", "ntucpc:35"], ["ABJ", "ntucpc:36"], ["ABK", "ntucpc:37"], ["ABL", "ntucpc:38"], ["ABM", "ntucpc:39"], ["ABN", "ntucpc:40"], ["ABO", "ntucpc:41"], ["ABP", "ntucpc:42"], ["ABQ", "ntucpc:43"], ["ABR", "ntucpc:44"], ["ABS", "ntucpc:45"], ["ABT", "ntucpc:46"], ["ABU", "ntucpc:47"], ["ABV", "ntucpc:48"], ["ABW", "ntucpc:49"], ["ABX", "ntucpc:50"], ["ABY", "ntucpc:51"]], title = "Synthetic NTU CPC"}
+
+[[exchange]]
+url = "https://oj.ntucpc.org/contests/12"
+conditional = false
+status = 200
+headers = [["Content-Type", "text/html; charset=utf-8"]]
+body = "body-0.html"
+body_encoding = "identity"

@@ -68,8 +68,8 @@ class Problem:
 # Luogu P1001 (embedded JSON samples), Szkopuł Narciarze (inline HTML),
 # Baekjoon A+B, SPOJ Life, the Universe, and Everything, Eolymp No.1,
 # oj.uz APIO 2014 Palindrome (PDF metadata, optional sample ZIP),
-# TIOJ 1001, CodeChef FLOW001 (PRACTICE API), and ZeroJudge a001 (JSON API).
-# Rotate over two UTC ISO weeks (twenty-nine wire hosts).
+# NTUCPC 1001, TIOJ 1001, CodeChef FLOW001 (PRACTICE API), and ZeroJudge a001 (JSON API).
+# Rotate over two UTC ISO weeks (thirty wire hosts).
 PROBLEMS = (
     Problem("atcoder:abc086_a", "https://atcoder.jp/contests/abc086/tasks/abc086_a", "atcoder.jp"),
     Problem("cses:1068", "https://cses.fi/problemset/task/1068", "cses.fi"),
@@ -96,6 +96,7 @@ PROBLEMS = (
     Problem("codechef:FLOW001", "https://www.codechef.com/problems/FLOW001", "www.codechef.com"),
     Problem("zerojudge:a001", "https://zerojudge.tw/ShowProblem?problemid=a001", "zerojudge.tw"),
     Problem("eolymp:1", "https://eolymp.com/problems/1", "eolymp.com"),
+    Problem("ntucpc:1001", "https://oj.ntucpc.org/problems/1001", "oj.ntucpc.org"),
 )
 REQUEST_BUDGET = 24
 CLASSES = {

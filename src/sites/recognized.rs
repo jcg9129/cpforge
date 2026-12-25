@@ -348,7 +348,7 @@ mod tests {
             no_parser(&p.identity),
             !matches!(
                 p.identity.site().as_str(),
-                "tioj" | "codechef" | "zerojudge" | "acmp" | "poj"
+                "tioj" | "ntucpc" | "codechef" | "zerojudge" | "acmp" | "poj"
             )
         );
     }
@@ -497,6 +497,18 @@ mod tests {
                 "/problem/a_b1",
                 "vnoj:a_b1",
                 "https://oj.vnoi.info/problem/a_b1",
+            ),
+            (
+                &["oj.ntucpc.org"],
+                "/problems/1",
+                "ntucpc:1",
+                "https://oj.ntucpc.org/problems/1",
+            ),
+            (
+                &["oj.ntucpc.org"],
+                "/contests/12/problems/1",
+                "ntucpc:1",
+                "https://oj.ntucpc.org/problems/1",
             ),
             (
                 &["tioj.ck.tp.edu.tw"],
@@ -947,7 +959,10 @@ mod tests {
                 let id = RemoteIdentity::parse(&format!("{site}:{native}")).unwrap();
                 assert_eq!(
                     no_parser(&id),
-                    !matches!(site, "tioj" | "codechef" | "zerojudge" | "acmp" | "poj")
+                    !matches!(
+                        site,
+                        "tioj" | "ntucpc" | "codechef" | "zerojudge" | "acmp" | "poj"
+                    )
                 );
                 let inverse =
                     crate::workspace::layout::key_identity(id.directory().as_str()).unwrap();

@@ -72,6 +72,7 @@ Also implemented:
   UOJ (`uoj.ac` statement metadata and exact sample ZIP bytes; PDFs never fetched),
   USACO (`usaco.org` stdin/stdout contest problems; file I/O is unsupported),
   TIOJ (HTML subtask limits and numbered samples),
+  NTUCPC (`oj.ntucpc.org`, shared TIOJ problem parser and public contest Tasks panels),
   CodeChef (public PRACTICE JSON API, preserving canonical problem URLs),
   ZeroJudge (public JSON problem API),
   and Library Checker (official REST API and public bucket),

@@ -30,6 +30,7 @@ mod eolymp;
 mod librarychecker;
 mod loj;
 mod luogu;
+mod ntucpc;
 mod ojuz;
 mod poj;
 mod qoj;

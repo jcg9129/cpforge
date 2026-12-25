@@ -409,6 +409,7 @@ async fn case(path: &Path, scratch: &Path) {
             "eolymp" => Host::Eolymp,
             "ojuz" => Host::Ojuz,
             "tioj" => Host::Tioj,
+            "ntucpc" => Host::Ntucpc,
             "codechef" => Host::CodeChef,
             "zerojudge" => Host::ZeroJudge,
             "aoj" => {
@@ -550,6 +551,7 @@ fn sites_private() {
         "eolymp",
         "ojuz",
         "tioj",
+        "ntucpc",
         "codechef",
         "zerojudge",
     ] {
@@ -622,6 +624,7 @@ async fn synthetic_replay_cases() {
         "eolymp",
         "ojuz",
         "tioj",
+        "ntucpc",
         "codechef",
         "zerojudge",
     ] {
@@ -674,6 +677,7 @@ fn private_harness_with_synthetic_cases() {
         ("eolymp", "ordinary"),
         ("ojuz", "plain-pairs"),
         ("tioj", "ordinary"),
+        ("ntucpc", "ordinary"),
         ("codechef", "ordinary"),
         ("zerojudge", "ordinary"),
     ] {
@@ -722,7 +726,7 @@ fn private_harness_with_synthetic_cases() {
         "synthetic private corpus failed: {}",
         String::from_utf8_lossy(&success.stderr)
     );
-    assert_eq!(fs::read_to_string(&count).unwrap(), "executed = 26\n");
+    assert_eq!(fs::read_to_string(&count).unwrap(), "executed = 27\n");
 
     // An invalid TOML diagnostic normally contains its source. The private
     // process must suppress it and leave no stale success count behind.
@@ -748,6 +752,11 @@ fn private_harness_with_synthetic_cases() {
 #[test]
 fn url_resolution() {
     for (url, id, canonical) in [
+        (
+            "http://OJ.NTUCPC.ORG/contests/12/problems/1001/?x=1#s",
+            "ntucpc:1001",
+            "https://oj.ntucpc.org/problems/1001",
+        ),
         (
             "http://atcoder.jp/contests/abc400/tasks/abc400_a/?lang=ja#x",
             "atcoder:abc400_a",

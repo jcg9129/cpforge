@@ -415,7 +415,7 @@ pub struct FetchArgs {
     /// Problem, contest or section URL of a supported judge, or an existing problem / contest reference.
     /// Supported sites: atcoder, cses, codeforces, kattis, yukicoder, dmoj, timus, poj,
     /// librarychecker, projecteuler, qoj, ucup, uoj, usaco, aoj, loj, luogu,
-    /// szkopul, boj, spoj, eolymp, ojuz, tioj, codechef, zerojudge.
+    /// szkopul, boj, spoj, eolymp, ojuz, tioj, ntucpc, codechef, zerojudge.
     /// Recognised without a parser: hackerrank, hackerearth, csacademy,
     /// hackercup, codejam, kickstart, hdu, vnoj, acmp,
     /// informatics, algotester, lightoj, uva, livearchive, and Codeforces EDU.
@@ -1248,6 +1248,12 @@ mod tests {
             ("http://www.poj.org/problem?id=1000", (false, false)),
             ("https://judge.yosupo.jp/problem/aplusb", (false, false)),
             ("https://projecteuler.net/problem=1", (false, false)),
+            ("https://oj.ntucpc.org/contests/12", (true, false)),
+            ("https://oj.ntucpc.org/problems/1001", (false, false)),
+            (
+                "https://oj.ntucpc.org/contests/12/problems/1001",
+                (false, false),
+            ),
             ("https://contest.ucup.ac/contest/4937", (true, false)),
             (
                 "https://contest.ucup.ac/contest/4937/problem/28900",

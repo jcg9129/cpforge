@@ -585,9 +585,10 @@ fn submit_url(identity: &str, url: Option<&str>) -> Option<String> {
         let id = crate::names::RemoteIdentity::parse(identity).ok()?;
         return Some(format!("https://eolymp.com/problems/{}", id.native()));
     }
-    if matches!(site, "tioj" | "codechef" | "zerojudge") {
+    if matches!(site, "tioj" | "ntucpc" | "codechef" | "zerojudge") {
         crate::names::RemoteIdentity::parse(identity).ok()?;
         return Some(match site {
+            "ntucpc" => format!("https://oj.ntucpc.org/problems/{task}/submissions/new"),
             "tioj" => format!("https://tioj.ck.tp.edu.tw/problems/{task}/submissions/new"),
             "codechef" => format!("https://www.codechef.com/submit/{task}"),
             _ => format!("https://zerojudge.tw/Submit?problemid={task}"),

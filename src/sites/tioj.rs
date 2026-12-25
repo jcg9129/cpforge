@@ -1,4 +1,5 @@
-//! TIOJ HTML statements, subtask limit maxima and numbered sample panels.
+//! Shared Rails Judge problem parser for TIOJ and NTUCPC.
+//! Site identity and canonical host are supplied by the ProblemRef.
 use super::{
     Document, Problem, ProblemRef,
     adapter::{Marker, classify, collapse, fail, unique},
