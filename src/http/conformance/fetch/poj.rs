@@ -165,6 +165,9 @@ fn upgraded_final_url_remains_available_offline() {
         headers.insert("location", https.parse().unwrap());
         let replay = Replay::new(vec![
             Exchange {
+                method: reqwest::Method::GET,
+                request_body: Vec::new(),
+                request_language: exchange.request_language.clone(),
                 url: URL.into(),
                 conditional: false,
                 status: 302,
