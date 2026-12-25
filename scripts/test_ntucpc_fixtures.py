@@ -61,7 +61,7 @@ class NtucpcFixtures(unittest.TestCase):
         self.assertGreaterEqual(len(cases), 40)
         for path in cases:
             with self.subTest(case=path.parent.name):
-                doc = tomllib.loads(path.read_text())
+                doc = tomllib.loads(path.read_text(encoding="utf-8"))
                 exchanges = doc.get('exchange', [])
                 self.assertEqual(len(exchanges), 0 if path.parent.name.startswith('unsupported-') else 1)
                 for e in exchanges:

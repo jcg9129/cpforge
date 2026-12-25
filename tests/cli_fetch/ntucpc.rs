@@ -150,7 +150,21 @@ fn contest_only_membership_offline_refetch_and_layouts() {
         assert_eq!(cached["problems"][0]["outcome"], "unchanged");
         let other = if layout == "flat" { "site" } else { "flat" };
         f.run(&["layout", other, "--apply"], 0);
-        let cached = f.json(&["fetch", "contest:ntucpc-12", "--offline", "--json"], 0);
+        // The cached task list has three tasks; B was never fetched, so select
+        // the two members whose pages are cached.
+        let cached = f.json(
+            &[
+                "fetch",
+                "contest:ntucpc-12",
+                "--only",
+                "A",
+                "--only",
+                "C",
+                "--offline",
+                "--json",
+            ],
+            0,
+        );
         assert_eq!(cached["network"]["wire_requests"], 0);
         assert_eq!(cached["selection"]["members"], 2);
         f.run(&["fsck"], 0);
