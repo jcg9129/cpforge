@@ -89,7 +89,10 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
+      # The arm64 MSRV entry serves only check and clippy. Its runner has no
+      # cached Temurin 21 and the remote lookup has been returning an HTML error.
       - uses: actions/setup-java@v4
+        if: matrix.os != 'ubuntu-24.04-arm'
         with:
           distribution: temurin
           java-version: '21'
@@ -110,19 +113,25 @@ jobs:
         run: cygpath -w /ucrt64/bin >> "$GITHUB_PATH"
       - name: Verify required toolchains
         shell: bash
+        env:
+          NEEDS_JAVA: ${{ matrix.os != 'ubuntu-24.04-arm' }}
         run: |
           set -euo pipefail
           cpp=g++
           if [[ "$RUNNER_OS" == macOS ]]; then
             cpp=g++-14
           fi
-          for tool in python java javac "$cpp"; do
+          for tool in python "$cpp"; do
             command -v "$tool"
           done
           python --version
-          java -version
-          javac -version
           "$cpp" --version
+          if [[ "$NEEDS_JAVA" == true ]]; then
+            command -v java
+            command -v javac
+            java -version
+            javac -version
+          fi
       - name: Compile dependencies for the matching features and target
         shell: bash
         env:
@@ -136,8 +145,10 @@ jobs:
           fi
           if [[ -z "$CACHE_TARGET" ]]; then
             cargo test "${args[@]}"
+            exit 0
           fi
-          # A list warms each target in the same cache entry.
+          # A list warms each target in the same cache entry. macOS bash 3.2
+          # treats an empty array as unbound under set -u, hence the early exit.
           IFS=', ' read -ra targets <<< "$CACHE_TARGET"
           for target in "${targets[@]}"; do
             cargo test "${args[@]}" --target "$target"
