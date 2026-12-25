@@ -114,6 +114,7 @@ fn worker() {
         "yukicoder.me" => Host::Yukicoder,
         "dmoj.ca" => Host::Dmoj,
         "acm.timus.ru" => Host::Timus,
+        "poj.org" => Host::Poj,
         "acmp.ru" => Host::Acmp,
         "projecteuler.net" => Host::ProjectEuler,
         "qoj.ac" => Host::Qoj,
@@ -188,7 +189,7 @@ fn worker() {
         let mut dispatcher = Dispatcher::new(PermitStore::new(base.clone(), timing)).with_test_transport(transport);
         let cancel = CancelToken::new(); let mut results = Vec::new();
         for index in 0..count {
-            let result = dispatcher.get(host, &format!("https://{}/process/{name}/{index}", host.name()), &Identity, None, &cancel).await;
+            let result = dispatcher.get(host, &format!("{}://{}/process/{name}/{index}", host.scheme(), host.name()), &Identity, None, &cancel).await;
             results.push(match result {
                 Ok(_) => serde_json::json!({"class": "success"}),
                 Err(error) => serde_json::json!({"class": error.class, "reason": error.reason, "retry_at": error.retry_at_ms}),
@@ -208,6 +209,7 @@ async fn si_3_01_two_processes_spacing_redirects_and_retries() {
         (Host::Yukicoder, 10, 10),
         (Host::Dmoj, 10, 10),
         (Host::Timus, 10, 10),
+        (Host::Poj, 10, 10),
         (Host::Acmp, 10, 10),
         (Host::Qoj, 10, 10),
         (Host::Ucup, 10, 10),
@@ -234,6 +236,7 @@ async fn si_3_01_two_processes_spacing_redirects_and_retries() {
         (Host::Yukicoder, 2, 1),
         (Host::Dmoj, 2, 1),
         (Host::Timus, 2, 1),
+        (Host::Poj, 2, 1),
         (Host::Acmp, 2, 1),
         (Host::Qoj, 2, 1),
         (Host::Ucup, 2, 1),
@@ -272,7 +275,11 @@ async fn si_3_01_two_processes_spacing_redirects_and_retries() {
             }
         }
         let expected = script.len();
-        let server = Server::unordered(script).await;
+        let server = if host.scheme() == "http" {
+            Server::unordered_plain(script).await
+        } else {
+            Server::unordered(script).await
+        };
         let mut a = Worker::start(
             &directory,
             server.address,

@@ -511,7 +511,6 @@ fn recognised_sites_and_edu_have_no_submit_url() {
         "codejam:0000000000000000.0000000000000000",
         "kickstart:0000000000000000.0000000000000000",
         "hdu:1000",
-        "poj:1000",
         "vnoj:a",
         "informatics:1",
         "algotester:1",
@@ -559,6 +558,19 @@ fn acmp_submit_url_preserves_query_identity() {
         Some("https://acmp.ru/index.asp?main=send&id_task=42")
     );
     for identity in ["acmp:0", "acmp:01", "acmp:100000", "acmp:"] {
+        assert!(submit_url(identity, None).is_none());
+    }
+}
+
+#[test]
+fn poj_submit_urls_are_display_only_and_validate_numbers() {
+    for number in ["1000", "99999"] {
+        assert_eq!(
+            submit_url(&format!("poj:{number}"), None),
+            Some(format!("http://poj.org/submit?problem_id={number}"))
+        );
+    }
+    for identity in ["poj:", "poj:999", "poj:100000", "poj:01000", "poj:+1000"] {
         assert!(submit_url(identity, None).is_none());
     }
 }

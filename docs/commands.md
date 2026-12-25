@@ -1048,10 +1048,10 @@ call; it conflicts with `--switch`. Neither flag is accepted with `--history`.
 With `--json`, the fetch document remains the only stdout document.
 
 `cpf fetch` creates or updates problems from AtCoder, CSES, Codeforces,
-Kattis, yukicoder, DMOJ, Timus, acmp, USACO, QOJ, Universal Cup, UOJ, AOJ, LibreOJ, Luogu, Szkopuł, Baekjoon, SPOJ, Eolymp, oj.uz, TIOJ, CodeChef, ZeroJudge, Library Checker and Project Euler: their metadata (title, limits, kind, URL) and their
+Kattis, yukicoder, DMOJ, Timus, POJ, acmp, USACO, QOJ, Universal Cup, UOJ, AOJ, LibreOJ, Luogu, Szkopuł, Baekjoon, SPOJ, Eolymp, oj.uz, TIOJ, CodeChef, ZeroJudge, Library Checker and Project Euler: their metadata (title, limits, kind, URL) and their
 sample tests. Project Euler is answer-only, stored as `output_only`, with
 zero samples and `no_samples`; it publishes no time or memory limits. It sends no
-login or cookies and uses HTTPS `GET`, except LibreOJ’s read-only public
+login or cookies and uses HTTPS `GET`, except POJ’s plain HTTP `GET` and LibreOJ’s read-only public
 `POST`. It runs no program, so it works the same on Linux, macOS and Windows. The rules are in the sites
 contract (requests, permit, cache, adapters) and storage contract §5.8
 (what is written).
@@ -1067,7 +1067,7 @@ cat saved.html | cpf fetch cses:1068 --from-html -
 
 The reference / `.` forms require an existing problem with a recorded URL;
 a URL can create a new problem. This manual path works for AtCoder, CSES,
-Codeforces public/gym, Kattis, yukicoder, DMOJ, Timus, acmp, Project Euler,
+Codeforces public/gym, Kattis, yukicoder, DMOJ, Timus, POJ, acmp, Project Euler,
 USACO, Luogu, Baekjoon, SPOJ and TIOJ. Other parsers refuse with
 `unsupported{from_html}`; recognised sites without a parser still report
 `unsupported{no_parser}`. See [the adapter table](contracts/sites.md#831-saved-pages---from-html).
@@ -1087,7 +1087,7 @@ with no HTTP status or local path; human output says "parsed from saved page".
 The terminal UI fetch form is unchanged.
 
 Recognised (no parser yet): HackerRank, HackerEarth, CSAcademy,
-Hacker Cup, Code Jam, Kick Start, HDU, POJ, VNOJ,
+Hacker Cup, Code Jam, Kick Start, HDU, VNOJ,
 Informatics, Algotester, LightOJ, UVa and Live Archive, plus Codeforces EDU.
 Their problem URLs resolve to ordinary identities (sites §8.26), but fetching
 fails before HTTP as `unsupported: no_parser (cpf cannot read <site> pages yet)`,
@@ -1147,6 +1147,16 @@ Kattis contest lists give `contest_no_parser`; a task not public on open fails
   refused before requests. Submit prints `https://dmoj.ca/problem/<code>/submit`.
   Coverage uses synthetic markup following DMOJ’s open-source templates; real-page
   cases are pending after Cloudflare challenges;
+- a POJ problem (`http://poj.org/problem?id=<n>`; `www.poj.org` input resolves
+  to `poj.org`): `poj:<n>`, key `poj-<n>`, `problems/poj/<n>`, numbers
+  1000–99999. Fetched over plain HTTP: pages travel unencrypted and can be read
+  or altered in transit. They are untrusted input like every response; no
+  scraped value becomes a judging setting, so the exposure is the page content
+  itself. Case Time Limit overrides Time Limit, K means 1024 bytes, special
+  judges produce an answer hint and kind stays batch. Unpairable sample
+  headings retain the problem with zero samples and warnings. No contests or
+  bulk; `cid` is `unsupported{contest_no_parser}`. Submit displays
+  `http://poj.org/submit?problem_id=<n>` only. See sites §8.32.
 - a Timus archive problem (`https://acm.timus.ru/problem.aspx?space=1&num=<n>`):
   identity `timus:<n>`, key `timus-<n>`, site path `problems/timus/<n>`
   (flat `problems/<key>`), where `<n>` matches `[1-9][0-9]{3}`.
@@ -1347,7 +1357,7 @@ Kattis contest lists give `contest_no_parser`; a task not public on open fails
 
 `http` URLs are normalized to HTTPS (POJ canonical URLs use HTTP); trailing `/`, query and fragment are
 dropped, except for the identity queries of recognised sites (sites §8.26),
-Timus, USACO and Szkopuł: validate them first
+Timus, POJ, USACO and Szkopuł: validate them first
 and keep canonical `?space=1&num=<n>`, `?page=viewproblem2&cpid=<n>`
 or Szkopuł's `/site/?key=statement`
 (§8.12, §8.18 and §8.20 of the sites contract). USACO requires the exact `/index.php` path. CSES `/problemset/view/<n>` URLs also select a task. Collections
@@ -1432,7 +1442,7 @@ samples with a warning; judging them refuses before admission (7).
 
 **Network.** Every request to a host goes through one per-user permit
 shared by all cpf processes: at most one request at a time, 2 s apart for
-AtCoder, Codeforces, Kattis, yukicoder, DMOJ, Timus, acmp, USACO, Luogu, Szkopuł, Baekjoon, SPOJ, TIOJ, CodeChef, ZeroJudge, LibreOJ, QOJ, Universal Cup, UOJ, each Eolymp wire host, each oj.uz wire host, each AOJ wire host and each Library Checker wire host, 1 s for CSES and 5 s for Project Euler. `Retry-After`
+AtCoder, Codeforces, Kattis, yukicoder, DMOJ, Timus, POJ, acmp, USACO, Luogu, Szkopuł, Baekjoon, SPOJ, TIOJ, CodeChef, ZeroJudge, LibreOJ, QOJ, Universal Cup, UOJ, each Eolymp wire host, each oj.uz wire host, each AOJ wire host and each Library Checker wire host, 1 s for CSES and 5 s for Project Euler. `Retry-After`
 and cooldowns are persisted before the next request (sites contract §4, §5). One invocation sends at most 200
 requests within 15 minutes (§3.4). The permit lives in the user cache
 directory (`CPF_CACHE_DIR`, else `http.cache_dir` in the user
@@ -1769,7 +1779,7 @@ Filters are the same for `ls`, `status` and `search`:
 |---|---|
 | `--status <s>` | with that workflow status (repeat for any of several) |
 | `--tag <t>` | with that tag (repeat: all of them) |
-| `--site <s>` | from that site (`local`, `atcoder`, `cses`, `codeforces`, `kattis`, `yukicoder`, `dmoj`, `timus`, `librarychecker`, `projecteuler`, `qoj`, `ucup`, `uoj`, `usaco`, `aoj`, `loj`, `luogu`, `szkopul`, `boj`, `spoj`, `eolymp`, `ojuz`, `tioj`, `codechef`, `zerojudge`; repeat for any) |
+| `--site <s>` | from that site (`local`, `atcoder`, `cses`, `codeforces`, `kattis`, `yukicoder`, `dmoj`, `timus`, `poj`, `librarychecker`, `projecteuler`, `qoj`, `ucup`, `uoj`, `usaco`, `aoj`, `loj`, `luogu`, `szkopul`, `boj`, `spoj`, `eolymp`, `ojuz`, `tioj`, `codechef`, `zerojudge`; repeat for any) |
 | `--contest <c>` | listed in that contest (repeat for any) |
 | `--created <range>`, `--updated <range>`, `--solved <range>` | with that date in the range |
 | `--archived-in <range>` | archived in the range (active problems restored from a snapshot, and snapshots with `--archived` or in `search`) |

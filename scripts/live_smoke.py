@@ -61,7 +61,7 @@ class Problem:
 
 # Keep the fixed, long-lived problems in this one place: Product (2018) and
 # Weird Algorithm (the first CSES introductory task), Hello World, yukicoder No.1,
-# DMOJ A + B, Timus A + B, Universal Cup Acrobats, QOJ and UOJ No.1 (sample archives),
+# DMOJ A + B, POJ A + B (plain HTTP), Timus A + B, Universal Cup Acrobats, QOJ and UOJ No.1 (sample archives),
 # Library Checker A + B (API and bucket), Project Euler problem 1
 # (answer-only, no samples), LibreOJ A + B (read-only POST),
 # USACO stdin/stdout contest problem 1444, AOJ Comparison (description and samples APIs),
@@ -69,7 +69,7 @@ class Problem:
 # Baekjoon A+B, SPOJ Life, the Universe, and Everything, Eolymp No.1,
 # oj.uz APIO 2014 Palindrome (PDF metadata, optional sample ZIP),
 # TIOJ 1001, CodeChef FLOW001 (PRACTICE API), and ZeroJudge a001 (JSON API).
-# Rotate over two UTC ISO weeks (twenty-eight wire hosts).
+# Rotate over two UTC ISO weeks (twenty-nine wire hosts).
 PROBLEMS = (
     Problem("atcoder:abc086_a", "https://atcoder.jp/contests/abc086/tasks/abc086_a", "atcoder.jp"),
     Problem("cses:1068", "https://cses.fi/problemset/task/1068", "cses.fi"),
@@ -77,6 +77,7 @@ PROBLEMS = (
     Problem("yukicoder:1", "https://yukicoder.me/problems/no/1", "yukicoder.me"),
     Problem("dmoj:aplusb", "https://dmoj.ca/problem/aplusb", "dmoj.ca"),
     Problem("acmp:1", "https://acmp.ru/index.asp?main=task&id_task=1", "acmp.ru"),
+    Problem("poj:1000", "http://poj.org/problem?id=1000", "poj.org"),
     Problem("timus:1000", "https://acm.timus.ru/problem.aspx?space=1&num=1000", "acm.timus.ru"),
     Problem("ucup:28900", "https://contest.ucup.ac/contest/4937/problem/28900", "contest.ucup.ac"),
     Problem("qoj:1", "https://qoj.ac/problem/1", "qoj.ac"),

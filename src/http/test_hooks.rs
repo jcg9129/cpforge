@@ -2,7 +2,7 @@
 use super::{
     Failure,
     client::{self, ClientError, HttpClient},
-    dispatcher::{BodySource, WireResponse, observed_transport_failure},
+    dispatcher::{BodySource, WireResponse},
     permit::Timing,
 };
 use reqwest::{
@@ -212,13 +212,14 @@ impl Replay {
 #[derive(Debug)]
 pub struct Transport {
     client: HttpClient,
+    http_client: HttpClient,
     replay: Option<Replay>,
     connect_fault: Option<(Duration, &'static str)>,
     attempts: Arc<std::sync::atomic::AtomicU32>,
 }
-/// Hosts the TLS fixture server answers for (the certificate SANs of
+/// Hosts the fixture server answers for (HTTPS hosts are certificate SANs of
 /// `tests/http_tls_fixtures.py`). Requests to any other host are refused.
-const FIXTURE_HOSTS: [&str; 29] = [
+const FIXTURE_HOSTS: [&str; 30] = [
     "cses.fi",
     "atcoder.jp",
     "codeforces.com",
@@ -226,6 +227,7 @@ const FIXTURE_HOSTS: [&str; 29] = [
     "yukicoder.me",
     "dmoj.ca",
     "acm.timus.ru",
+    "poj.org",
     "acmp.ru",
     "projecteuler.net",
     "qoj.ac",
@@ -255,6 +257,7 @@ impl Transport {
     pub(crate) fn from_client(client: reqwest::Client) -> Self {
         Self {
             client: HttpClient::from_test_client(client),
+            http_client: client::for_plain_test_server(None).unwrap(),
             replay: None,
             connect_fault: None,
             attempts: Arc::default(),
@@ -264,6 +267,7 @@ impl Transport {
     pub fn replay(replay: Replay) -> Result<Self, ClientError> {
         Ok(Self {
             client: HttpClient::from_test_client(client::for_test_server(Vec::new(), &[])?),
+            http_client: client::for_plain_test_server(None)?,
             replay: Some(replay),
             connect_fault: None,
             attempts: Arc::default(),
@@ -282,10 +286,16 @@ impl Transport {
                     .collect::<Vec<_>>(),
                 timing.timeout(10_000),
             )?),
+            http_client: client::for_plain_test_server(Some(address))?,
             replay: None,
             connect_fault: None,
             attempts: Arc::default(),
         })
+    }
+    #[cfg(test)]
+    pub(crate) fn with_plain_server(mut self, address: SocketAddr) -> Result<Self, ClientError> {
+        self.http_client = client::for_plain_test_server(Some(address))?;
+        Ok(self)
     }
     /// A refused connection or a blackholed TCP handshake, bounded by the same
     /// scaled connect timeout as the real client. Never writes an HTTP request.
@@ -305,8 +315,16 @@ impl Transport {
     pub fn connection_attempts(&self) -> Arc<std::sync::atomic::AtomicU32> {
         self.attempts.clone()
     }
+    #[cfg(test)]
     pub(crate) fn client(&self) -> &HttpClient {
         &self.client
+    }
+    pub(crate) fn client_for(&self, scheme: &str) -> &HttpClient {
+        if scheme == "http" {
+            &self.http_client
+        } else {
+            &self.client
+        }
     }
     pub(crate) fn attempt_deadline(
         &self,
@@ -343,10 +361,12 @@ impl Transport {
                 .is_some_and(|host| FIXTURE_HOSTS.contains(&host)),
             "unexpected fixture host"
         );
-        assert_eq!(request.url().scheme(), "https", "fixture scheme");
+        let plain = request.url().scheme() == "http";
+        assert!(!plain || request.url().host_str() == Some("poj.org"));
+        assert!(plain || request.url().scheme() == "https");
         assert_eq!(
             request.url().port_or_known_default(),
-            Some(443),
+            Some(if plain { 80 } else { 443 }),
             "fixture port"
         );
         self.attempts
@@ -356,11 +376,14 @@ impl Transport {
             tokio::time::sleep(delay).await;
             return Err(Failure::network(reason));
         }
-        let result = self.client.execute(request).await;
-        *connect_failed = result.as_ref().is_err_and(reqwest::Error::is_connect);
+        let result = self
+            .client_for(request.url().scheme())
+            .execute(request)
+            .await;
+        *connect_failed = result.as_ref().is_err_and(client::ExecuteError::is_connect);
         result
             .map(|response| WireResponse::Network(Box::new(response)))
-            .map_err(|error| observed_transport_failure(error, timing))
+            .map_err(|error| error.failure(timing))
     }
 }
 

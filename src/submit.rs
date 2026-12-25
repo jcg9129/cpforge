@@ -601,6 +601,10 @@ fn submit_url(identity: &str, url: Option<&str>) -> Option<String> {
         crate::names::RemoteIdentity::parse(identity).ok()?;
         return Some(format!("https://{site}.ac/problem/{task}"));
     }
+    if site == "poj" {
+        crate::names::RemoteIdentity::parse(identity).ok()?;
+        return Some(format!("http://poj.org/submit?problem_id={task}"));
+    }
     if site == "timus" {
         crate::names::RemoteIdentity::parse(identity).ok()?;
         return Some(format!(

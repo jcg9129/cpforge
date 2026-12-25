@@ -26,6 +26,7 @@ pub enum Host {
     Yukicoder,
     Dmoj,
     Timus,
+    Poj,
     Acmp,
     Usaco,
     ProjectEuler,
@@ -51,6 +52,11 @@ pub enum Host {
     Cses,
 }
 impl Host {
+    /// Per-adapter transport declaration; POJ is the sole HTTP exception.
+    pub fn scheme(self) -> &'static str {
+        if self == Self::Poj { "http" } else { "https" }
+    }
+
     pub fn name(self) -> &'static str {
         match self {
             Self::AtCoder => "atcoder.jp",
@@ -58,6 +64,7 @@ impl Host {
             Self::Kattis => "open.kattis.com",
             Self::Yukicoder => "yukicoder.me",
             Self::Dmoj => "dmoj.ca",
+            Self::Poj => "poj.org",
             Self::Timus => "acm.timus.ru",
             Self::Acmp => "acmp.ru",
             Self::Usaco => "usaco.org",
@@ -107,6 +114,7 @@ impl Host {
             | Self::Luogu
             | Self::Usaco
             | Self::Acmp
+            | Self::Poj
             | Self::Timus
             | Self::Yukicoder
             | Self::AojDescriptions

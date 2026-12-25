@@ -1,4 +1,4 @@
-//! Local TLS fixture: a tokio accept loop and bounded blocking rustls workers.
+//! Local HTTP/TLS fixture: a tokio accept loop and bounded blocking workers.
 //! No TLS runtime adapter or additional dependency is needed.
 use rustls::{
     ServerConfig, ServerConnection, StreamOwned,
@@ -102,12 +102,18 @@ impl Server {
         Self::with_alpn(replies, b"http/1.1").await
     }
     pub async fn with_alpn(replies: Vec<Reply>, alpn: &[u8]) -> Self {
-        Self::build(replies, alpn, false).await
+        Self::build(replies, alpn, false, false).await
     }
     pub async fn unordered(replies: Vec<Reply>) -> Self {
-        Self::build(replies, b"http/1.1", true).await
+        Self::build(replies, b"http/1.1", true, false).await
     }
-    async fn build(replies: Vec<Reply>, alpn: &[u8], unordered: bool) -> Self {
+    pub async fn unordered_plain(replies: Vec<Reply>) -> Self {
+        Self::build(replies, b"http/1.1", true, true).await
+    }
+    pub async fn start_plain(replies: Vec<Reply>) -> Self {
+        Self::build(replies, b"http/1.1", false, true).await
+    }
+    async fn build(replies: Vec<Reply>, alpn: &[u8], unordered: bool, plain: bool) -> Self {
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
         let address = listener.local_addr().unwrap();
         let mut config =
@@ -162,7 +168,7 @@ impl Server {
                         .unwrap();
                     serve(
                         socket,
-                        config,
+                        if plain { None } else { Some(config) },
                         connection,
                         trace,
                         replies,
@@ -227,16 +233,58 @@ fn delay(duration: Duration, stop: &AtomicBool) -> bool {
     }
     !stop.load(Ordering::SeqCst)
 }
+/// Both modes share request framing, reply scripts, deadlines and trace counts.
+enum Connection {
+    Tls(Box<StreamOwned<ServerConnection, TcpStream>>),
+    Plain(TcpStream),
+}
+impl Connection {
+    fn socket(&mut self) -> &mut TcpStream {
+        match self {
+            Self::Tls(stream) => &mut stream.sock,
+            Self::Plain(socket) => socket,
+        }
+    }
+}
+impl Read for Connection {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        match self {
+            Self::Tls(stream) => stream.read(buf),
+            Self::Plain(socket) => socket.read(buf),
+        }
+    }
+}
+impl Write for Connection {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        match self {
+            Self::Tls(stream) => stream.write(buf),
+            Self::Plain(socket) => socket.write(buf),
+        }
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        match self {
+            Self::Tls(stream) => stream.flush(),
+            Self::Plain(socket) => socket.flush(),
+        }
+    }
+}
+
 fn serve(
     socket: TcpStream,
-    config: Arc<ServerConfig>,
+    config: Option<Arc<ServerConfig>>,
     connection: usize,
     trace: Arc<Mutex<Trace>>,
     replies: Arc<Mutex<VecDeque<Reply>>>,
     controls: (Arc<AtomicBool>, bool),
 ) {
     let (stop, unordered) = controls;
-    let mut stream = StreamOwned::new(ServerConnection::new(config).unwrap(), socket);
+    let mut stream = match config {
+        Some(config) => Connection::Tls(Box::new(StreamOwned::new(
+            ServerConnection::new(config).unwrap(),
+            socket,
+        ))),
+        None => Connection::Plain(socket),
+    };
     let mut bytes = Vec::new();
     let read_deadline = Instant::now() + Duration::from_secs(4);
     while !bytes.ends_with(b"\r\n\r\n") {
@@ -323,23 +371,23 @@ fn serve(
 /// until the client closes first: closing with unread client bytes makes
 /// some kernels (macOS) send RST, which can discard response bytes the
 /// client has not read yet and turn a cap or framing outcome into a reset.
-fn linger(stream: &mut StreamOwned<ServerConnection, TcpStream>) {
+fn linger(stream: &mut Connection) {
     use std::io::Read as _;
-    let _ = stream.sock.shutdown(std::net::Shutdown::Write);
+    let _ = stream.socket().shutdown(std::net::Shutdown::Write);
     let _ = stream
-        .sock
+        .socket()
         .set_read_timeout(Some(std::time::Duration::from_secs(2)));
     let mut buffer = [0u8; 4096];
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
     while std::time::Instant::now() < deadline {
-        match stream.sock.read(&mut buffer) {
+        match stream.socket().read(&mut buffer) {
             Ok(0) | Err(_) => break,
             Ok(_) => {}
         }
     }
 }
 fn respond(
-    stream: &mut StreamOwned<ServerConnection, TcpStream>,
+    stream: &mut Connection,
     reply: &Reply,
     stop: &AtomicBool,
     mut written: impl FnMut(usize),
@@ -352,7 +400,7 @@ fn respond(
         // than a small response. Do not truncate it on socket backpressure
         // before the client's production attempt deadline (30 seconds).
         stream
-            .sock
+            .socket()
             .set_write_timeout(Some(Duration::from_secs(30)))?;
     }
     write!(stream, "HTTP/1.1 {} Fixture\r\n", reply.status)?;
@@ -400,8 +448,10 @@ fn respond(
     Ok(())
 }
 
-fn close_notify(stream: &mut StreamOwned<ServerConnection, TcpStream>) -> std::io::Result<()> {
-    stream.conn.send_close_notify();
+fn close_notify(stream: &mut Connection) -> std::io::Result<()> {
+    if let Connection::Tls(stream) = stream {
+        stream.conn.send_close_notify();
+    }
     // In rustls 0.23.46, flush loops over write_tls until wants_write is false.
     // Flush the alert as well as the final body records before linger sends FIN.
     stream.flush()

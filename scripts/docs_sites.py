@@ -39,8 +39,9 @@ def table():
             recognised.append(site)
             continue
         problem = examples['problem'].replace('|', '%7C')
+        note = ' (fetched over plain HTTP)' if site == 'poj' else ''
         contest = '`' + examples['contest'] + '`' if 'contest' in examples else 'No contest parser'
-        lines.append(f'| `{site}` | `{problem}` | {contest} |')
+        lines.append(f'| `{site}` | `{problem}`{note} | {contest} |')
     lines += ['', 'Recognised identities without a page parser: ' + ', '.join(f'`{site}`' for site in recognised) + '.',
               'Codeforces EDU also has no page parser. These problem URLs can create approved placeholders.', '']
     return '\n'.join(lines)

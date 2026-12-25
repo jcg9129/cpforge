@@ -22,6 +22,7 @@ pub mod librarychecker;
 pub mod loj;
 pub mod luogu;
 pub mod ojuz;
+pub mod poj;
 pub mod projecteuler;
 pub mod qoj;
 pub(crate) mod recognized;

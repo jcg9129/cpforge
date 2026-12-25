@@ -1,0 +1,4 @@
+adapter = "poj"
+input = "http://poj.org/problem?id=1000&cid=1"
+selection = "problem"
+expect = {failure = "unsupported", reason = "contest_no_parser"}

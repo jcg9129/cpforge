@@ -122,3 +122,8 @@ The URL examples make no requests when the book builds. See the
 for aliases and supported id forms.
 
 {{#include sites-table.md}}
+
+POJ is fetched over plain HTTP (`http://poj.org/problem?id=1000`). Its pages
+travel unencrypted and can be read or altered in transit. They are untrusted
+input like every response; no scraped value becomes a judging setting, so
+the exposure is the page content itself. Every other fetching adapter uses HTTPS.

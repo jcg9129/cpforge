@@ -312,7 +312,6 @@ fn every_recognised_site_fails_before_http_even_offline() {
         "https://codingcompetitions.withgoogle.com/codejam/round/0000000000000000/0000000000000000",
         "https://codingcompetitions.withgoogle.com/kickstart/round/0000000000000000/0000000000000000",
         "https://acm.hdu.edu.cn/showproblem.php?pid=1000",
-        "https://poj.org/problem?id=1000",
         "https://oj.vnoi.info/problem/a",
         "https://informatics.msk.ru/mod/statements/view.php?chapterid=1",
         "https://algotester.com/ArchiveProblem/DisplayWithFile/1",

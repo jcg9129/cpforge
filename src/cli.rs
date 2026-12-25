@@ -413,11 +413,11 @@ pub enum ConfigCommand {
 #[derive(Debug, Args)]
 pub struct FetchArgs {
     /// Problem, contest or section URL of a supported judge, or an existing problem / contest reference.
-    /// Supported sites: atcoder, cses, codeforces, kattis, yukicoder, dmoj, timus,
+    /// Supported sites: atcoder, cses, codeforces, kattis, yukicoder, dmoj, timus, poj,
     /// librarychecker, projecteuler, qoj, ucup, uoj, usaco, aoj, loj, luogu,
     /// szkopul, boj, spoj, eolymp, ojuz, tioj, codechef, zerojudge.
     /// Recognised without a parser: hackerrank, hackerearth, csacademy,
-    /// hackercup, codejam, kickstart, hdu, poj, vnoj, acmp,
+    /// hackercup, codejam, kickstart, hdu, vnoj, acmp,
     /// informatics, algotester, lightoj, uva, livearchive, and Codeforces EDU.
     #[arg(required_unless_present = "history")]
     pub reference: Option<String>,
@@ -876,7 +876,7 @@ fn failure_id(value: &str) -> Result<String, String> {
 }
 /// Classifies a fetch operand for the `--only` / `--all-in-section` usage
 /// rules: (contest selection, CSES problemset task URL). URLs are normalized as in sites
-/// contract §8: HTTP becomes HTTPS; Timus and USACO retain identity queries (§8.12, §8.18).
+/// contract §8: HTTP becomes HTTPS except POJ; query-based identities retain their queries.
 fn fetch_selection(reference: &str) -> (bool, bool) {
     if reference.starts_with("contest:") {
         return (true, false);
@@ -1245,6 +1245,7 @@ mod tests {
             ("https://yukicoder.me/problems/no/123", (false, false)),
             ("https://dmoj.ca/problem/sum1", (false, false)),
             ("https://acm.timus.ru/problem.aspx?num=1000", (false, false)),
+            ("http://www.poj.org/problem?id=1000", (false, false)),
             ("https://judge.yosupo.jp/problem/aplusb", (false, false)),
             ("https://projecteuler.net/problem=1", (false, false)),
             ("https://contest.ucup.ac/contest/4937", (true, false)),

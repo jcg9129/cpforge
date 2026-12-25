@@ -584,3 +584,11 @@ fn c34_courtesy_uses_separate_two_second_hosts() {
         assert_eq!(host.spacing_ms(), 2000);
     }
 }
+
+#[test]
+fn poj_declares_the_only_plain_http_host_and_two_second_spacing() {
+    assert_eq!(Host::Poj.name(), "poj.org");
+    assert_eq!(Host::Poj.scheme(), "http");
+    assert_eq!(Host::Poj.spacing_ms(), 2000);
+    assert_eq!(Host::Timus.scheme(), "https");
+}

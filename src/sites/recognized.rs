@@ -17,7 +17,6 @@ pub(crate) fn no_parser(identity: &RemoteIdentity) -> bool {
             | "codejam"
             | "kickstart"
             | "hdu"
-            | "poj"
             | "vnoj"
             | "informatics"
             | "algotester"
@@ -84,7 +83,6 @@ pub(crate) fn resolve(url: &Url) -> Option<Result<Resolved, Failure>> {
             _ => return Some(Err(fail("unsupported", "url"))),
         },
         "acm.hdu.edu.cn" => "hdu",
-        "poj.org" | "www.poj.org" => "poj",
         "oj.vnoi.info" => "vnoj",
         "tioj.ck.tp.edu.tw" => "tioj",
         "zerojudge.tw" => "zerojudge",
@@ -243,12 +241,6 @@ fn resolve_site(url: &Url, site: &str) -> Result<Resolved, Failure> {
             ]
             | ["", "contest", "problem" | "problems"],
         ) => contest(),
-        ("poj", ["", "problem"]) if carries(url, "cid") => contest(),
-        ("poj", ["", "showcontest"]) => contest(),
-        ("poj", ["", "problem"]) => {
-            let n = parameter(url, "id")?;
-            problem(site, &n, format!("http://poj.org/problem?id={n}"))
-        }
         ("vnoj", ["", "problem", n]) => {
             problem(site, n, format!("https://oj.vnoi.info/problem/{n}"))
         }
@@ -590,7 +582,14 @@ mod tests {
             for host in hosts {
                 for scheme in ["http", "https"] {
                     // Root already ends in a slash.
-                    for slash in ["", if path == "/" { "" } else { "/" }] {
+                    for slash in [
+                        "",
+                        if path == "/" || identity == "poj:1000" {
+                            ""
+                        } else {
+                            "/"
+                        },
+                    ] {
                         check(
                             &format!(
                                 "{scheme}://{host}{path}{slash}?ignored=1&{query}&other=2#fragment"
@@ -948,7 +947,7 @@ mod tests {
                 let id = RemoteIdentity::parse(&format!("{site}:{native}")).unwrap();
                 assert_eq!(
                     no_parser(&id),
-                    !matches!(site, "tioj" | "codechef" | "zerojudge" | "acmp")
+                    !matches!(site, "tioj" | "codechef" | "zerojudge" | "acmp" | "poj")
                 );
                 let inverse =
                     crate::workspace::layout::key_identity(id.directory().as_str()).unwrap();

@@ -1,6 +1,6 @@
 //! Adapter results and the shared cached-dispatcher entry points.
 use super::{
-    Document, ParseFailure, atcoder, boj, codeforces, cses, dmoj, dom::Element, kattis, luogu,
+    Document, ParseFailure, atcoder, boj, codeforces, cses, dmoj, dom::Element, kattis, luogu, poj,
     projecteuler, qoj, spoj, szkopul, timus, ucup, uoj, usaco, yukicoder,
 };
 pub use crate::storage::fetch::engine::ParsedProblem as Problem;
@@ -56,6 +56,9 @@ pub fn resolve(input: &str) -> Result<Resolved, Failure> {
     }
     if !matches!(url.scheme(), "http" | "https") || url.port().is_some() {
         return Err(fail("unsupported", "url"));
+    }
+    if matches!(url.host_str(), Some("poj.org" | "www.poj.org")) {
+        return poj::resolve(&url);
     }
     if let Some(resolved) = super::recognized::resolve(&url) {
         return resolved;
@@ -404,6 +407,7 @@ impl Page<'_> {
             Self::Contest(c) if c.identity.starts_with("yukicoder:") => Host::Yukicoder,
             Self::Problem(p) if p.identity.site().as_str() == "dmoj" => Host::Dmoj,
             Self::Problem(p) if p.identity.site().as_str() == "timus" => Host::Timus,
+            Self::Problem(p) if p.identity.site().as_str() == "poj" => Host::Poj,
             Self::Problem(p) if p.identity.site().as_str() == "acmp" => Host::Acmp,
             Self::Problem(p) if p.identity.site().as_str() == "projecteuler" => Host::ProjectEuler,
             Self::Problem(p) if p.identity.site().as_str() == "qoj" => Host::Qoj,
@@ -492,6 +496,9 @@ impl Page<'_> {
         if self.host() == Host::Usaco {
             return usaco::recognize(doc);
         }
+        if self.host() == Host::Poj {
+            return poj::recognize(doc);
+        }
         if self.host() == Host::Timus {
             return timus::recognize(doc);
         }
@@ -512,6 +519,13 @@ impl Page<'_> {
 }
 impl Policy for Page<'_> {
     fn redirect(&self, target: &Url) -> Result<(), Failure> {
+        if self.host() == Host::Poj
+            && poj::markers::LOGIN_PATHS
+                .iter()
+                .any(|path| target.path().starts_with(path))
+        {
+            return Err(fail("auth_required", ""));
+        }
         let login_path = if self.host() == Host::Tioj {
             super::tioj::markers::LOGIN_PATH
         } else if self.host() == Host::Eolymp {
@@ -609,7 +623,7 @@ pub fn supports_from_html(reference: &ProblemRef) -> Result<(), Failure> {
         return Err(fail("unsupported", "no_parser"));
     }
     match reference.identity.site().as_str() {
-        "atcoder" | "cses" | "codeforces" | "kattis" | "yukicoder" | "dmoj" | "timus"
+        "atcoder" | "cses" | "codeforces" | "kattis" | "yukicoder" | "dmoj" | "timus" | "poj"
         | "projecteuler" | "usaco" | "luogu" | "boj" | "spoj" | "tioj" | "acmp" => Ok(()),
         _ => Err(fail("unsupported", "from_html")),
     }
@@ -713,6 +727,8 @@ pub async fn fetch_problem(
         usaco::parse(&doc, reference)?
     } else if reference.identity.site().as_str() == "acmp" {
         super::acmp::parse(&doc, reference)?
+    } else if reference.identity.site().as_str() == "poj" {
+        poj::parse(&doc, reference)?
     } else if reference.identity.site().as_str() == "timus" {
         timus::parse(&doc, reference)?
     } else if reference.identity.site().as_str() == "tioj" {

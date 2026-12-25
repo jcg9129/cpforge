@@ -179,7 +179,7 @@ native error, never treated as success.
   | `flat` | `problems/<key>/`, `contests/<key>/` | `problems/<key>/`, `contests/<key>/` |
   | `site` | `problems/local/<name>/`, `contests/local/<name>/` | `problems/<site>/<native>/`, `contests/<site>/<native>/` |
 
-  `<site>` is the exact known site token (`atcoder`, `cses`, `codeforces`, `kattis`, `yukicoder`, `dmoj`, `timus`, `librarychecker`, `projecteuler`, `qoj`, `ucup`, `uoj`, `usaco`, `aoj`, `loj`, `luogu`, `szkopul`, `boj`, `spoj`, `eolymp`, `ojuz`, …); `local`
+  `<site>` is the exact known site token (`atcoder`, `cses`, `codeforces`, `kattis`, `yukicoder`, `dmoj`, `timus`, `poj`, `librarychecker`, `projecteuler`, `qoj`, `ucup`, `uoj`, `usaco`, `aoj`, `loj`, `luogu`, `szkopul`, `boj`, `spoj`, `eolymp`, `ojuz`, …); `local`
   is reserved as a group folder name. The inverse mapping validates the
   site's native grammar. CSES problem native ids match
   `[1-9][0-9]{0,6}(-[a-z][a-z0-9]{0,3})?`: numeric problemset ids or
@@ -247,6 +247,9 @@ native error, never treated as success.
   Timus problem natives match `[1-9][0-9]{3}` (1000–9999); `timus:1000`
   has key `timus-1000`, site location `problems/timus/1000` and flat location
   `problems/timus-1000`. Timus has no contest identity or bulk selection.
+  POJ natives match `[1-9][0-9]{3,4}` (1000–99999); `poj:1000` has key
+  `poj-1000`, site location `problems/poj/1000` and flat location
+  `problems/poj-1000`. No contest identity or bulk selection (sites §8.32).
   yukicoder problem native ids match `[1-9][0-9]{0,6}`; contest natives
   match `[1-9][0-9]{0,5}`. `yukicoder:123` has key `yukicoder-123`,
   problem site location `problems/yukicoder/123` and contest site location
@@ -267,7 +270,6 @@ native error, never treated as success.
   | `hackercup` | `20[0-9]{2}\.[a-z0-9][a-z0-9-]{0,30}\.[a-z][a-z0-9]{0,3}` |
   | `codejam`, `kickstart` | `[0-9a-f]{16}\.[0-9a-f]{16}` |
   | `hdu` | `[1-9][0-9]{3,5}` |
-  | `poj` | `[1-9][0-9]{3,4}` |
   | `vnoj` | `[a-z0-9_]{1,32}` |
   | `tioj` | `[1-9][0-9]{0,5}` |
   | `zerojudge` | `[a-z][0-9]{3,4}` |

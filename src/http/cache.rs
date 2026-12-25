@@ -4,7 +4,7 @@
 //! example `unrecognized` in the adapter parser). Cache I/O never fails a fetch.
 use super::{
     Failure,
-    dispatcher::{Conditional, Dispatcher, Policy, ReadRequest, Response, initial_url},
+    dispatcher::{Conditional, Dispatcher, Policy, ReadRequest, Response, cached_url},
     permit::Host,
 };
 use crate::{storage::http_cache as disk, supervisor::CancelToken};
@@ -193,7 +193,7 @@ impl CachedDispatcher {
         let cached = self
             .read(request, policy.body_limits().1)
             .filter(|(meta, _)| {
-                initial_url(host, &meta.final_url)
+                cached_url(host, &meta.final_url)
                     // An unchanged final URL is not a redirect. Some policies
                     // accept redirect targets only on a separate download path.
                     .is_ok_and(|target| target.as_str() == url || policy.redirect(&target).is_ok())

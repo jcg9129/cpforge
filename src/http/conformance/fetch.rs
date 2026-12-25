@@ -31,6 +31,7 @@ mod librarychecker;
 mod loj;
 mod luogu;
 mod ojuz;
+mod poj;
 mod qoj;
 mod refetch;
 mod selection;

@@ -139,6 +139,7 @@ pub fn name(name: &str) -> String {
         "yukicoder:",
         "dmoj:",
         "timus:",
+        "poj:",
         "librarychecker:",
         "projecteuler:",
         "qoj:",

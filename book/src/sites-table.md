@@ -12,6 +12,7 @@ The linked site contract lists aliases and id rules.
 | `yukicoder` | `https://yukicoder.me/problems/no/123` | `https://yukicoder.me/contests/456` |
 | `dmoj` | `https://dmoj.ca/problem/sum1` | No contest parser |
 | `timus` | `https://acm.timus.ru/problem.aspx?space=1&num=1000` | No contest parser |
+| `poj` | `http://poj.org/problem?id=1000` (fetched over plain HTTP) | No contest parser |
 | `librarychecker` | `https://judge.yosupo.jp/problem/a_plus_b` | No contest parser |
 | `projecteuler` | `https://projecteuler.net/problem=1` | No contest parser |
 | `qoj` | `https://qoj.ac/problem/1` | No contest parser |
@@ -31,5 +32,5 @@ The linked site contract lists aliases and id rules.
 | `zerojudge` | `https://zerojudge.tw/ShowProblem?problemid=b321` | No contest parser |
 | `acmp` | `https://acmp.ru/index.asp?main=task&id_task=42` | No contest parser |
 
-Recognised identities without a page parser: `hackerrank`, `hackerearth`, `csacademy`, `hackercup`, `codejam`, `kickstart`, `hdu`, `poj`, `vnoj`, `informatics`, `algotester`, `lightoj`, `uva`, `livearchive`.
+Recognised identities without a page parser: `hackerrank`, `hackerearth`, `csacademy`, `hackercup`, `codejam`, `kickstart`, `hdu`, `vnoj`, `informatics`, `algotester`, `lightoj`, `uva`, `livearchive`.
 Codeforces EDU also has no page parser. These problem URLs can create approved placeholders.

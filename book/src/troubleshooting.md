@@ -35,6 +35,7 @@ needs `default_language` or the problem's `[config] language`.
 | `offline_miss` | Fetch online later, or use [saved HTML](fetching.md#sites-that-block-automated-requests). |
 | `challenge` or `auth_required` | Open the problem in your browser and use [saved HTML](fetching.md). |
 | `unrecognized` or `parser_failure` | Check the URL, saved page and supported adapter. Site markup may have changed. |
+| POJ proxy fails | Plain HTTP uses the first non-empty `http_proxy`, `HTTP_PROXY`, `ALL_PROXY`, `all_proxy`. HTTPS uses `HTTPS_PROXY`, `https_proxy`, `ALL_PROXY`, `all_proxy`. Remove credentials from all proxy values. `NO_PROXY` takes precedence over `no_proxy`; system proxies are not discovered. POJ uses no TLS for its canonical request. |
 | Refetch reports a conflict | Inspect local sample edits and revisions. User tests remain separate. |
 | A lock is busy | Wait for the other cpf command to finish. Do not delete lock files during a run. |
 | Cached build looks stale | Rerun with `--no-cache`, then clear the cache if needed. |

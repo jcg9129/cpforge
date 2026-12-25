@@ -239,13 +239,6 @@ impl Dispatcher {
         let original_url = url;
         let mut url = initial_url(host, url)?;
         let mut transport_log = super::log::open()?;
-        #[cfg(feature = "http-test-hooks")]
-        let client = match &self.transport {
-            Some(transport) => transport.client(),
-            None => client::shared().map_err(client_failure)?,
-        };
-        #[cfg(not(feature = "http-test-hooks"))]
-        let client = client::shared().map_err(client_failure)?;
         let initial_count = self.counts.wire_requests;
         let (mut hops, mut retries) = (0, 0);
         loop {
@@ -256,6 +249,33 @@ impl Dispatcher {
             if self.counts.wire_requests >= self.request_limit {
                 return Err(Failure::network("budget"));
             }
+            // Recheck adapter authority at every send, including upgrade hops.
+            if url.host_str() != Some(host.name())
+                || userinfo(url.as_str())
+                || !matches!(url.scheme(), "http" | "https")
+                || (url.scheme() == "http" && host.scheme() != "http")
+                || url.port_or_known_default()
+                    != Some(if url.scheme() == "http" { 80 } else { 443 })
+            {
+                return Err(Failure::network("url"));
+            }
+            #[cfg(feature = "http-test-hooks")]
+            let client = match &self.transport {
+                Some(transport) => transport.client_for(url.scheme()),
+                None => if url.scheme() == "http" {
+                    client::shared_http()
+                } else {
+                    client::shared()
+                }
+                .map_err(client_failure)?,
+            };
+            #[cfg(not(feature = "http-test-hooks"))]
+            let client = if url.scheme() == "http" {
+                client::shared_http()
+            } else {
+                client::shared()
+            }
+            .map_err(client_failure)?;
             let mut request = client.get(url.as_str()).map_err(client_failure)?;
             if let Some(language) = language {
                 request = request.header(header::ACCEPT_LANGUAGE, language);
@@ -330,10 +350,10 @@ impl Dispatcher {
                         .await;
                 }
                 let result = client.execute(request).await;
-                connect_failed = result.as_ref().is_err_and(reqwest::Error::is_connect);
+                connect_failed = result.as_ref().is_err_and(client::ExecuteError::is_connect);
                 result
                     .map(|response| WireResponse::Network(Box::new(response)))
-                    .map_err(|error| observed_transport_failure(error, &self.permits.timing))
+                    .map_err(|error| error.failure(&self.permits.timing))
             };
             let wire = bounded(transfer, deadline, attempt_deadline, cancel).await;
             // A resolver failure happens before any TCP connect, including
@@ -639,6 +659,13 @@ impl Dispatcher {
 }
 
 pub(crate) fn initial_url(host: Host, input: &str) -> Result<Url, Failure> {
+    checked_url(host, input, false)
+}
+/// A stored final URL may include POJ's permitted HTTPS upgrade.
+pub(crate) fn cached_url(host: Host, input: &str) -> Result<Url, Failure> {
+    checked_url(host, input, true)
+}
+fn checked_url(host: Host, input: &str, allow_upgrade: bool) -> Result<Url, Failure> {
     if userinfo(input) {
         return Err(Failure {
             class: "unsupported",
@@ -648,9 +675,10 @@ pub(crate) fn initial_url(host: Host, input: &str) -> Result<Url, Failure> {
         });
     }
     let url = Url::parse(input).map_err(|_| Failure::network("url"))?;
-    if url.scheme() != "https"
+    if !(url.scheme() == host.scheme()
+        || (allow_upgrade && host.scheme() == "http" && url.scheme() == "https"))
         || url.host_str() != Some(host.name())
-        || url.port_or_known_default() != Some(443)
+        || url.port_or_known_default() != Some(if url.scheme() == "http" { 80 } else { 443 })
         || (host == Host::LibraryCheckerBucket
             && !url
                 .path()
@@ -708,9 +736,9 @@ fn redirect_url(
     if !target.username().is_empty() || target.password().is_some() {
         return Err(Failure::network("redirect_userinfo"));
     }
-    if target.scheme() != "https"
+    if !(target.scheme() == "https" || (url.scheme() == "http" && target.scheme() == "http"))
         || target.host_str() != url.host_str()
-        || target.port_or_known_default() != Some(443)
+        || target.port_or_known_default() != Some(if target.scheme() == "http" { 80 } else { 443 })
     {
         return Err(Failure::network("redirect_offsite"));
     }
@@ -720,7 +748,7 @@ fn redirect_url(
     policy.redirect_response(status, hops, &target)?;
     Ok(target)
 }
-fn client_failure(error: ClientError) -> Failure {
+pub(crate) fn client_failure(error: ClientError) -> Failure {
     match error {
         ClientError::ProxyCredentials => Failure::network("proxy_credentials"),
         ClientError::InvalidProxy => Failure::network("proxy"),
