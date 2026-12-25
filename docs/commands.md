@@ -2287,6 +2287,11 @@ anything.
 
 Human output prints `path: <absolute path>` for the primary file, then
 `also: <absolute path>` for each other published artifact in manifest order.
+Each file path is followed by ` (<n> bytes)` below 1024 bytes, otherwise
+` (<n> bytes, <x> KiB)` with KiB rounded to one decimal, for example
+`(42183 bytes, 41.2 KiB)`. Sizes come from the recorded artifact bytes;
+unknown sizes and directory paths have no suffix. cpf only shows the size;
+it does not check or enforce judge source-size limits.
 It lists at most 16 other files, followed by `also: … and <n> more files in
 <files dir>` when needed. With no primary, `path:` names the version's
 `files/` directory and there are no `also:` lines. The submit URL, when

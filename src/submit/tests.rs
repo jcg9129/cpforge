@@ -4,6 +4,26 @@ use records::{File, Manifest};
 use sha2::{Digest, Sha256};
 
 #[test]
+fn primary_file_size_uses_only_the_matching_record() {
+    let path = Path::new("unopened workspace/files/main.cpp");
+    let files = [File {
+        path: "main.cpp".into(),
+        bytes: 42183,
+        sha256: "0".repeat(64),
+    }];
+    assert_eq!(
+        primary_file_line(path, Some("main.cpp"), &files),
+        format!("path: {} (42183 bytes, 41.2 KiB)", path.display())
+    );
+    for primary in [None, Some("unknown.cpp")] {
+        assert_eq!(
+            primary_file_line(path, primary, &files),
+            format!("path: {}", path.display())
+        );
+    }
+}
+
+#[test]
 fn other_files_use_the_version_root_when_the_primary_is_nested() {
     let files_dir = PathBuf::from("workspace").join("version").join("files");
     let files: Vec<_> = ["Z.cpp", "nested/main.cpp", "nested/é.cpp"]
@@ -18,8 +38,11 @@ fn other_files_use_the_version_root_when_the_primary_is_nested() {
     assert_eq!(
         other_file_lines(&path, Some("nested/main.cpp"), &files),
         [
-            format!("also: {}", files_dir.join("Z.cpp").display()),
-            format!("also: {}", files_dir.join("nested").join("é.cpp").display()),
+            format!("also: {} (0 bytes)", files_dir.join("Z.cpp").display()),
+            format!(
+                "also: {} (0 bytes)",
+                files_dir.join("nested").join("é.cpp").display()
+            ),
         ]
     );
     assert!(other_file_lines(&files_dir, None, &files).is_empty());

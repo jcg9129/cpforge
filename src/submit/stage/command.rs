@@ -488,8 +488,19 @@ pub(crate) fn run(
         );
     }
     if let Some(path) = &submission.path {
-        crate::stderrln!("path: {}", path.display());
-        if matches!(submission.publication, Publication::Published { .. }) {
+        let published = matches!(submission.publication, Publication::Published { .. });
+        // Before publication, path names out/ or a staging files/ directory,
+        // even when a primary has already been selected.
+        let primary = if published {
+            submission.primary.as_deref()
+        } else {
+            None
+        };
+        crate::stderrln!(
+            "{}",
+            crate::submit::primary_file_line(path, primary, &submission.files)
+        );
+        if published {
             for line in crate::submit::other_file_lines(
                 path,
                 submission.primary.as_deref(),

@@ -250,7 +250,14 @@ fn preflight(
         problem_url(&selected.dir).as_deref(),
     );
     crate::stderrln!("submission {} (source_copy, untested)", outcome.manifest.id);
-    crate::stderrln!("path: {}", outcome.path.display());
+    crate::stderrln!(
+        "{}",
+        primary_file_line(
+            &outcome.path,
+            outcome.manifest.primary(),
+            &outcome.manifest.files,
+        )
+    );
     for line in other_file_lines(
         &outcome.path,
         outcome.manifest.primary(),
@@ -279,6 +286,22 @@ fn preflight(
     Ok(clipboard.map_or(status, |attempt| attempt.finish(status)))
 }
 
+fn file_size_suffix(bytes: u64) -> String {
+    if bytes < 1024 {
+        format!(" ({bytes} bytes)")
+    } else {
+        format!(" ({bytes} bytes, {:.1} KiB)", bytes as f64 / 1024.0)
+    }
+}
+
+/// Pass a primary only when the printed path names that file, not a directory.
+fn primary_file_line(path: &Path, primary: Option<&str>, files: &[records::File]) -> String {
+    let suffix = primary
+        .and_then(|primary| files.iter().find(|file| file.path == primary))
+        .map_or_else(String::new, |file| file_size_suffix(file.bytes));
+    format!("path: {}{suffix}", path.display())
+}
+
 /// Published artifacts are listed in manifest order, relative to the primary.
 fn other_file_lines(path: &Path, primary: Option<&str>, files: &[records::File]) -> Vec<String> {
     let Some(primary) = primary else {
@@ -294,8 +317,9 @@ fn other_file_lines(path: &Path, primary: Option<&str>, files: &[records::File])
         .take(16)
         .map(|file| {
             format!(
-                "also: {}",
-                records::relative(files_dir, &file.path).display()
+                "also: {}{}",
+                records::relative(files_dir, &file.path).display(),
+                file_size_suffix(file.bytes)
             )
         })
         .collect();

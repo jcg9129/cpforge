@@ -674,6 +674,19 @@ Without publication or a primary file, print no `also:` lines. Next comes
 `submit: <url>` when known (§9.4), then warnings. Paths are native,
 Windows without the verbatim prefix (S §2).
 
+After the printed path of each file (`path:` for a primary and every file
+`also:` line), append ` (<n> bytes)` for `n < 1024`, otherwise
+` (<n> bytes, <x> KiB)`, where `x = n / 1024` rounded to one decimal
+(e.g. `(1024 bytes, 1.0 KiB)`, `(42183 bytes, 41.2 KiB)`). `n` is plain
+decimal without thousands separators, taken from that file's recorded
+manifest/report `bytes` (`submission.files[].bytes` in JSON), and equals
+the bytes of the file at the printed path. Preserve the existing path
+quoting/escaping; the suffix follows it. If the size is unknown, omit the
+suffix without stat-ing another path. Directory paths (including `files/`,
+`out/`, staging directories and the omitted-files summary) have no suffix.
+This applies to both source copy and stage mode. cpf displays the size
+without checking or enforcing any judge's source-size limit; JSON is unchanged.
+
 ### 9.2 Machine output
 
 Common type `Submission`:
@@ -950,7 +963,7 @@ macOS.
 | SB-Y9 | `answer`-kind problem | exit 7 "unsupported in this version" |
 | SB-Y10 | `current` `too_new`; `current` unreadable (permission) | exit 8 "needs a newer cpf" / naming the error; nothing under `.cpforge/staging/` or `submit/<p>/` created; stage mode with a `too_new` `current`: exit 8 before admission (no job directory), and `current` made `too_new` during the job (injection before phase A): `not_published{current_too_new}`, exit 8, the version kept in `<job>/submit/version/files/` (`submission.path` names it and it exists) |
 | SB-Y11 | injected `Exists` at step 5 twice, then success | exit 0, the third `<vid>` published; no staging left; injected 3 times → exit 8, nothing published, the staging removed by the next locked operation |
-| SB-Y12 | human output: source copy of a fetched AtCoder problem (`[problem] url` canonical) with one solution file; the same with two solution files; a local problem | stderr starts with `submission <vid> (source_copy, untested)`, then `path: <absolute path of the primary file>` (two files: `path:` the version's `files/` directory; Windows without the verbatim prefix), then `submit: https://atcoder.jp/contests/<c>/submit?taskScreenName=<t>`; the local problem has no `submit:` line; stage mode (Linux and macOS, SB-S1 fixture) starts with `submission <vid> (stage, tested)` |
+| SB-Y12 | human output: source copy of a fetched AtCoder problem (`[problem] url` canonical) with one solution file (below 1 KiB and at least 1 KiB); the same with two solution files; a local problem; stage mode with a primary and extra files | stderr starts with `submission <vid> (source_copy, untested)`, then `path: <absolute path of the primary file> (<n> bytes)` below 1024 bytes, else `path: <absolute path of the primary file> (<n> bytes, <x> KiB)` (§9.1); the recorded size equals the printed file's byte count, including UTF-8 content and paths with spaces; two files: `path: <absolute files/ directory>` without a size suffix or `also:` lines (Windows without the verbatim prefix); then `submit: https://atcoder.jp/contests/<c>/submit?taskScreenName=<t>`; the local problem has no `submit:` line; stage mode (Linux and macOS, SB-S1 fixture) starts with `submission <vid> (stage, tested)` and includes the same size suffix on the primary `path:` and each `also: <absolute path> (<n> bytes[, <x> KiB])` file line; directory paths and unknown sizes have no suffix; JSON unchanged and no judge size limit enforced |
 | SB-Y13 | submit URL (pure table, then `--source-copy --json`): `atcoder:abc400_a` with `url` `https://atcoder.jp/contests/abc400/tasks/abc400_a`; the same identity fetched through another contest (`https://atcoder.jp/contests/arc190/tasks/abc400_a`); a non-canonical `url` (`http://`, trailing `/`, a query); `cses:1068`; `local:two-sum` | `https://atcoder.jp/contests/abc400/submit?taskScreenName=abc400_a`; `https://atcoder.jp/contests/arc190/submit?taskScreenName=abc400_a`; `null` for each non-canonical form; `https://cses.fi/problemset/submit/1068/`; `null`; `submission.submit_url` equals the table value |
 
 ### 14.3 Publication and crash

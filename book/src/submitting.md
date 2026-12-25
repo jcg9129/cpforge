@@ -66,6 +66,11 @@ the plain inline to the optional second path. cpf tests the primary and
 copies it with `--copy`; `full.cpp` stays untested in the same published
 version and is listed with `also:` after `path:`. You can open that second
 file if you sometimes want to submit the full inline instead.
+Each file's `path:` or `also:` line shows its size in bytes, plus KiB to one
+decimal for files of at least 1024 bytes (for example, `(42183 bytes, 41.2 KiB)`).
+Directory paths have no size suffix. Check the size against your judge's
+source-size limit, especially after inlining: cpf displays the size but does
+not check or enforce a limit.
 
 Use the local `sum` problem and registered `small` test from [testing](testing.md).
 Put this in its `main.cpp`; leave the header outside the workspace:

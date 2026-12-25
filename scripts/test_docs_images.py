@@ -433,7 +433,7 @@ class BookTests(unittest.TestCase):
         for item in images.captures():
             self.assertIn(item['setup'], recipes)
             self.assertGreaterEqual(item['columns'], 80)
-            self.assertLessEqual(item['columns'], 110)
+            self.assertLessEqual(item['columns'], 120)
             if item.get('steps'):
                 self.assertEqual(item['columns'], 100)
                 self.assertIn(item['command'], ('cpf ui', 'cpf switch'))

@@ -56,8 +56,14 @@ impl Fixture {
         if let Some(primary) = value["submission"]["primary"]["head"]["utf8"].as_str() {
             path = primary.split('/').fold(path, |p, c| p.join(c));
         }
+        let path_end = if value["submission"]["primary"].is_null() {
+            "\n"
+        } else {
+            " ("
+        };
         assert!(
-            String::from_utf8_lossy(&out.stderr).contains(&format!("path: {}\n", path.display()))
+            String::from_utf8_lossy(&out.stderr)
+                .contains(&format!("path: {}{path_end}", path.display()))
         );
         value
     }
@@ -351,6 +357,67 @@ fn fsck_reports_orphans_strays_and_invalid_versions_without_repairing_them() {
 }
 
 #[test]
+fn source_copy_prints_the_primary_file_byte_count_and_kib_when_needed() {
+    for (bytes, suffix) in [
+        (0, " (0 bytes)"),
+        (13, " (13 bytes)"),
+        (1023, " (1023 bytes)"),
+        (1024, " (1024 bytes, 1.0 KiB)"),
+        (42183, " (42183 bytes, 41.2 KiB)"),
+        (65537, " (65537 bytes, 64.0 KiB)"),
+    ] {
+        for name in ["main.cpp", "my source (é).cpp"] {
+            let f = Fixture::new(&format!("sources=['{name}']\n"));
+            // Count UTF-8 bytes, including for non-ASCII source text.
+            let source = "é".repeat(bytes / 2) + if bytes % 2 == 1 { "x" } else { "" };
+            f.write(&format!("problems/p/{name}"), source.as_bytes());
+            let out = f.run(&["submit-prep", "--source-copy", "--json"], 0);
+            let report: Value = serde_json::from_slice(&out.stdout).unwrap();
+            let path = f.version(id(&report)).join("files").join(name);
+            assert_eq!(fs::read(&path).unwrap(), source.as_bytes());
+            assert_eq!(report["submission"]["files"][0]["bytes"], bytes);
+            let manifest = f.manifest(id(&report));
+            assert_eq!(
+                manifest["file"]
+                    .as_array_of_tables()
+                    .unwrap()
+                    .get(0)
+                    .unwrap()["bytes"]
+                    .as_integer(),
+                Some(bytes as i64)
+            );
+            assert_eq!(
+                String::from_utf8(out.stderr).unwrap(),
+                format!(
+                    "submission {} (source_copy, untested)\npath: {}{suffix}\n",
+                    id(&report),
+                    path.display()
+                )
+            );
+        }
+    }
+}
+
+#[test]
+fn source_copy_with_multiple_files_prints_a_directory_without_a_size() {
+    let f = Fixture::new("sources=['main.cpp','helper.cpp']\n");
+    f.write("problems/p/helper.cpp", "// another file\n");
+    let out = f.run(&["submit-prep", "--source-copy", "--json"], 0);
+    let report: Value = serde_json::from_slice(&out.stdout).unwrap();
+    let path = f.version(id(&report)).join("files");
+    assert!(path.is_dir());
+    assert!(report["submission"]["primary"].is_null());
+    assert_eq!(
+        String::from_utf8(out.stderr).unwrap(),
+        format!(
+            "submission {} (source_copy, untested)\npath: {}\n",
+            id(&report),
+            path.display()
+        )
+    );
+}
+
+#[test]
 fn human_paths_and_submit_urls_follow_the_problem_identity_and_canonical_url() {
     for (identity, name, url, expected) in [
         (
@@ -452,7 +519,7 @@ fn human_paths_and_submit_urls_follow_the_problem_identity_and_canonical_url() {
             .join("main.cpp");
         assert!(
             stderr.starts_with(&format!(
-                "submission {} (source_copy, untested)\npath: {}\n",
+                "submission {} (source_copy, untested)\npath: {} (14 bytes)\n",
                 id(&value),
                 path.display()
             )),

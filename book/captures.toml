@@ -587,7 +587,7 @@ command = "cpf test"
 
 [[capture]]
 id = "submit-inline"
-columns = 100
+columns = 120
 lines = 22
 setup = "submit"
 cwd = "."

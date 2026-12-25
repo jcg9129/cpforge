@@ -97,10 +97,13 @@ fn second_output_is_listed_after_the_tested_primary_without_another_build() {
     let submission = &report["submission"];
     let id = submission["id"].as_str().unwrap();
     let files = t.f.path(".cpforge/submit/p").join(id).join("files");
+    let main_bytes = fs::read(files.join("main.cpp")).unwrap().len();
+    let full_bytes = fs::read(files.join("full.cpp")).unwrap().len();
+    assert!(main_bytes < 1024 && full_bytes < 1024);
     assert_eq!(
         String::from_utf8(output.stderr).unwrap(),
         format!(
-            "submission {id} (stage, tested)\npath: {}\nalso: {}\n",
+            "submission {id} (stage, tested)\npath: {} ({main_bytes} bytes)\nalso: {} ({full_bytes} bytes)\n",
             files.join("main.cpp").display(),
             files.join("full.cpp").display(),
         )
@@ -109,6 +112,8 @@ fn second_output_is_listed_after_the_tested_primary_without_another_build() {
     assert_eq!(submission["files_count"], 2);
     assert_eq!(submission["files"][0]["path"]["head"]["utf8"], "full.cpp");
     assert_eq!(submission["files"][1]["path"]["head"]["utf8"], "main.cpp");
+    assert_eq!(submission["files"][0]["bytes"], full_bytes);
+    assert_eq!(submission["files"][1]["bytes"], main_bytes);
     let manifest = t.f.manifest(&report);
     let artifacts = manifest["file"].as_array_of_tables().unwrap();
     assert_eq!(artifacts.len(), 2);
@@ -163,6 +168,7 @@ fn several_stage_outputs_without_a_primary_only_print_the_files_directory() {
 #[test]
 fn other_stage_files_are_bounded_and_follow_relative_path_byte_order() {
     let t = Tested::new();
+    t.f.write("problems/p/main.cpp", "x".repeat(42183));
     let output = t.f.run(
         &["--no-test", "--json"],
         &[("CPF_DISTILL_MODE", "extras")],
@@ -172,17 +178,25 @@ fn other_stage_files_are_bounded_and_follow_relative_path_byte_order() {
     let id = report["submission"]["id"].as_str().unwrap();
     let files = t.f.path(".cpforge/submit/p").join(id).join("files");
     let mut expected = format!(
-        "submission {id} (stage, untested)\npath: {}\n",
+        "submission {id} (stage, untested)\npath: {} (42183 bytes, 41.2 KiB)\n",
         files.join("main.cpp").display()
     );
+    assert_eq!(fs::read(files.join("main.cpp")).unwrap().len(), 42183);
     for index in 0..16 {
         expected.push_str(&format!(
-            "also: {}\n",
+            "also: {} (42183 bytes, 41.2 KiB)\n",
             files
                 .join("extra")
                 .join(format!("f{index:02}.cpp"))
                 .display()
         ));
+        assert_eq!(
+            fs::read(files.join("extra").join(format!("f{index:02}.cpp")))
+                .unwrap()
+                .len(),
+            42183
+        );
+        assert_eq!(report["submission"]["files"][index]["bytes"], 42183);
     }
     expected.push_str(&format!(
         "also: … and 4 more files in {}\n",
@@ -214,6 +228,15 @@ fn unpublished_outputs_do_not_get_also_lines() {
     let report: Value = serde_json::from_slice(&output.stdout).unwrap();
     assert_eq!(report["submission"]["publication"]["kind"], "not_published");
     assert_eq!(report["submission"]["files_count"], 2);
+    let path = report["submission"]["path"]["head"]["utf8"]
+        .as_str()
+        .unwrap();
+    assert!(Path::new(path).is_dir());
+    assert!(
+        String::from_utf8_lossy(&output.stderr)
+            .lines()
+            .any(|line| line == format!("path: {path}"))
+    );
     assert!(!String::from_utf8_lossy(&output.stderr).contains("also:"));
 }
 
