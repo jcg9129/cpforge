@@ -348,7 +348,7 @@ mod tests {
             no_parser(&p.identity),
             !matches!(
                 p.identity.site().as_str(),
-                "tioj" | "codechef" | "zerojudge" | "acmp"
+                "tioj" | "codechef" | "zerojudge" | "acmp" | "poj"
             )
         );
     }
