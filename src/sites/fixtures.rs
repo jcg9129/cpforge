@@ -600,6 +600,22 @@ fn sites_private() {
         .enable_all()
         .build()
         .unwrap();
+    // The count is rewritten after every passed case, so a failure leaves the
+    // number of cases that passed: its index in sorted order names the failing
+    // case to whoever holds the corpus, without printing any private path.
+    let mut file = fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&count)
+        .unwrap();
+    let mut record = |executed: usize| {
+        use std::io::Seek;
+        file.set_len(0).unwrap();
+        file.seek(std::io::SeekFrom::Start(0)).unwrap();
+        writeln!(file, "executed = {executed}").unwrap();
+        file.flush().unwrap();
+    };
+    record(0);
     let mut executed = 0;
     runtime.block_on(async {
         for path in cases {
@@ -611,14 +627,9 @@ fn sites_private() {
                 .await
                 .expect("private site fixture real-time bound");
             executed += 1;
+            record(executed);
         }
     });
-    let mut file = fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(count)
-        .unwrap();
-    writeln!(file, "executed = {executed}").unwrap();
 }
 
 #[tokio::test]
