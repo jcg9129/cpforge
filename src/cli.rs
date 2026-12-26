@@ -414,7 +414,7 @@ pub enum ConfigCommand {
 pub struct FetchArgs {
     /// Problem, contest or section URL of a supported judge, or an existing problem / contest reference.
     /// Supported sites: atcoder, cses, codeforces, kattis, yukicoder, dmoj, timus, poj, hackerearth (practice), algotester, ecnu, infoarena, dotcpp, aceptaelreto,
-    /// laptrinhonline, husc, librarychecker, projecteuler, qoj, ucup, uoj, usaco, aoj, loj, luogu,
+    /// laptrinhonline, husc, librarychecker, projecteuler, qoj, ucup, uoj, usaco, aoj, loj, luogu, quera,
     /// szkopul, boj, spoj, eolymp, ojuz, tioj, ntucpc, nthu, nzoi, codechef, zerojudge, informatics.
     /// Recognised without a parser: hackerrank, csacademy,
     /// hackercup, codejam, kickstart, hdu, vnoj, acmp,
@@ -1300,6 +1300,7 @@ mod tests {
                 (false, false),
             ),
             ("https://www.luogu.com.cn/problem/CF1A", (false, false)),
+            ("http://www.quera.org/problemset/368743/", (false, false)),
             (
                 "https://szkopul.edu.pl/problemset/problem/18l/site/?key=statement",
                 (false, false),

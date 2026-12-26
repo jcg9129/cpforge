@@ -432,6 +432,21 @@ class BuilderTests(TemporaryTest):
         self.assertEqual(body, (public / "body-0.html").read_bytes())
         self.assertIn(b"\r\n", body)
 
+    def test_quera_uses_the_shared_builder_and_validator(self):
+        source, _ = self.source()
+        public = ROOT / "tests" / "fixtures" / "sites" / "quera" / "ordinary"
+        case = source / "quera" / "ordinary"
+        shutil.copytree(public, case)
+        (case / "provenance.toml").write_bytes(PROVENANCE_BYTES.replace(
+            b"https://atcoder.jp/contests/abc400/tasks/abc400_a",
+            b"https://quera.org/problemset/368743"))
+        archive, lock = fixtures.build(source, VERSION)
+        self.assertEqual(lock["cases"], 2)
+        files = fixtures.validate(archive, lock)
+        body = files["quera/ordinary/body-0.html"]
+        self.assertEqual(body, (public / "body-0.html").read_bytes())
+        self.assertIn(b"\\r\\n", body)
+
     def test_kattis_uses_the_shared_builder_and_validator(self):
         source, _ = self.source()
         public = ROOT / "tests" / "fixtures" / "sites" / "kattis" / "ordinary"

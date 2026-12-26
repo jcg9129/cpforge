@@ -1,0 +1,4 @@
+adapter = "quera"
+input = "https://quera.org/billing/"
+selection = "problem"
+expect = {failure = "unsupported", reason = "url"}

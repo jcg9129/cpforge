@@ -1,0 +1,4 @@
+adapter = "quera"
+input = "https://quera.org:444/problemset/1"
+selection = "problem"
+expect = {failure = "unsupported"}

@@ -90,6 +90,8 @@ fn mapping_and_inverse_preserve_keys() {
         ("szkopul:-", "szkopul--", ["szkopul", "-"]),
         ("szkopul:Ab_-", "szkopul-Ab_-", ["szkopul", "Ab_-"]),
         ("luogu:P1001", "luogu-P1001", ["luogu", "P1001"]),
+        ("quera:368743", "quera-368743", ["quera", "368743"]),
+        ("quera:999999999", "quera-999999999", ["quera", "999999999"]),
         ("luogu:CF1A", "luogu-CF1A", ["luogu", "CF1A"]),
         (
             "luogu:AT_abc300_a",
@@ -216,6 +218,9 @@ fn mapping_and_inverse_preserve_keys() {
         &["usaco", "01"][..],
         &["usaco", "1000000"][..],
         &["loj", "0"][..],
+        &["quera", "0"][..],
+        &["quera", "01"][..],
+        &["quera", "1000000000"][..],
         &["luogu", "p1001"][..],
         &["luogu", "P"][..],
         &["luogu", "P-1"][..],

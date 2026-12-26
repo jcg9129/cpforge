@@ -536,6 +536,7 @@ fn saved_page_support_covers_every_registered_site() {
         "projecteuler",
         "usaco",
         "luogu",
+        "quera",
         "boj",
         "spoj",
         "tioj",
@@ -620,4 +621,34 @@ fn saved_page_support_covers_every_registered_site() {
         super::supports_from_html(&edu).unwrap_err().reason,
         "no_parser"
     );
+}
+
+#[test]
+fn quera_recognized_forms_and_rejected_paths() {
+    for input in [
+        "http://www.quera.org/problemset/368743/?x=1#submit",
+        "https://quera.org/problemset/368743",
+    ] {
+        let super::Resolved::Problem(reference) = super::resolve(input).unwrap() else {
+            panic!("expected a problem");
+        };
+        assert_eq!(reference.identity.to_string(), "quera:368743");
+        assert_eq!(reference.url, "https://quera.org/problemset/368743");
+    }
+    for (path, reason) in [
+        ("/contest/42/problemset/1", "contest_no_parser"),
+        ("/dashboard/", "url"),
+        ("/billing/", "url"),
+        ("/accounts/", "url"),
+        ("/employer/", "url"),
+        ("/course/", "url"),
+        ("/r/", "url"),
+        ("/college/campaign/", "url"),
+        ("/problemset/0", "url"),
+        ("/problemset/01", "url"),
+        ("/problemset/1000000000", "url"),
+    ] {
+        let error = super::resolve(&format!("https://quera.org{path}")).unwrap_err();
+        assert_eq!((error.class, error.reason), ("unsupported", reason));
+    }
 }
