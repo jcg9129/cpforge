@@ -1,0 +1,4 @@
+adapter = "aceptaelreto"
+input = "https://aceptaelreto.com/problem/volumes.php?vol=1"
+selection = "problem"
+expect = {failure = "unsupported", reason = "contest_no_parser"}

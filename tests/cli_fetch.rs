@@ -1,5 +1,7 @@
 //! Real binary, production dispatcher and transactions; every HTTP call is replayed.
 #![cfg(feature = "http-test-hooks")]
+#[path = "cli_fetch/aceptaelreto.rs"]
+mod aceptaelreto;
 #[path = "cli_fetch/acmp.rs"]
 mod acmp;
 #[path = "cli_fetch/aoj.rs"]

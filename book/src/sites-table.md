@@ -14,6 +14,7 @@ The linked site contract lists aliases and id rules.
 | `timus` | `https://acm.timus.ru/problem.aspx?space=1&num=1000` | No contest parser |
 | `poj` | `http://poj.org/problem?id=1000` (fetched over plain HTTP) | No contest parser |
 | `infoarena` | `https://infoarena.ro/problema/suma` | No contest parser |
+| `aceptaelreto` | `https://aceptaelreto.com/problem/statement.php?id=100` | No contest parser |
 | `laptrinhonline` | `https://laptrinhonline.club/problem/sum1` | No contest parser |
 | `librarychecker` | `https://judge.yosupo.jp/problem/a_plus_b` | No contest parser |
 | `projecteuler` | `https://projecteuler.net/problem=1` | No contest parser |

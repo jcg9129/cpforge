@@ -158,6 +158,9 @@ jobs:
       - name: NZOI Training synthetic fixtures
         if: matrix.lane == 'default'
         run: python -B -m unittest discover -s scripts -p 'test_nzoi_fixtures.py'
+      - name: Acepta el Reto synthetic fixture reproducibility
+        if: matrix.lane == 'default'
+        run: python -B -m unittest discover -s scripts -p 'test_aceptaelreto_fixtures.py'
       - name: infoarena synthetic fixture reproducibility
         if: matrix.lane == 'default'
         run: python -B -m unittest discover -s scripts -p 'test_infoarena_fixtures.py'

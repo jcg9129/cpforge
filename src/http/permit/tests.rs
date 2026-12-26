@@ -29,6 +29,9 @@ fn constants_and_host_spacing_are_unscaled() {
     assert_eq!(Host::EolympContent.name(), "eolympusercontent.com");
     assert_eq!(Host::Eolymp.spacing_ms(), 2000);
     assert_eq!(Host::EolympContent.spacing_ms(), 2000);
+    assert_eq!(Host::Aceptaelreto.name(), "aceptaelreto.com");
+    assert_eq!(Host::Aceptaelreto.scheme(), "https");
+    assert_eq!(Host::Aceptaelreto.spacing_ms(), 2000);
     assert_eq!(Host::Infoarena.name(), "infoarena.ro");
     assert_eq!(Host::Infoarena.scheme(), "https");
     assert_eq!(Host::Infoarena.spacing_ms(), 2000);

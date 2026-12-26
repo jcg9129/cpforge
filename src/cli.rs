@@ -413,7 +413,7 @@ pub enum ConfigCommand {
 #[derive(Debug, Args)]
 pub struct FetchArgs {
     /// Problem, contest or section URL of a supported judge, or an existing problem / contest reference.
-    /// Supported sites: atcoder, cses, codeforces, kattis, yukicoder, dmoj, timus, poj, infoarena,
+    /// Supported sites: atcoder, cses, codeforces, kattis, yukicoder, dmoj, timus, poj, infoarena, aceptaelreto,
     /// laptrinhonline, librarychecker, projecteuler, qoj, ucup, uoj, usaco, aoj, loj, luogu,
     /// szkopul, boj, spoj, eolymp, ojuz, tioj, ntucpc, nzoi, codechef, zerojudge.
     /// Recognised without a parser: hackerrank, hackerearth, csacademy,
@@ -1294,6 +1294,10 @@ mod tests {
             ("https://codeforces.com/gym/100001", (true, false)),
             (
                 "https://codeforces.com/problemset/problem/1950/A",
+                (false, false),
+            ),
+            (
+                "https://aceptaelreto.com/problem/statement.php?potw=1&id=100",
                 (false, false),
             ),
             ("contest:abc300", (true, false)),

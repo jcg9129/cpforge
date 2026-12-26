@@ -356,6 +356,7 @@ mod tests {
                     | "acmp"
                     | "poj"
                     | "infoarena"
+                    | "aceptaelreto"
             )
         );
     }
@@ -494,6 +495,18 @@ mod tests {
                 "https://acm.hdu.edu.cn/showproblem.php?pid=1000",
             ),
             (
+                &["aceptaelreto.com", "www.aceptaelreto.com"],
+                "/problem/statement.php?id=100",
+                "aceptaelreto:100",
+                "https://aceptaelreto.com/problem/statement.php?id=100",
+            ),
+            (
+                &["aceptaelreto.com", "www.aceptaelreto.com"],
+                "/pub/problems/v001/00/st/statements/Spanish/index.html",
+                "aceptaelreto:100",
+                "https://aceptaelreto.com/problem/statement.php?id=100",
+            ),
+            (
                 &["infoarena.ro", "www.infoarena.ro"],
                 "/problema/nave_interdimensionale",
                 "infoarena:nave_interdimensionale",
@@ -615,7 +628,7 @@ mod tests {
                     // Root already ends in a slash.
                     for slash in [
                         "",
-                        if path == "/" || identity == "poj:1000" {
+                        if path == "/" || identity == "poj:1000" || identity == "aceptaelreto:100" {
                             ""
                         } else {
                             "/"
@@ -689,6 +702,8 @@ mod tests {
             "https://acm.hdu.edu.cn/contest/problem?pid=1",
             "https://acm.hdu.edu.cn/contests/contest_show.php?cid=2",
             "https://acm.hdu.edu.cn/contest/problems?pid=1",
+            "https://aceptaelreto.com/problem/volumes.php?vol=1",
+            "https://aceptaelreto.com/problem/categories.php?cat=1",
             "https://infoarena.ro/concursuri",
             "https://infoarena.ro/runda/olimpiada",
             "https://poj.org/showcontest?contest_id=1",
@@ -739,6 +754,9 @@ mod tests {
             "https://codingcompetitions.withgoogle.com/codejam/round/short/00000000000000ab",
             "https://acm.hdu.edu.cn/showproblem.php",
             "https://acm.hdu.edu.cn/showproblem.php?pid=999",
+            "https://aceptaelreto.com/problem/statement.php",
+            "https://aceptaelreto.com/problem/statement.php?id=0100",
+            "https://aceptaelreto.com/pub/problems/v01/00/st/statements/Spanish/index.html",
             "https://infoarena.ro/arhiva",
             "https://infoarena.ro/problema/_suma",
             "https://infoarena.ro/problema/Suma",
@@ -781,6 +799,11 @@ mod tests {
         for (base, parameter, value) in [
             ("https://acm.hdu.edu.cn/showproblem.php?", "pid", "1000"),
             ("https://poj.org/problem?", "id", "1000"),
+            (
+                "https://aceptaelreto.com/problem/statement.php?",
+                "id",
+                "100",
+            ),
             ("https://zerojudge.tw/ShowProblem?", "problemid", "a001"),
             ("https://acmp.ru/?main=task&", "id_task", "1"),
             (
@@ -939,6 +962,12 @@ mod tests {
                 vec!["999".into(), "1000000".into(), "01000".into()],
             ),
             (
+                "aceptaelreto",
+                "100".into(),
+                "999999".into(),
+                vec!["99".into(), "1000000".into(), "0100".into(), "0".into()],
+            ),
+            (
                 "infoarena",
                 "0".into(),
                 "z".repeat(54),
@@ -1032,6 +1061,7 @@ mod tests {
                             | "acmp"
                             | "poj"
                             | "infoarena"
+                            | "aceptaelreto"
                             | "laptrinhonline"
                     )
                 );

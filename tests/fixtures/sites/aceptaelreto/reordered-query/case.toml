@@ -1,0 +1,12 @@
+adapter = "aceptaelreto"
+input = "http://aceptaelreto.com/problem/statement.php?potw=1&id=100&x=2#samples"
+selection = "problem"
+expect = {identity = "aceptaelreto:100", url = "https://aceptaelreto.com/problem/statement.php?id=100", kind = "batch", limits = {time_ms = 2000, memory_bytes = 67108864}, availability = {title = true, kind = true, time_ms = true, memory_bytes = true}, warnings = [], samples = [{input = "1 2\n", answer = "3\n"}], title = "Suma sintética"}
+
+[[exchange]]
+url = "https://aceptaelreto.com/problem/statement.php?id=100"
+conditional = false
+status = 200
+headers = [["Content-Type", "text/html; charset=utf-8"]]
+body = "body-0.html"
+body_encoding = "identity"

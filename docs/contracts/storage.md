@@ -179,7 +179,7 @@ native error, never treated as success.
   | `flat` | `problems/<key>/`, `contests/<key>/` | `problems/<key>/`, `contests/<key>/` |
   | `site` | `problems/local/<name>/`, `contests/local/<name>/` | `problems/<site>/<native>/`, `contests/<site>/<native>/` |
 
-  `<site>` is the exact known site token (`atcoder`, `cses`, `codeforces`, `kattis`, `yukicoder`, `dmoj`, `timus`, `poj`, `infoarena`, `laptrinhonline`, `librarychecker`, `projecteuler`, `qoj`, `ucup`, `uoj`, `usaco`, `aoj`, `loj`, `luogu`, `szkopul`, `boj`, `spoj`, `eolymp`, `ojuz`, `ntucpc`, `nzoi`, …); `local`
+  `<site>` is the exact known site token (`atcoder`, `cses`, `codeforces`, `kattis`, `yukicoder`, `dmoj`, `timus`, `poj`, `infoarena`, `aceptaelreto`, `laptrinhonline`, `librarychecker`, `projecteuler`, `qoj`, `ucup`, `uoj`, `usaco`, `aoj`, `loj`, `luogu`, `szkopul`, `boj`, `spoj`, `eolymp`, `ojuz`, `ntucpc`, `nzoi`, …); `local`
   is reserved as a group folder name. The inverse mapping validates the
   site's native grammar. CSES problem native ids match
   `[1-9][0-9]{0,6}(-[a-z][a-z0-9]{0,3})?`: numeric problemset ids or
@@ -258,6 +258,10 @@ native error, never treated as success.
   has key `infoarena-suma`, site location `problems/infoarena/suma` and
   flat location `problems/infoarena-suma`. The 54-byte slug bound keeps
   the key within 64 bytes. No contest identity or bulk selection (sites §8.36).
+  Acepta el Reto natives match `[1-9][0-9]{2,5}` (100–999999);
+  `aceptaelreto:100` has key `aceptaelreto-100`, site location
+  `problems/aceptaelreto/100` and flat location `problems/aceptaelreto-100`.
+  No contest identity or bulk selection (sites §8.37).
   POJ natives match `[1-9][0-9]{3,4}` (1000–99999); `poj:1000` has key
   `poj-1000`, site location `problems/poj/1000` and flat location
   `problems/poj-1000`. No contest identity or bulk selection (sites §8.32).

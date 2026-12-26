@@ -526,6 +526,7 @@ fn saved_page_support_covers_every_registered_site() {
         "timus",
         "poj",
         "infoarena",
+        "aceptaelreto",
         "laptrinhonline",
         "projecteuler",
         "usaco",
@@ -575,6 +576,7 @@ fn saved_page_support_covers_every_registered_site() {
     for site in decisions {
         let native = match site {
             "timus" | "hdu" | "poj" => "1000",
+            "aceptaelreto" => "100",
             "luogu" => "P1",
             "csacademy" => "a.b",
             "hackercup" => "2026.round.a",

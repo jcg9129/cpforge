@@ -21,6 +21,7 @@ use toml_edit::{DocumentMut, Item};
 
 const TIME: &str = "2026-11-23T10:15:00Z";
 
+mod aceptaelreto;
 mod acmp;
 mod aoj;
 mod boj;
@@ -391,6 +392,11 @@ fn replay_first_fetch_and_offline_refetch() {
                 ("dmoj", "half-second"),
                 ("dmoj", "fractional-ms"),
                 ("dmoj", "canonical-bytes"),
+                ("aceptaelreto", "ordinary"),
+                ("aceptaelreto", "canonical-bytes"),
+                ("aceptaelreto", "decimal-comma"),
+                ("aceptaelreto", "time-range"),
+                ("aceptaelreto", "missing-time-small"),
                 ("infoarena", "ordinary"),
                 ("infoarena", "stdio"),
                 ("infoarena", "input-file-only"),

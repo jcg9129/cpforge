@@ -89,10 +89,10 @@ class CountingTests(unittest.TestCase):
         counts = self.read([record(problem, status=302), record(problem, hop=1, status=503),
                             record(problem, hop=1, retry=1), record(problem, status=304)])
         self.assertEqual(counts, {problem.host: 4})
-        self.assertEqual(len({host for p in smoke.PROBLEMS for host in p.wire_hosts}), 33)
+        self.assertEqual(len({host for p in smoke.PROBLEMS for host in p.wire_hosts}), 34)
         self.assertIn("acmicpc.net", {p.host for p in smoke.PROBLEMS})
         self.assertIn("www.spoj.com", {p.host for p in smoke.PROBLEMS})
-        for adapter, host in [("infoarena", "infoarena.ro"), ("ntucpc", "oj.ntucpc.org"), ("nzoi", "train.nzoi.org.nz"), ("poj", "poj.org"), ("laptrinhonline", "laptrinhonline.club"), ("acmp", "acmp.ru"), ("tioj", "tioj.ck.tp.edu.tw"), ("codechef", "www.codechef.com"), ("zerojudge", "zerojudge.tw")]:
+        for adapter, host in [("aceptaelreto", "aceptaelreto.com"), ("infoarena", "infoarena.ro"), ("ntucpc", "oj.ntucpc.org"), ("nzoi", "train.nzoi.org.nz"), ("poj", "poj.org"), ("laptrinhonline", "laptrinhonline.club"), ("acmp", "acmp.ru"), ("tioj", "tioj.ck.tp.edu.tw"), ("codechef", "www.codechef.com"), ("zerojudge", "zerojudge.tw")]:
             problem = next(p for p in smoke.PROBLEMS if p.adapter == adapter)
             self.assertEqual(problem.wire_hosts, (host,))
             self.assertEqual(problem.max_requests, 1)
@@ -104,7 +104,7 @@ class CountingTests(unittest.TestCase):
         self.assertEqual(ojuz.max_requests, 2)
 
     def test_full_corpus_exceeds_bound_and_rotation_counts_all_assets(self):
-        for examples, total in [(1, 44), (2, 46)]:
+        for examples, total in [(1, 45), (2, 47)]:
             lines = []
             for problem in smoke.PROBLEMS:
                 count = 3 + 2 * examples if problem.adapter == "librarychecker" else problem.max_requests

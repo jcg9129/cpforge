@@ -665,3 +665,18 @@ fn infoarena_submit_is_the_problem_page_and_validates_the_slug() {
         assert!(submit_url(&format!("infoarena:{slug}"), None).is_none());
     }
 }
+
+#[test]
+fn aceptaelreto_submit_displays_the_send_form_and_validates_the_native() {
+    for native in ["100", "999999"] {
+        assert_eq!(
+            submit_url(&format!("aceptaelreto:{native}"), None),
+            Some(format!(
+                "https://aceptaelreto.com/problem/send.php?id={native}"
+            ))
+        );
+    }
+    for native in ["99", "0100", "1000000", "1a0"] {
+        assert!(submit_url(&format!("aceptaelreto:{native}"), None).is_none());
+    }
+}

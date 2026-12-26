@@ -1,0 +1,4 @@
+adapter = "aceptaelreto"
+input = "https://aceptaelreto.com/pub/problems/v001/0/st/statements/Spanish/index.html"
+selection = "problem"
+expect = {failure = "unsupported", reason = "url"}

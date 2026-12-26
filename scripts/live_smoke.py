@@ -61,7 +61,7 @@ class Problem:
 
 # Keep the fixed, long-lived problems in this one place: Product (2018) and
 # Weird Algorithm (the first CSES introductory task), Hello World, yukicoder No.1,
-# DMOJ A + B, laptrinhonline tichpxmst (a DMOJ instance), POJ A + B (plain HTTP), Timus A + B, Universal Cup Acrobats, QOJ and UOJ No.1 (sample archives),
+# Acepta el Reto 100 (single Spanish statement), DMOJ A + B, laptrinhonline tichpxmst (a DMOJ instance), POJ A + B (plain HTTP), Timus A + B, Universal Cup Acrobats, QOJ and UOJ No.1 (sample archives),
 # Library Checker A + B (API and bucket), Project Euler problem 1
 # (answer-only, no samples), LibreOJ A + B (read-only POST),
 # USACO stdin/stdout contest problem 1444, AOJ Comparison (description and samples APIs),
@@ -69,7 +69,8 @@ class Problem:
 # Baekjoon A+B, SPOJ Life, the Universe, and Everything, Eolymp No.1,
 # oj.uz APIO 2014 Palindrome (PDF metadata, optional sample ZIP),
 # NTUCPC 1001, TIOJ 1001, NZOI Training 1040, CodeChef FLOW001 (PRACTICE API), and ZeroJudge a001 (JSON API).
-# Rotate over two UTC ISO weeks (thirty-three wire hosts).
+# Rotate over two UTC ISO weeks (thirty-four wire hosts).
+# Keep Luogu before AOJ so reservations stay at 24 and 23 requests.
 PROBLEMS = (
     Problem("atcoder:abc086_a", "https://atcoder.jp/contests/abc086/tasks/abc086_a", "atcoder.jp"),
     Problem("cses:1068", "https://cses.fi/problemset/task/1068", "cses.fi"),
@@ -77,6 +78,7 @@ PROBLEMS = (
     Problem("yukicoder:1", "https://yukicoder.me/problems/no/1", "yukicoder.me"),
     Problem("dmoj:aplusb", "https://dmoj.ca/problem/aplusb", "dmoj.ca"),
     Problem("acmp:1", "https://acmp.ru/index.asp?main=task&id_task=1", "acmp.ru"),
+    Problem("aceptaelreto:100", "https://aceptaelreto.com/problem/statement.php?id=100", "aceptaelreto.com"),
     Problem("infoarena:adunare", "https://infoarena.ro/problema/adunare", "infoarena.ro"),
     Problem("poj:1000", "http://poj.org/problem?id=1000", "poj.org"),
     Problem("nzoi:1040", "https://train.nzoi.org.nz/problems/1040", "train.nzoi.org.nz"),
@@ -88,8 +90,8 @@ PROBLEMS = (
     Problem("projecteuler:1", "https://projecteuler.net/problem=1", "projecteuler.net"),
     Problem("loj:1", "https://loj.ac/p/1", "api.loj.ac"),
     Problem("usaco:1444", "https://usaco.org/index.php?page=viewproblem2&cpid=1444", "usaco.org"),
-    Problem("aoj:ITP1_2_A", "https://onlinejudge.u-aizu.ac.jp/problems/ITP1_2_A", "judgeapi.u-aizu.ac.jp"),
     Problem("luogu:P1001", "https://www.luogu.com.cn/problem/P1001", "www.luogu.com.cn"),
+    Problem("aoj:ITP1_2_A", "https://onlinejudge.u-aizu.ac.jp/problems/ITP1_2_A", "judgeapi.u-aizu.ac.jp"),
     Problem("szkopul:Yb04CMWb5dkJbro4Hhmexx_E", "https://szkopul.edu.pl/problemset/problem/Yb04CMWb5dkJbro4Hhmexx_E/site/?key=statement", "szkopul.edu.pl"),
     Problem("spoj:TEST", "https://www.spoj.com/problems/TEST/", "www.spoj.com"),
     Problem("boj:1000", "https://acmicpc.net/problem/1000", "acmicpc.net"),

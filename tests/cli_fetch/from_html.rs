@@ -13,6 +13,7 @@ const SUPPORTED: &[(&str, &str)] = &[
     ("timus", "ordinary"),
     ("poj", "ordinary"),
     ("infoarena", "ordinary"),
+    ("aceptaelreto", "ordinary"),
     ("projecteuler", "ordinary"),
     ("usaco", "ordinary"),
     ("luogu", "ordinary"),

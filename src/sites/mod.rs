@@ -5,6 +5,7 @@
 //! or selecting samples. A missing sample is an adapter pairing decision; an
 //! existing empty sample is a successful zero-byte result.
 
+pub mod aceptaelreto;
 pub mod acmp;
 mod adapter;
 pub mod aoj;

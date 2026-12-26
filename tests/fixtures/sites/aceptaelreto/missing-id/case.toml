@@ -1,0 +1,4 @@
+adapter = "aceptaelreto"
+input = "https://aceptaelreto.com/problem/statement.php?potw=1"
+selection = "problem"
+expect = {failure = "unsupported", reason = "url"}
