@@ -610,3 +610,10 @@ fn poj_declares_the_only_plain_http_host_and_two_second_spacing() {
     assert_eq!(Host::Poj.spacing_ms(), 2000);
     assert_eq!(Host::Timus.scheme(), "https");
 }
+
+#[test]
+fn informatics_obeys_ten_second_robots_crawl_delay() {
+    assert_eq!(Host::Informatics.name(), "informatics.msk.ru");
+    assert_eq!(Host::Informatics.scheme(), "https");
+    assert_eq!(Host::Informatics.spacing_ms(), 10_000);
+}

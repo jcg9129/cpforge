@@ -492,6 +492,12 @@ fn human_paths_and_submit_urls_follow_the_problem_identity_and_canonical_url() {
             None,
             Some("https://acmp.ru/index.asp?main=send&id_task=42"),
         ),
+        (
+            "informatics:1",
+            "informatics-1",
+            None,
+            Some("https://informatics.msk.ru/mod/statements/view.php?chapterid=1"),
+        ),
         ("local:p", "p", None, None),
     ] {
         let f = Fixture::new("sources=['main.cpp']\n");

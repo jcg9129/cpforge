@@ -22,6 +22,8 @@ mod file_io;
 mod from_html;
 #[path = "cli_fetch/infoarena.rs"]
 mod infoarena;
+#[path = "cli_fetch/informatics.rs"]
+mod informatics;
 #[path = "cli_fetch/librarychecker.rs"]
 mod librarychecker;
 #[path = "cli_fetch/loj.rs"]
