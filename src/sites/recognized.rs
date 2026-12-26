@@ -1182,6 +1182,12 @@ mod tests {
                 vec!["a".repeat(21), "A".into(), "a-b".into(), "a_b".into()],
             ),
             (
+                "mcpt",
+                "0".into(),
+                "z".repeat(32),
+                vec!["a".repeat(33), "A".into(), "a-b".into(), "a_b".into()],
+            ),
+            (
                 "laptrinhonline",
                 "0".into(),
                 "z".repeat(20),
@@ -1281,6 +1287,7 @@ mod tests {
                                 | "aceptaelreto"
                                 | "jutge"
                                 | "laptrinhonline"
+                                | "mcpt"
                                 | "husc"
                         )
                 );

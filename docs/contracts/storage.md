@@ -179,7 +179,7 @@ native error, never treated as success.
   | `flat` | `problems/<key>/`, `contests/<key>/` | `problems/<key>/`, `contests/<key>/` |
   | `site` | `problems/local/<name>/`, `contests/local/<name>/` | `problems/<site>/<native>/`, `contests/<site>/<native>/` |
 
-  `<site>` is the exact known site token (`atcoder`, `cses`, `codeforces`, `kattis`, `yukicoder`, `dmoj`, `timus`, `poj`, `hackerrank`, `hackerearth`, `algotester`, `ecnu`, `infoarena`, `dotcpp`, `koistudy`, `aceptaelreto`, `jutge`, `laptrinhonline`, `husc`, `librarychecker`, `projecteuler`, `qoj`, `ucup`, `uoj`, `usaco`, `aoj`, `loj`, `luogu`, `quera`, `szkopul`, `boj`, `spoj`, `eolymp`, `ojuz`, `ntucpc`, `nthu`, `nzoi`, `toph`, …); `local`
+  `<site>` is the exact known site token (`atcoder`, `cses`, `codeforces`, `kattis`, `yukicoder`, `dmoj`, `timus`, `poj`, `hackerrank`, `hackerearth`, `algotester`, `ecnu`, `infoarena`, `dotcpp`, `koistudy`, `aceptaelreto`, `jutge`, `laptrinhonline`, `mcpt`, `husc`, `librarychecker`, `projecteuler`, `qoj`, `ucup`, `uoj`, `usaco`, `aoj`, `loj`, `luogu`, `quera`, `szkopul`, `boj`, `spoj`, `eolymp`, `ojuz`, `ntucpc`, `nthu`, `nzoi`, `toph`, …); `local`
   is reserved as a group folder name. The inverse mapping validates the
   site's native grammar. CSES problem native ids match
   `[1-9][0-9]{0,6}(-[a-z][a-z0-9]{0,3})?`: numeric problemset ids or
@@ -196,6 +196,9 @@ native error, never treated as success.
   contest identities. laptrinhonline problem natives match the same
   `[a-z0-9]{1,20}`; `laptrinhonline:sum1` has key `laptrinhonline-sum1` and site
   location `problems/laptrinhonline/sum1`. It has no contest identities.
+  MCPT problem natives match `[a-z0-9]{1,32}` exactly: `mcpt:<code>` has key
+  `mcpt-<code>` (at most 37 bytes), site location `problems/mcpt/<code>` and
+  flat location `problems/mcpt-<code>`. It has no contest identities.
   HUSC uses the same `[a-z0-9]{1,20}` native grammar: `husc:free002` has key
   `husc-free002`, site location `problems/husc/free002` and flat location
   `problems/husc-free002`. It has no contest identities.

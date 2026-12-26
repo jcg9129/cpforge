@@ -42,6 +42,7 @@ mod laptrinhonline;
 mod librarychecker;
 mod loj;
 mod luogu;
+mod mcpt;
 mod nthu;
 mod ntucpc;
 mod nzoi;
@@ -446,6 +447,7 @@ fn replay_first_fetch_and_offline_refetch() {
                 ("infoarena", "no-example"),
                 ("infoarena", "bad-time"),
                 ("laptrinhonline", "ordinary"),
+                ("mcpt", "comments"),
                 ("husc", "ordinary"),
                 ("husc", "unnumbered"),
                 ("husc", "canonical-bytes"),

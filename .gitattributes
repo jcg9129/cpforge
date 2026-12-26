@@ -88,3 +88,6 @@ tests/fixtures/sites/jutge/** -text
 # HackerRank embedded data and expected samples preserve exact UTF-8 bytes.
 tests/fixtures/sites/hackerrank/** -text
 tests/fixtures/sites/toph/** -text
+
+# MCPT synthetic edge fixtures preserve their exact UTF-8 bytes.
+tests/fixtures/sites/mcpt/** -text

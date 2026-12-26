@@ -37,6 +37,7 @@ pub enum Host {
     Aceptaelreto,
     Jutge,
     Laptrinhonline,
+    Mcpt,
     Husc,
     Acmp,
     Usaco,
@@ -92,6 +93,7 @@ impl Host {
             Self::Jutge => "jutge.org",
             Self::Aceptaelreto => "aceptaelreto.com",
             Self::Laptrinhonline => "laptrinhonline.club",
+            Self::Mcpt => "mcpt.ca",
             Self::Husc => "coder.husc.edu.vn",
             Self::Timus => "acm.timus.ru",
             Self::Acmp => "acmp.ru",
@@ -165,6 +167,7 @@ impl Host {
             | Self::Algotester
             | Self::Husc
             | Self::Laptrinhonline
+            | Self::Mcpt
             | Self::Timus
             | Self::Yukicoder
             | Self::AojDescriptions

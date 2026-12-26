@@ -1,0 +1,4 @@
+adapter = "mcpt"
+input = "https://mcpt.ca/contest/winter/ranking/"
+selection = "problem"
+expect = {failure = "unsupported", reason = "contest_no_parser"}

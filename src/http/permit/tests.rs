@@ -59,6 +59,9 @@ fn constants_and_host_spacing_are_unscaled() {
     assert_eq!(Host::Timus.spacing_ms(), 2000);
     assert_eq!(Host::Dmoj.name(), "dmoj.ca");
     assert_eq!(Host::Dmoj.spacing_ms(), 2000);
+    assert_eq!(Host::Mcpt.name(), "mcpt.ca");
+    assert_eq!(Host::Mcpt.scheme(), "https");
+    assert_eq!(Host::Mcpt.spacing_ms(), 2000);
     assert_eq!(Host::Yukicoder.name(), "yukicoder.me");
     assert_eq!(Host::Yukicoder.spacing_ms(), 2000);
     assert_eq!(Host::AojDescriptions.name(), "judgeapi.u-aizu.ac.jp");
@@ -594,6 +597,7 @@ fn c34_courtesy_uses_separate_two_second_hosts() {
     for (host, name) in [
         (Host::Acmp, "acmp.ru"),
         (Host::Laptrinhonline, "laptrinhonline.club"),
+        (Host::Mcpt, "mcpt.ca"),
         (Host::Husc, "coder.husc.edu.vn"),
         (Host::Jutge, "jutge.org"),
         (Host::Algotester, "algotester.com"),

@@ -1,0 +1,4 @@
+adapter = "mcpt"
+input = "https://mcpt.ca/contest"
+selection = "problem"
+expect = {failure = "unsupported", reason = "url"}

@@ -1,0 +1,4 @@
+adapter = "mcpt"
+input = "https://mcpt.ca/problem/a_b"
+selection = "problem"
+expect = {failure = "unsupported", reason = "url"}

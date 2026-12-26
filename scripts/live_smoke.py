@@ -71,6 +71,7 @@ class Problem:
 # NTHUOJ 15115, NTUCPC 1001, TIOJ 1001, NZOI Training 1040, CodeChef FLOW001 (PRACTICE API), and ZeroJudge a001 (JSON API).
 # Algotester 40500 (English archive page), Informatics 1 (public JSON API).
 # Jutge P10047 (classic pandoc statement, English translation).
+# MCPT is intentionally excluded: mcpt.ca robots.txt asks AI crawlers not to fetch.
 # Rotate over three UTC ISO weeks (forty-four wire hosts).
 # Three groups keep every reservation within the 24-request ceiling.
 PROBLEMS = (

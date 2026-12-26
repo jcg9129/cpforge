@@ -76,6 +76,13 @@ def completed(doc, code=0):
 
 
 class CountingTests(unittest.TestCase):
+    def test_mcpt_is_excluded_from_unattended_smoke(self):
+        self.assertNotIn("mcpt", {p.adapter for p in smoke.PROBLEMS})
+        self.assertNotIn("mcpt.ca", {host for p in smoke.PROBLEMS for host in p.wire_hosts})
+        for week in (1, 2, 3):
+            self.assertNotIn("mcpt", {p.adapter for p in smoke.select_problems(week=week)})
+            self.assertLessEqual(sum(p.max_requests for p in smoke.select_problems(week=week)), 24)
+
     def read(self, lines):
         with tempfile.TemporaryDirectory(prefix="cpf-smoke-test-") as temporary:
             path = Path(temporary) / "wire.jsonl"

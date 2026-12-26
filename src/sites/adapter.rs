@@ -95,7 +95,10 @@ pub fn resolve(input: &str) -> Result<Resolved, Failure> {
         url.host_str(),
         Some("laptrinhonline.club" | "www.laptrinhonline.club")
     ) {
-        return dmoj::resolve_laptrinhonline(&url);
+        return dmoj::resolve_fork(&url, "laptrinhonline", "laptrinhonline.club");
+    }
+    if matches!(url.host_str(), Some("mcpt.ca" | "www.mcpt.ca")) {
+        return dmoj::resolve_fork(&url, "mcpt", "mcpt.ca");
     }
     if url.host_str() == Some("coder.husc.edu.vn") {
         return husc::resolve(&url);
@@ -471,6 +474,7 @@ impl Page<'_> {
             Self::Problem(p) if p.identity.site().as_str() == "laptrinhonline" => {
                 Host::Laptrinhonline
             }
+            Self::Problem(p) if p.identity.site().as_str() == "mcpt" => Host::Mcpt,
             Self::Problem(p) if p.identity.site().as_str() == "timus" => Host::Timus,
             Self::Problem(p) if p.identity.site().as_str() == "algotester" => Host::Algotester,
             Self::Problem(p) if p.identity.site().as_str() == "poj" => Host::Poj,
@@ -634,8 +638,8 @@ impl Page<'_> {
         if self.host() == Host::Dmoj {
             return dmoj::recognize(doc, dmoj::Instance::DmojCa);
         }
-        if self.host() == Host::Laptrinhonline {
-            return dmoj::recognize(doc, dmoj::Instance::Laptrinhonline);
+        if matches!(self.host(), Host::Laptrinhonline | Host::Mcpt) {
+            return dmoj::recognize(doc, dmoj::Instance::Fork);
         }
         if self.host() == Host::Kattis {
             return kattis::recognize(doc);
@@ -758,7 +762,10 @@ impl Policy for Page<'_> {
             projecteuler::markers::LOGIN_PATH
         } else if self.host() == Host::Timus {
             timus::markers::LOGIN_PATH
-        } else if matches!(self.host(), Host::Dmoj | Host::Laptrinhonline | Host::Husc) {
+        } else if matches!(
+            self.host(),
+            Host::Dmoj | Host::Laptrinhonline | Host::Mcpt | Host::Husc
+        ) {
             dmoj::markers::LOGIN_PATH
         } else {
             "/login"
@@ -851,9 +858,9 @@ pub fn supports_from_html(reference: &ProblemRef) -> Result<(), Failure> {
     }
     match reference.identity.site().as_str() {
         "atcoder" | "cses" | "codeforces" | "kattis" | "yukicoder" | "dmoj" | "laptrinhonline"
-        | "koistudy" | "husc" | "jutge" | "timus" | "poj" | "ecnu" | "dotcpp" | "infoarena"
-        | "aceptaelreto" | "projecteuler" | "usaco" | "quera" | "luogu" | "boj" | "spoj"
-        | "tioj" | "ntucpc" | "nthu" | "acmp" | "nzoi" | "algotester" | "hackerearth"
+        | "mcpt" | "koistudy" | "husc" | "jutge" | "timus" | "poj" | "ecnu" | "dotcpp"
+        | "infoarena" | "aceptaelreto" | "projecteuler" | "usaco" | "quera" | "luogu" | "boj"
+        | "spoj" | "tioj" | "ntucpc" | "nthu" | "acmp" | "nzoi" | "algotester" | "hackerearth"
         | "hackerrank" | "toph" => Ok(()),
         _ => Err(fail("unsupported", "from_html")),
     }
@@ -862,6 +869,22 @@ pub fn supports_from_html(reference: &ProblemRef) -> Result<(), Failure> {
 /// The adapter's decoded page cap (sites §3.3).
 pub fn saved_page_cap(reference: &ProblemRef) -> usize {
     Page::Problem(reference).body_limits().1
+}
+
+// Inspect the written authority before WHATWG URL parsing can turn the path in
+// `https:///problem/code` into a host. MCPT advertises this malformed URL in
+// both canonical and Open Graph metadata; it supplies no identity evidence.
+fn empty_advertised_host(value: &str) -> bool {
+    value
+        .trim()
+        .split_once("://")
+        .is_some_and(|(scheme, rest)| {
+            matches!(scheme.to_ascii_lowercase().as_str(), "http" | "https")
+                && rest
+                    .split(['/', '?', '#', '\\'])
+                    .next()
+                    .is_none_or(str::is_empty)
+        })
 }
 
 /// A saved document has no redirect response. Check its advertised identity
@@ -875,6 +898,7 @@ pub(crate) fn saved_identity(doc: &Document, url: &str) -> Result<(), Failure> {
             }))
         .then(|| e.attr("href"))
         .flatten()
+        .filter(|value| !empty_advertised_host(value))
     });
     let advertised = canonical.or_else(|| {
         doc.elements().find_map(|e| {
@@ -883,6 +907,7 @@ pub(crate) fn saved_identity(doc: &Document, url: &str) -> Result<(), Failure> {
                     .is_some_and(|p| p.eq_ignore_ascii_case("og:url")))
             .then(|| e.attr("content"))
             .flatten()
+            .filter(|value| !empty_advertised_host(value))
         })
     });
     if let Some(target) = advertised.and_then(|value| Url::parse(value.trim()).ok()) {
@@ -954,7 +979,7 @@ pub async fn fetch_problem(
         yukicoder::parse(&doc, reference)?
     } else if matches!(
         reference.identity.site().as_str(),
-        "dmoj" | "laptrinhonline"
+        "dmoj" | "laptrinhonline" | "mcpt"
     ) {
         dmoj::parse(
             &doc,

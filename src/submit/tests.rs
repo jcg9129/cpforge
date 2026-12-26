@@ -852,3 +852,23 @@ fn toph_submit_displays_the_canonical_problem_url() {
         assert!(submit_url(identity, None).is_none());
     }
 }
+
+#[test]
+fn mcpt_submit_urls_validate_exact_code_grammar() {
+    for code in ["0".to_owned(), "sum1".to_owned(), "z".repeat(32)] {
+        assert_eq!(
+            submit_url(&format!("mcpt:{code}"), None),
+            Some(format!("https://mcpt.ca/problem/{code}/submit"))
+        );
+    }
+    for native in [
+        "".to_owned(),
+        "Upper".to_owned(),
+        "a-b".to_owned(),
+        "a_b".to_owned(),
+        "é".to_owned(),
+        "a".repeat(33),
+    ] {
+        assert_eq!(submit_url(&format!("mcpt:{native}"), None), None);
+    }
+}

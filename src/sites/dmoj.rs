@@ -1,5 +1,5 @@
 //! Public dmoj.ca statements following DMOJ's open-source problem templates.
-//! The parser is shared with laptrinhonline.club through an instance profile.
+//! The fork profile is shared by laptrinhonline.club and mcpt.ca.
 use super::{
     Document,
     adapter::{
@@ -16,12 +16,12 @@ use reqwest::Url;
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum Instance {
     DmojCa,
-    Laptrinhonline,
+    Fork,
 }
 impl Instance {
     pub(crate) fn of(site: &str) -> Self {
-        if site == "laptrinhonline" {
-            Self::Laptrinhonline
+        if matches!(site, "laptrinhonline" | "mcpt") {
+            Self::Fork
         } else {
             Self::DmojCa
         }
@@ -99,7 +99,7 @@ fn limit<'a>(doc: &'a Document, name: &str) -> Result<Element<'a>, Failure> {
     one_descendant(entry, markers::VALUE)
 }
 
-/// laptrinhonline.club comments reuse `content-description`, so the statement
+/// Fork comments reuse `content-description`, so the statement
 /// is the one such `div` that is a direct child of `div#content-left`.
 fn statement(doc: &Document, instance: Instance) -> Result<Element<'_>, Failure> {
     if instance == Instance::DmojCa {
@@ -119,16 +119,16 @@ fn statement(doc: &Document, instance: Instance) -> Result<Element<'_>, Failure>
 }
 
 /// Only `/problem/<code>` resolves; contests have no labels and no parser.
-pub(crate) fn resolve_laptrinhonline(url: &Url) -> Result<Resolved, Failure> {
+pub(crate) fn resolve_fork(url: &Url, site: &str, host: &str) -> Result<Resolved, Failure> {
     let path = url.path().strip_suffix('/').unwrap_or(url.path());
     let parts: Vec<_> = path.split('/').collect();
     match parts.as_slice() {
         ["", "problem", code] => {
-            let identity = RemoteIdentity::parse(&format!("laptrinhonline:{code}"))
+            let identity = RemoteIdentity::parse(&format!("{site}:{code}"))
                 .map_err(|_| fail("unsupported", "url"))?;
             Ok(Resolved::Problem(ProblemRef {
                 identity,
-                url: format!("https://laptrinhonline.club/problem/{code}"),
+                url: format!("https://{host}/problem/{code}"),
                 contest: None,
             }))
         }
@@ -456,6 +456,10 @@ mod tests {
         assert!(listed(&fold("Dữ liệu vào"), markers::INPUT_LABELS));
         assert!(listed(&fold("OUTPUT"), markers::OUTPUT_LABELS));
         assert!(!listed(&fold("outputs"), markers::OUTPUT_LABELS));
+    }
+
+    fn resolve_laptrinhonline(url: &Url) -> Result<Resolved, Failure> {
+        resolve_fork(url, "laptrinhonline", "laptrinhonline.club")
     }
 
     #[test]

@@ -535,6 +535,7 @@ fn saved_page_support_covers_every_registered_site() {
         "aceptaelreto",
         "jutge",
         "laptrinhonline",
+        "mcpt",
         "husc",
         "projecteuler",
         "usaco",
@@ -654,5 +655,75 @@ fn quera_recognized_forms_and_rejected_paths() {
     ] {
         let error = super::resolve(&format!("https://quera.org{path}")).unwrap_err();
         assert_eq!((error.class, error.reason), ("unsupported", reason));
+    }
+}
+
+#[test]
+fn mcpt_resolves_aliases_and_exact_code_bounds() {
+    use super::{Resolved, resolve};
+    for code in ["0".to_owned(), "09abc".to_owned(), "z".repeat(32)] {
+        for origin in [
+            "http://mcpt.ca",
+            "https://mcpt.ca",
+            "http://www.mcpt.ca",
+            "https://www.mcpt.ca",
+        ] {
+            let Resolved::Problem(reference) =
+                resolve(&format!("{origin}/problem/{code}/?x=1#y")).unwrap()
+            else {
+                panic!("expected a problem");
+            };
+            assert_eq!(reference.identity.to_string(), format!("mcpt:{code}"));
+            assert_eq!(
+                reference.identity.directory().as_str(),
+                format!("mcpt-{code}")
+            );
+            assert_eq!(reference.url, format!("https://mcpt.ca/problem/{code}"));
+            assert!(reference.contest.is_none());
+        }
+    }
+}
+
+#[test]
+fn saved_mcpt_identity_ignores_empty_hosts_but_checks_valid_advertisements() {
+    use super::adapter::saved_identity;
+    for (metadata, mismatch) in [
+        ("<link rel=canonical href='https:///problem/sum1'>", false),
+        (
+            "<meta property='og:url' content='https:///problem/sum1'>",
+            false,
+        ),
+        (
+            "<link rel=canonical href='https:///problem/sum1'><meta property='og:url' content='https:///problem/sum1'>",
+            false,
+        ),
+        (
+            "<link rel=canonical href='https:///problem/sum1'><meta property='og:url' content='https://mcpt.ca/problem/sum1'>",
+            false,
+        ),
+        (
+            "<link rel=canonical href='https:///problem/sum1'><meta property='og:url' content='https://mcpt.ca/problem/other'>",
+            true,
+        ),
+        (
+            "<link rel=canonical href='https://mcpt.ca/problem/other'>",
+            true,
+        ),
+        (
+            "<link rel=canonical href='https://mcpt.ca/problem/sum1'><meta property='og:url' content='https://mcpt.ca/problem/other'>",
+            false,
+        ),
+    ] {
+        let doc = Document::parse(metadata.as_bytes(), None).unwrap();
+        let result = saved_identity(&doc, "https://mcpt.ca/problem/sum1");
+        if mismatch {
+            let failure = result.unwrap_err();
+            assert_eq!(
+                (failure.class, failure.reason),
+                ("unrecognized", "redirect")
+            );
+        } else {
+            result.unwrap();
+        }
     }
 }

@@ -10,6 +10,7 @@ const SUPPORTED: &[(&str, &str)] = &[
     ("yukicoder", "ordinary"),
     ("dmoj", "ordinary"),
     ("laptrinhonline", "ordinary"),
+    ("mcpt", "empty-host-canonical"),
     ("husc", "ordinary"),
     ("timus", "ordinary"),
     ("poj", "ordinary"),
@@ -451,4 +452,42 @@ fn unreadable_saved_file_is_usage_before_workspace_writes() {
         no_http_state(&f);
     }
     fs::set_permissions(f.path("saved.html"), fs::Permissions::from_mode(0o600)).unwrap();
+}
+
+#[test]
+fn mcpt_empty_host_canonical_is_absent_and_valid_mismatch_still_fails() {
+    let (_, bytes) = fixture("mcpt", "empty-host-canonical");
+    let page = String::from_utf8(bytes).unwrap();
+    for (advertised, fails) in [
+        ("https:///problem/sum1", false),
+        ("https://mcpt.ca/problem/sum1", false),
+        ("https://mcpt.ca/problem/other", true),
+    ] {
+        let f = Fixture::new();
+        let bytes = page.replace("https:///problem/sum1", advertised);
+        f.write("saved.html", &bytes);
+        let report = f.json(
+            &[
+                "fetch",
+                "https://mcpt.ca/problem/sum1",
+                "--from-html",
+                "saved.html",
+                "--json",
+            ],
+            if fails { 12 } else { 0 },
+        );
+        file_provenance(&report, bytes.as_bytes());
+        if fails {
+            assert_eq!(report["problems"][0]["failure"]["class"], "unrecognized");
+            assert_eq!(report["problems"][0]["failure"]["reason"], "redirect");
+            assert!(!f.path("problems/mcpt-sum1").exists());
+        } else {
+            assert_eq!(report["problems"][0]["outcome"], "committed");
+            assert_eq!(
+                fs::read(f.path("problems/mcpt-sum1/tests/sample-1.ans")).unwrap(),
+                b"13\n"
+            );
+        }
+        no_http_state(&f);
+    }
 }
