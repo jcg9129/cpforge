@@ -79,6 +79,7 @@ PROBLEMS = (
     Problem("dmoj:aplusb", "https://dmoj.ca/problem/aplusb", "dmoj.ca"),
     Problem("acmp:1", "https://acmp.ru/index.asp?main=task&id_task=1", "acmp.ru"),
     Problem("aceptaelreto:100", "https://aceptaelreto.com/problem/statement.php?id=100", "aceptaelreto.com"),
+    Problem("ecnu:1", "https://acm.ecnu.edu.cn/problem/1/", "acm.ecnu.edu.cn"),
     Problem("infoarena:adunare", "https://infoarena.ro/problema/adunare", "infoarena.ro"),
     Problem("poj:1000", "http://poj.org/problem?id=1000", "poj.org"),
     Problem("nzoi:1040", "https://train.nzoi.org.nz/problems/1040", "train.nzoi.org.nz"),

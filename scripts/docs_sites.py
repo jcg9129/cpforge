@@ -39,7 +39,7 @@ def table():
             recognised.append(site)
             continue
         problem = examples['problem'].replace('|', '%7C')
-        note = ' (fetched over plain HTTP)' if site == 'poj' else ''
+        note = {'poj': ' (fetched over plain HTTP)', 'ecnu': ' (EOJ)'}.get(site, '')
         contest = '`' + examples['contest'] + '`' if 'contest' in examples else 'No contest parser'
         lines.append(f'| `{site}` | `{problem}`{note} | {contest} |')
     lines += ['', 'Recognised identities without a page parser: ' + ', '.join(f'`{site}`' for site in recognised) + '.',

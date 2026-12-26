@@ -636,6 +636,10 @@ fn submit_url(identity: &str, url: Option<&str>) -> Option<String> {
             "https://aceptaelreto.com/problem/send.php?id={task}"
         ));
     }
+    if site == "ecnu" {
+        crate::names::RemoteIdentity::parse(identity).ok()?;
+        return Some(format!("https://acm.ecnu.edu.cn/problem/{task}/submit/"));
+    }
     if site == "infoarena" {
         crate::names::RemoteIdentity::parse(identity).ok()?;
         return Some(format!("https://infoarena.ro/problema/{task}"));

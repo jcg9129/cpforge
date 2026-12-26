@@ -32,6 +32,9 @@ fn constants_and_host_spacing_are_unscaled() {
     assert_eq!(Host::Aceptaelreto.name(), "aceptaelreto.com");
     assert_eq!(Host::Aceptaelreto.scheme(), "https");
     assert_eq!(Host::Aceptaelreto.spacing_ms(), 2000);
+    assert_eq!(Host::Ecnu.name(), "acm.ecnu.edu.cn");
+    assert_eq!(Host::Ecnu.scheme(), "https");
+    assert_eq!(Host::Ecnu.spacing_ms(), 2000);
     assert_eq!(Host::Infoarena.name(), "infoarena.ro");
     assert_eq!(Host::Infoarena.scheme(), "https");
     assert_eq!(Host::Infoarena.spacing_ms(), 2000);

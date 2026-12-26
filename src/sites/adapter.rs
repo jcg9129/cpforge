@@ -1,6 +1,6 @@
 //! Adapter results and the shared cached-dispatcher entry points.
 use super::{
-    Document, ParseFailure, aceptaelreto, atcoder, boj, codeforces, cses, dmoj, dom::Element,
+    Document, ParseFailure, aceptaelreto, atcoder, boj, codeforces, cses, dmoj, dom::Element, ecnu,
     infoarena, kattis, luogu, nzoi, poj, projecteuler, qoj, spoj, szkopul, timus, ucup, uoj, usaco,
     yukicoder,
 };
@@ -65,6 +65,9 @@ pub fn resolve(input: &str) -> Result<Resolved, Failure> {
         Some("aceptaelreto.com" | "www.aceptaelreto.com")
     ) {
         return aceptaelreto::resolve(&url);
+    }
+    if url.host_str() == Some("acm.ecnu.edu.cn") {
+        return ecnu::resolve(&url);
     }
     if matches!(url.host_str(), Some("infoarena.ro" | "www.infoarena.ro")) {
         return infoarena::resolve(&url);
@@ -436,6 +439,7 @@ impl Page<'_> {
             Self::Problem(p) if p.identity.site().as_str() == "timus" => Host::Timus,
             Self::Problem(p) if p.identity.site().as_str() == "poj" => Host::Poj,
             Self::Problem(p) if p.identity.site().as_str() == "infoarena" => Host::Infoarena,
+            Self::Problem(p) if p.identity.site().as_str() == "ecnu" => Host::Ecnu,
             Self::Problem(p) if p.identity.site().as_str() == "aceptaelreto" => Host::Aceptaelreto,
             Self::Problem(p) if p.identity.site().as_str() == "acmp" => Host::Acmp,
             Self::Problem(p) if p.identity.site().as_str() == "projecteuler" => Host::ProjectEuler,
@@ -484,6 +488,9 @@ impl Page<'_> {
             return yukicoder::recognize(doc, number);
         }
         if let Self::Problem(p) = self {
+            if self.host() == Host::Ecnu {
+                return ecnu::recognize(doc, p);
+            }
             if self.host() == Host::Acmp {
                 return super::acmp::recognize(doc, p);
             }
@@ -587,6 +594,8 @@ impl Policy for Page<'_> {
             super::tioj::markers::LOGIN_PATH
         } else if self.host() == Host::Aceptaelreto {
             aceptaelreto::markers::LOGIN_PATH
+        } else if self.host() == Host::Ecnu {
+            "/login/"
         } else if self.host() == Host::Infoarena {
             infoarena::markers::LOGIN_PATH
         } else if self.host() == Host::Nzoi {
@@ -687,8 +696,8 @@ pub fn supports_from_html(reference: &ProblemRef) -> Result<(), Failure> {
     }
     match reference.identity.site().as_str() {
         "atcoder" | "cses" | "codeforces" | "kattis" | "yukicoder" | "dmoj" | "laptrinhonline"
-        | "timus" | "poj" | "infoarena" | "aceptaelreto" | "projecteuler" | "usaco" | "luogu"
-        | "boj" | "spoj" | "tioj" | "ntucpc" | "acmp" | "nzoi" => Ok(()),
+        | "timus" | "poj" | "ecnu" | "infoarena" | "aceptaelreto" | "projecteuler" | "usaco"
+        | "luogu" | "boj" | "spoj" | "tioj" | "ntucpc" | "acmp" | "nzoi" => Ok(()),
         _ => Err(fail("unsupported", "from_html")),
     }
 }
@@ -800,6 +809,8 @@ pub async fn fetch_problem(
         super::acmp::parse(&doc, reference)?
     } else if reference.identity.site().as_str() == "aceptaelreto" {
         aceptaelreto::parse(&doc, reference)?
+    } else if reference.identity.site().as_str() == "ecnu" {
+        ecnu::parse(&doc, reference)?
     } else if reference.identity.site().as_str() == "infoarena" {
         infoarena::parse(&doc, reference)?
     } else if reference.identity.site().as_str() == "poj" {

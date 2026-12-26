@@ -356,6 +356,7 @@ mod tests {
                     | "acmp"
                     | "poj"
                     | "infoarena"
+                    | "ecnu"
                     | "aceptaelreto"
             )
         );
@@ -511,6 +512,12 @@ mod tests {
                 "/problema/nave_interdimensionale",
                 "infoarena:nave_interdimensionale",
                 "https://infoarena.ro/problema/nave_interdimensionale",
+            ),
+            (
+                &["acm.ecnu.edu.cn"],
+                "/problem/1",
+                "ecnu:1",
+                "https://acm.ecnu.edu.cn/problem/1/",
             ),
             (
                 &["poj.org", "www.poj.org"],
@@ -704,6 +711,8 @@ mod tests {
             "https://acm.hdu.edu.cn/contest/problems?pid=1",
             "https://aceptaelreto.com/problem/volumes.php?vol=1",
             "https://aceptaelreto.com/problem/categories.php?cat=1",
+            "https://acm.ecnu.edu.cn/contest/1/",
+            "https://acm.ecnu.edu.cn/contest/1/problem/A/",
             "https://infoarena.ro/concursuri",
             "https://infoarena.ro/runda/olimpiada",
             "https://poj.org/showcontest?contest_id=1",
@@ -757,6 +766,12 @@ mod tests {
             "https://aceptaelreto.com/problem/statement.php",
             "https://aceptaelreto.com/problem/statement.php?id=0100",
             "https://aceptaelreto.com/pub/problems/v01/00/st/statements/Spanish/index.html",
+            "https://acm.ecnu.edu.cn/problem/list/",
+            "https://acm.ecnu.edu.cn/problem/sum/",
+            "https://acm.ecnu.edu.cn/problem/0/",
+            "https://acm.ecnu.edu.cn/problem/01/",
+            "https://acm.ecnu.edu.cn/problem/1000000/",
+            "https://www.acm.ecnu.edu.cn/problem/1/",
             "https://infoarena.ro/arhiva",
             "https://infoarena.ro/problema/_suma",
             "https://infoarena.ro/problema/Suma",
@@ -974,6 +989,12 @@ mod tests {
                 vec!["a".repeat(55), "_a".into(), "A".into(), "a.b".into()],
             ),
             (
+                "ecnu",
+                "1".into(),
+                "999999".into(),
+                vec!["0".into(), "01".into(), "1000000".into(), "list".into()],
+            ),
+            (
                 "poj",
                 "1000".into(),
                 "99999".into(),
@@ -1061,6 +1082,7 @@ mod tests {
                             | "acmp"
                             | "poj"
                             | "infoarena"
+                            | "ecnu"
                             | "aceptaelreto"
                             | "laptrinhonline"
                     )

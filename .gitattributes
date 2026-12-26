@@ -60,5 +60,7 @@ tests/fixtures/sites/nzoi/** -text
 
 # infoarena synthetic fixtures keep LF line endings.
 tests/fixtures/sites/infoarena/** -text
+# EOJ synthetic HTML and expected sample bytes keep LF line endings.
+tests/fixtures/sites/ecnu/** -text
 # Acepta el Reto synthetic fixtures preserve significant sample spaces and LF.
 tests/fixtures/sites/aceptaelreto/** -text

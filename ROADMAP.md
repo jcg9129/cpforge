@@ -57,6 +57,7 @@ Also implemented:
   DMOJ (`dmoj.ca` problem HTML, synthetic fixture coverage),
   laptrinhonline.club (a DMOJ instance; free-text sample labels; synthetic fixtures),
   infoarena (`infoarena.ro/problema/<slug>`, wiki HTML and file-I/O names; synthetic fixtures),
+  EOJ (`acm.ecnu.edu.cn/problem/<n>/`, token `ecnu`; synthetic HTML fixtures),
   Acepta el Reto (`aceptaelreto.com/problem/statement.php?id=<n>`, Spanish one-page HTML; synthetic fixtures),
   Timus (`acm.timus.ru` archive problems), POJ (`poj.org`, plain HTTP; synthetic fixtures),
   acmp (`acmp.ru` numbered problems; strict Windows-1251 HTML and table samples),

@@ -1,0 +1,12 @@
+adapter = "ecnu"
+input = "https://acm.ecnu.edu.cn/problem/1/"
+selection = "problem"
+expect = {failure = "unrecognized", reason = "redirect"}
+
+[[exchange]]
+url = "https://acm.ecnu.edu.cn/problem/1/"
+conditional = false
+status = 302
+headers = [["Content-Type", "text/html; charset=utf-8"], ["Location", "/problem/2/"]]
+body = "body-0.html"
+body_encoding = "identity"

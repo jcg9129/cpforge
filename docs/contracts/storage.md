@@ -179,7 +179,7 @@ native error, never treated as success.
   | `flat` | `problems/<key>/`, `contests/<key>/` | `problems/<key>/`, `contests/<key>/` |
   | `site` | `problems/local/<name>/`, `contests/local/<name>/` | `problems/<site>/<native>/`, `contests/<site>/<native>/` |
 
-  `<site>` is the exact known site token (`atcoder`, `cses`, `codeforces`, `kattis`, `yukicoder`, `dmoj`, `timus`, `poj`, `infoarena`, `aceptaelreto`, `laptrinhonline`, `librarychecker`, `projecteuler`, `qoj`, `ucup`, `uoj`, `usaco`, `aoj`, `loj`, `luogu`, `szkopul`, `boj`, `spoj`, `eolymp`, `ojuz`, `ntucpc`, `nzoi`, …); `local`
+  `<site>` is the exact known site token (`atcoder`, `cses`, `codeforces`, `kattis`, `yukicoder`, `dmoj`, `timus`, `poj`, `ecnu`, `infoarena`, `aceptaelreto`, `laptrinhonline`, `librarychecker`, `projecteuler`, `qoj`, `ucup`, `uoj`, `usaco`, `aoj`, `loj`, `luogu`, `szkopul`, `boj`, `spoj`, `eolymp`, `ojuz`, `ntucpc`, `nzoi`, …); `local`
   is reserved as a group folder name. The inverse mapping validates the
   site's native grammar. CSES problem native ids match
   `[1-9][0-9]{0,6}(-[a-z][a-z0-9]{0,3})?`: numeric problemset ids or
@@ -254,6 +254,9 @@ native error, never treated as success.
   Timus problem natives match `[1-9][0-9]{3}` (1000–9999); `timus:1000`
   has key `timus-1000`, site location `problems/timus/1000` and flat location
   `problems/timus-1000`. Timus has no contest identity or bulk selection.
+  EOJ natives match `[1-9][0-9]{0,5}`; `ecnu:1` has key `ecnu-1`,
+  site location `problems/ecnu/1` and flat location `problems/ecnu-1`.
+  No contest identity or bulk selection (sites §8.38).
   infoarena natives match `[a-z0-9][a-z0-9_-]{0,53}`; `infoarena:suma`
   has key `infoarena-suma`, site location `problems/infoarena/suma` and
   flat location `problems/infoarena-suma`. The 54-byte slug bound keeps

@@ -27,6 +27,7 @@ mod aoj;
 mod boj;
 mod c34;
 mod connections;
+mod ecnu;
 mod eolymp;
 mod infoarena;
 mod laptrinhonline;
@@ -397,6 +398,14 @@ fn replay_first_fetch_and_offline_refetch() {
                 ("aceptaelreto", "decimal-comma"),
                 ("aceptaelreto", "time-range"),
                 ("aceptaelreto", "missing-time-small"),
+                ("ecnu", "ordinary"),
+                ("ecnu", "two-samples"),
+                ("ecnu", "description-only"),
+                ("ecnu", "interactive-link"),
+                ("ecnu", "entities"),
+                ("ecnu", "leading-newline"),
+                ("ecnu", "bad-time"),
+                ("ecnu", "bad-memory"),
                 ("infoarena", "ordinary"),
                 ("infoarena", "stdio"),
                 ("infoarena", "input-file-only"),

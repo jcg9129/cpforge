@@ -526,6 +526,7 @@ fn saved_page_support_covers_every_registered_site() {
         "timus",
         "poj",
         "infoarena",
+        "ecnu",
         "aceptaelreto",
         "laptrinhonline",
         "projecteuler",

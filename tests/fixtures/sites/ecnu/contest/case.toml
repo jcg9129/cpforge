@@ -1,0 +1,4 @@
+adapter = "ecnu"
+input = "https://acm.ecnu.edu.cn/contest/123/"
+selection = "problem"
+expect = {failure = "unsupported", reason = "contest_no_parser"}

@@ -789,6 +789,7 @@ Informative; cpf never requests it.
 | `atcoder:<t>` with `[problem] url` = `https://atcoder.jp/contests/<c>/tasks/<t>` (sites §8.4 canonical form) | `https://atcoder.jp/contests/<c>/submit?taskScreenName=<t>` |
 | `cses:<n>` | `https://cses.fi/problemset/submit/<n>/` |
 | `aceptaelreto:<n>` (validated native, sites §8.37) | `https://aceptaelreto.com/problem/send.php?id=<n>` |
+| `ecnu:<n>` (validated native, sites §8.38) | `https://acm.ecnu.edu.cn/problem/<n>/submit/` |
 | `infoarena:<slug>` (validated native, sites §8.36) | `https://infoarena.ro/problema/<slug>` (form on problem page) |
 | `local:…`, or an AtCoder `url` not in canonical form | none (`null`) |
 

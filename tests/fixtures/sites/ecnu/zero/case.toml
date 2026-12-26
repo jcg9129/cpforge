@@ -1,0 +1,4 @@
+adapter = "ecnu"
+input = "https://acm.ecnu.edu.cn/problem/0/"
+selection = "problem"
+expect = {failure = "unsupported", reason = "url"}

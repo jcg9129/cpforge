@@ -680,3 +680,16 @@ fn aceptaelreto_submit_displays_the_send_form_and_validates_the_native() {
         assert!(submit_url(&format!("aceptaelreto:{native}"), None).is_none());
     }
 }
+
+#[test]
+fn ecnu_submit_validates_the_number_and_only_displays_the_url() {
+    for number in ["1", "1000", "999999"] {
+        assert_eq!(
+            submit_url(&format!("ecnu:{number}"), None),
+            Some(format!("https://acm.ecnu.edu.cn/problem/{number}/submit/"))
+        );
+    }
+    for number in ["0", "01", "1000000", "list", "1/submit"] {
+        assert!(submit_url(&format!("ecnu:{number}"), None).is_none());
+    }
+}

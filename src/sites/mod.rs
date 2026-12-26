@@ -17,6 +17,7 @@ pub mod codeforces;
 pub mod cses;
 pub mod dmoj;
 pub mod dom;
+pub mod ecnu;
 pub mod eolymp;
 pub mod infoarena;
 pub mod kattis;
