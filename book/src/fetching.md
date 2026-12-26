@@ -27,6 +27,11 @@ io = { input = "paint.in", output = "paint.out" }
 A standard input or output side is omitted. `cpf test` then uses these files
 automatically. Invalid or colliding names are refused before creation.
 
+Informatics problem URLs (`informatics.msk.ru/mod/statements/view.php?chapterid=<n>`
+or `view3.php?chapterid=<n>`) fetch samples and metadata through the public JSON
+API. Requests are spaced 10 seconds apart. Saved HTML is unsupported because
+the Moodle page is a shell; refetch online or from the offline API cache.
+
 ## Contests and selection
 
 Fetch a contest URL and select a task label:

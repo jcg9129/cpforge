@@ -1,0 +1,1 @@
+{"id": 1, "name": "  Synthetic   Сумма  ", "content": "<p>Сложите два числа.</p>", "sample_tests_html": "<div class=\"sample-test\"><div class=\"input\"></div><div class=\"output\"><pre class=\"content\">2</pre></div></div>", "timelimit": 1.5, "memorylimit": 67108864, "output_only": false, "languages": ["cpp"]}

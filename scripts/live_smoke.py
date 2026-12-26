@@ -69,8 +69,8 @@ class Problem:
 # Baekjoon A+B, SPOJ Life, the Universe, and Everything, Eolymp No.1,
 # oj.uz APIO 2014 Palindrome (PDF metadata, optional sample ZIP),
 # NTHUOJ 15115, NTUCPC 1001, TIOJ 1001, NZOI Training 1040, CodeChef FLOW001 (PRACTICE API), and ZeroJudge a001 (JSON API).
-# Algotester 40500 (English archive page).
-# Rotate over three UTC ISO weeks (thirty-nine wire hosts).
+# Algotester 40500 (English archive page), Informatics 1 (public JSON API).
+# Rotate over three UTC ISO weeks (forty wire hosts).
 # Three groups keep every reservation within the 24-request ceiling.
 PROBLEMS = (
     Problem("atcoder:abc086_a", "https://atcoder.jp/contests/abc086/tasks/abc086_a", "atcoder.jp"),
@@ -102,6 +102,7 @@ PROBLEMS = (
     Problem("ojuz:APIO14_palindrome", "https://oj.uz/problem/view/APIO14_palindrome", "oj.uz"),
     Problem("tioj:1001", "https://tioj.ck.tp.edu.tw/problems/1001", "tioj.ck.tp.edu.tw"),
     Problem("codechef:FLOW001", "https://www.codechef.com/problems/FLOW001", "www.codechef.com"),
+    Problem("informatics:1", "https://informatics.msk.ru/mod/statements/view.php?chapterid=1", "informatics.msk.ru"),
     Problem("zerojudge:a001", "https://zerojudge.tw/ShowProblem?problemid=a001", "zerojudge.tw"),
     Problem("eolymp:1", "https://eolymp.com/problems/1", "eolymp.com"),
     Problem("nthu:15115", "https://acm.cs.nthu.edu.tw/problem/15115/", "acm.cs.nthu.edu.tw"),

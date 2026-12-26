@@ -57,7 +57,7 @@ fn each_endpoint_uses_one_tls_get_and_an_independent_cached_response() {
 #[test]
 fn json_body_caps_are_marker_failures_without_publication() {
     run_test(move || async move {
-        for site in ["codechef", "zerojudge"] {
+        for site in ["codechef", "zerojudge", "informatics"] {
             let root = Directory::new();
             let (doc, mut exchange) = fixture(site, "ordinary");
             exchange.body = vec![b' '; 8 * 1024 * 1024 + 1];

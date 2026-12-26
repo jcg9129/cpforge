@@ -397,6 +397,7 @@ mod tests {
         );
         assert_eq!(name("projecteuler:1"), "1");
         assert_eq!(name("algotester:40500"), "40500");
+        assert_eq!(name("informatics:1"), "1");
         assert_eq!(name("aoj:ITP1_2_A"), "ITP1_2_A");
         assert_eq!(name("Graph: Paths"), "Graph: Paths");
         assert_eq!(short_id("20260101000000000-0123456789abcdef"), "abcdef");

@@ -794,6 +794,9 @@ pub async fn fetch_problem(
     if super::recognized::no_parser(&reference.identity) {
         return Err(fail("unsupported", "no_parser"));
     }
+    if reference.identity.site().as_str() == "informatics" {
+        return super::informatics::fetch(http, reference, cancel).await;
+    }
     if reference.identity.site().as_str() == "codechef" {
         return super::codechef::fetch(http, reference, cancel).await;
     }

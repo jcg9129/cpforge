@@ -1,0 +1,12 @@
+adapter = "informatics"
+input = "https://informatics.msk.ru/mod/statements/view.php?chapterid=1"
+selection = "problem"
+expect = {identity = "informatics:1", url = "https://informatics.msk.ru/mod/statements/view.php?chapterid=1", kind = "batch", limits = {time_ms = 1500, memory_bytes = 67108864}, availability = {title = true, kind = true, time_ms = true, memory_bytes = true}, warnings = ["no_samples"], samples = [], title = "Synthetic Сумма"}
+
+[[exchange]]
+url = "https://informatics.msk.ru/py/problem/1/json"
+conditional = false
+status = 200
+headers = [["Content-Type", "application/json; charset=utf-8"]]
+body = "body-0.json"
+body_encoding = "identity"

@@ -23,6 +23,7 @@ pub mod ecnu;
 pub mod eolymp;
 pub mod husc;
 pub mod infoarena;
+pub mod informatics;
 pub mod kattis;
 pub mod librarychecker;
 pub mod loj;

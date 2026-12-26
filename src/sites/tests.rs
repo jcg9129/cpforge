@@ -555,6 +555,7 @@ fn saved_page_support_covers_every_registered_site() {
         "eolymp",
         "codechef",
         "zerojudge",
+        "informatics",
     ];
     let no_parser = [
         "hackerrank",
@@ -565,7 +566,6 @@ fn saved_page_support_covers_every_registered_site() {
         "kickstart",
         "hdu",
         "vnoj",
-        "informatics",
         "lightoj",
         "uva",
         "livearchive",

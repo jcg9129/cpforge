@@ -21,6 +21,15 @@ impl Policy for Request<'_> {
         if target.as_str() == self.url {
             return Ok(());
         }
+        if self.reference.identity.site().as_str() == "informatics" {
+            // Validate within the API namespace; never follow to Moodle.
+            let path = format!("/py/problem/{}/json", self.reference.identity.native());
+            return if target.path().strip_suffix('/').unwrap_or(target.path()) == path {
+                Ok(())
+            } else {
+                Err(fail("unrecognized", "redirect"))
+            };
+        }
         let mut page = target.clone();
         if self.reference.identity.site().as_str() == "codechef" {
             // Preserve the identity rule within the API namespace; robots

@@ -83,6 +83,7 @@ Also implemented:
   NTUCPC (`oj.ntucpc.org`, shared TIOJ problem parser and public contest Tasks panels),
   NZOI Training (`train.nzoi.org.nz` header limits and highlighted sample lists; synthetic fixtures),
   CodeChef (public PRACTICE JSON API, preserving canonical problem URLs),
+  Informatics (`informatics.msk.ru` public JSON API; 10 s spacing; synthetic fixtures),
   ZeroJudge (public JSON problem API),
   and Library Checker (official REST API and public bucket),
   with offline HTTP caching, JSON

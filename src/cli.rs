@@ -415,10 +415,10 @@ pub struct FetchArgs {
     /// Problem, contest or section URL of a supported judge, or an existing problem / contest reference.
     /// Supported sites: atcoder, cses, codeforces, kattis, yukicoder, dmoj, timus, poj, algotester, ecnu, infoarena, dotcpp, aceptaelreto,
     /// laptrinhonline, husc, librarychecker, projecteuler, qoj, ucup, uoj, usaco, aoj, loj, luogu,
-    /// szkopul, boj, spoj, eolymp, ojuz, tioj, ntucpc, nthu, nzoi, codechef, zerojudge.
+    /// szkopul, boj, spoj, eolymp, ojuz, tioj, ntucpc, nthu, nzoi, codechef, zerojudge, informatics.
     /// Recognised without a parser: hackerrank, hackerearth, csacademy,
     /// hackercup, codejam, kickstart, hdu, vnoj, acmp,
-    /// informatics, lightoj, uva, livearchive, and Codeforces EDU.
+    /// lightoj, uva, livearchive, and Codeforces EDU.
     #[arg(required_unless_present = "history")]
     pub reference: Option<String>,
     #[arg(hide = true, value_name = "EXTRA-TARGET")]
@@ -1262,6 +1262,10 @@ mod tests {
                 (false, false),
             ),
             ("https://train.nzoi.org.nz/problems/1040", (false, false)),
+            (
+                "https://informatics.msk.ru/mod/statements/view3.php?id=99&chapterid=1",
+                (false, false),
+            ),
             ("https://train.nzoi.org.nz/contests/176", (false, false)),
             ("https://judge.yosupo.jp/problem/aplusb", (false, false)),
             ("https://projecteuler.net/problem=1", (false, false)),
