@@ -79,3 +79,6 @@ tests/fixtures/sites/algotester/** -text
 
 # HackerEarth synthetic HTML and expected sample bytes.
 tests/fixtures/sites/hackerearth/** -text
+
+# Quera embedded Markdown and sample expectations preserve exact UTF-8 bytes.
+tests/fixtures/sites/quera/** -text

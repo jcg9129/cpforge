@@ -158,6 +158,7 @@ pub fn name(name: &str) -> String {
         "aoj:",
         "loj:",
         "luogu:",
+        "quera:",
         "szkopul:",
         "boj:",
         "spoj:",

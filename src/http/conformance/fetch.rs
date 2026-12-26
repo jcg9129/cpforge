@@ -45,6 +45,7 @@ mod nzoi;
 mod ojuz;
 mod poj;
 mod qoj;
+mod quera;
 mod refetch;
 mod selection;
 mod spoj;
@@ -377,6 +378,13 @@ fn replay_first_fetch_and_offline_refetch() {
                 ("szkopul", "missing-input-pre"),
                 ("szkopul", "no-samples"),
                 ("luogu", "ordinary"),
+                ("quera", "ordinary"),
+                ("quera", "single-unnumbered"),
+                ("quera", "persian-digits"),
+                ("quera", "canonical-bytes"),
+                ("quera", "tilde-fence"),
+                ("quera", "missing-limits"),
+                ("quera", "no-samples"),
                 ("luogu", "several-samples"),
                 ("luogu", "mirrored-cf"),
                 ("luogu", "per-test-limits"),

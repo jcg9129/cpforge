@@ -1,8 +1,8 @@
 //! Adapter results and the shared cached-dispatcher entry points.
 use super::{
     Document, ParseFailure, aceptaelreto, atcoder, boj, codeforces, cses, dmoj, dom::Element,
-    dotcpp, ecnu, husc, infoarena, kattis, luogu, nzoi, poj, projecteuler, qoj, spoj, szkopul,
-    timus, ucup, uoj, usaco, yukicoder,
+    dotcpp, ecnu, husc, infoarena, kattis, luogu, nzoi, poj, projecteuler, qoj, quera, spoj,
+    szkopul, timus, ucup, uoj, usaco, yukicoder,
 };
 /// Every parsed page supplies `io`: a missing side denotes standard I/O.
 /// The optional description is absent only when no page is available.
@@ -174,7 +174,18 @@ pub fn resolve(input: &str) -> Result<Resolved, Failure> {
             None,
         );
     }
+    if matches!(url.host_str(), Some("quera.org" | "www.quera.org"))
+        && parts.get(1) == Some(&"contest")
+    {
+        return Err(fail("unsupported", "contest_no_parser"));
+    }
     match (url.host_str(), parts.as_slice()) {
+        (Some("quera.org" | "www.quera.org"), ["", "problemset", pk]) => problem(
+            "quera",
+            pk,
+            format!("https://quera.org/problemset/{pk}"),
+            None,
+        ),
         (Some("www.spoj.com" | "spoj.com"), ["", "problems", code]) => problem(
             "spoj",
             code,
@@ -462,6 +473,7 @@ impl Page<'_> {
             Self::Problem(p) if p.identity.site().as_str() == "uoj" => Host::Uoj,
             Self::Problem(p) if p.identity.site().as_str() == "usaco" => Host::Usaco,
             Self::Problem(p) if p.identity.site().as_str() == "luogu" => Host::Luogu,
+            Self::Problem(p) if p.identity.site().as_str() == "quera" => Host::Quera,
             Self::Problem(p) if p.identity.site().as_str() == "szkopul" => Host::Szkopul,
             Self::Problem(p) if p.identity.site().as_str() == "boj" => Host::Boj,
             Self::Problem(p) if p.identity.site().as_str() == "spoj" => Host::Spoj,
@@ -525,6 +537,9 @@ impl Page<'_> {
             }
             if self.host() == Host::Szkopul {
                 return szkopul::recognize(doc, p);
+            }
+            if self.host() == Host::Quera {
+                return quera::recognize(doc, p.identity.native());
             }
             if self.host() == Host::Luogu {
                 return luogu::recognize(doc, p.identity.native());
@@ -679,6 +694,8 @@ impl Policy for Page<'_> {
             nzoi::markers::LOGIN_PATH
         } else if self.host() == Host::Eolymp {
             "/signin"
+        } else if self.host() == Host::Quera {
+            quera::markers::LOGIN_PATH
         } else if self.host() == Host::Luogu {
             luogu::markers::LOGIN_PATH
         } else if self.host() == Host::Yukicoder {
@@ -777,8 +794,8 @@ pub fn supports_from_html(reference: &ProblemRef) -> Result<(), Failure> {
     match reference.identity.site().as_str() {
         "atcoder" | "cses" | "codeforces" | "kattis" | "yukicoder" | "dmoj" | "laptrinhonline"
         | "husc" | "timus" | "poj" | "ecnu" | "dotcpp" | "infoarena" | "aceptaelreto"
-        | "projecteuler" | "usaco" | "luogu" | "boj" | "spoj" | "tioj" | "ntucpc" | "nthu"
-        | "acmp" | "nzoi" | "algotester" | "hackerearth" => Ok(()),
+        | "projecteuler" | "usaco" | "quera" | "luogu" | "boj" | "spoj" | "tioj" | "ntucpc"
+        | "nthu" | "acmp" | "nzoi" | "algotester" | "hackerearth" => Ok(()),
         _ => Err(fail("unsupported", "from_html")),
     }
 }
@@ -919,6 +936,8 @@ pub async fn fetch_problem(
         spoj::parse(&doc, reference)?
     } else if reference.identity.site().as_str() == "boj" {
         boj::parse(&doc, reference)?
+    } else if reference.identity.site().as_str() == "quera" {
+        quera::parse(&doc, reference)?
     } else if reference.identity.site().as_str() == "luogu" {
         luogu::parse(&doc, reference)?
     } else if reference.identity.site().as_str() == "kattis" {

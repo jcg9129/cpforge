@@ -1,0 +1,4 @@
+adapter = "quera"
+input = "https://quera.org/contest/42/problemset/1"
+selection = "problem"
+expect = {failure = "unsupported", reason = "contest_no_parser"}

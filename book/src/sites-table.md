@@ -30,6 +30,7 @@ The linked site contract lists aliases and id rules.
 | `aoj` | `https://onlinejudge.u-aizu.ac.jp/problems/ITP1_2_A` | No contest parser |
 | `loj` | `https://loj.ac/p/1` | No contest parser |
 | `luogu` | `https://www.luogu.com.cn/problem/P1001` | No contest parser |
+| `quera` | `https://quera.org/problemset/368743` (Next.js embedded Markdown) | No contest parser |
 | `szkopul` | `https://szkopul.edu.pl/problemset/problem/Yb04CMWb5dkJbro4Hhmexx_E/site/?key=statement` | No contest parser |
 | `boj` | `https://acmicpc.net/problem/1000` | No contest parser |
 | `spoj` | `https://www.spoj.com/problems/TEST/` | No contest parser |

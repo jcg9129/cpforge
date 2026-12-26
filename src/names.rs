@@ -358,6 +358,7 @@ pub(crate) const SITES: &[&str] = &[
     "aoj",
     "loj",
     "luogu",
+    "quera",
     "szkopul",
     "boj",
     "spoj",
@@ -501,6 +502,12 @@ impl RemoteIdentity {
                     && native
                         .bytes()
                         .all(|b| b.is_ascii_alphanumeric() || b"_-".contains(&b)),
+            ),
+            "quera" => (
+                "[1-9][0-9]{0,8}",
+                (1..=9).contains(&native.len())
+                    && matches!(native.as_bytes()[0], b'1'..=b'9')
+                    && native.bytes().all(|b| b.is_ascii_digit()),
             ),
             "luogu" => (
                 "[A-Z][A-Za-z0-9_]{1,31}",
@@ -1413,6 +1420,8 @@ mod tests {
                 format!("szkopul:{}", "A".repeat(32)),
                 format!("szkopul-{}", "A".repeat(32)),
             ),
+            ("quera:1".to_owned(), "quera-1".to_owned()),
+            ("quera:999999999".to_owned(), "quera-999999999".to_owned()),
             ("luogu:P1001".to_owned(), "luogu-P1001".to_owned()),
             ("luogu:CF1A".to_owned(), "luogu-CF1A".to_owned()),
             (
@@ -1526,6 +1535,12 @@ mod tests {
             "szkopul:a.b".to_owned(),
             "szkopul:é".to_owned(),
             format!("szkopul:{}", "a".repeat(33)),
+            "quera:".to_owned(),
+            "quera:0".to_owned(),
+            "quera:01".to_owned(),
+            "quera:1000000000".to_owned(),
+            "quera:۱".to_owned(),
+            "quera:-1".to_owned(),
             "luogu:".to_owned(),
             "luogu:P".to_owned(),
             "luogu:p1001".to_owned(),
@@ -1678,6 +1693,7 @@ mod tests {
             "usaco:1444",
             "loj:1",
             "luogu:P1001",
+            "quera:368743",
             "boj:1000",
             "eolymp:73",
             "ojuz:APIO14_lamps",

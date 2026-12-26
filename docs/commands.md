@@ -1048,7 +1048,7 @@ call; it conflicts with `--switch`. Neither flag is accepted with `--history`.
 With `--json`, the fetch document remains the only stdout document.
 
 `cpf fetch` creates or updates problems from AtCoder, CSES, Codeforces,
-Kattis, yukicoder, DMOJ, laptrinhonline.club, HUSC, Timus, POJ, HackerEarth practice, Algotester, Dotcpp, infoarena, EOJ, Acepta el Reto, acmp, USACO, QOJ, Universal Cup, UOJ, AOJ, LibreOJ, Luogu, Szkopuł, Baekjoon, SPOJ, Eolymp, oj.uz, TIOJ, NTUCPC, NTHU OJ, NZOI Training, CodeChef, ZeroJudge, Library Checker and Project Euler: their metadata (title, limits, kind, URL) and their
+Kattis, yukicoder, DMOJ, laptrinhonline.club, HUSC, Timus, POJ, HackerEarth practice, Algotester, Dotcpp, infoarena, EOJ, Acepta el Reto, acmp, USACO, QOJ, Universal Cup, UOJ, AOJ, LibreOJ, Luogu, Quera, Szkopuł, Baekjoon, SPOJ, Eolymp, oj.uz, TIOJ, NTUCPC, NTHU OJ, NZOI Training, CodeChef, ZeroJudge, Library Checker and Project Euler: their metadata (title, limits, kind, URL) and their
 sample tests. Project Euler is answer-only, stored as `output_only`, with
 zero samples and `no_samples`; it publishes no time or memory limits. It sends no
 login or cookies and uses HTTPS `GET`, except POJ’s plain HTTP `GET` and LibreOJ’s read-only public
@@ -1068,7 +1068,7 @@ cat saved.html | cpf fetch cses:1068 --from-html -
 The reference / `.` forms require an existing problem with a recorded URL;
 a URL can create a new problem. This manual path works for AtCoder, CSES,
 Codeforces public/gym, Kattis, yukicoder, DMOJ, laptrinhonline.club, HUSC, Timus, POJ, HackerEarth practice, Algotester, Dotcpp, infoarena, EOJ, Acepta el Reto, acmp, Project Euler,
-USACO, Luogu, Baekjoon, SPOJ, TIOJ, NTUCPC, NTHU OJ and NZOI Training. Other parsers refuse with
+USACO, Luogu, Quera, Baekjoon, SPOJ, TIOJ, NTUCPC, NTHU OJ and NZOI Training. Other parsers refuse with
 `unsupported{from_html}`; recognised sites without a parser still report
 `unsupported{no_parser}`. See [the adapter table](contracts/sites.md#831-saved-pages---from-html).
 No HTTP cache, permit, cooldown or network is used, even without `--offline`.
@@ -1428,6 +1428,15 @@ Kattis contest lists give `contest_no_parser`; a task not public on open fails
   No checker or answer hints are inferred. Both hosts use 2 s courtesy.
   `/compete/...`, login, lists, users and other paths are unsupported with
   zero requests. There is no contest or bulk selection. Fixtures are synthetic.
+- a Quera problem (`https://quera.org/problemset/<pk>`; `www.quera.org`
+  and HTTP normalize to the HTTPS apex): identity `quera:<pk>`, key
+  `quera-<pk>`, site path `problems/quera/<pk>`. IDs match
+  `[1-9][0-9]{0,8}`. One Next.js page supplies Markdown limits and fenced
+  samples; Persian and Arabic-Indic digits are accepted in numbers.
+  Zip-only project tasks return `unsupported{kind}`; contest assignments
+  return `unsupported{contest_no_parser}`. Saved HTML is supported.
+  Submit displays the canonical problem URL. Courtesy spacing 2 s,
+  concurrency 1; accounts redirects return `auth_required`.
 - a Luogu problem (`https://www.luogu.com.cn/problem/<pid>`; bare
   `luogu.com.cn` normalizes to `www.`): identity `luogu:<pid>`, key
   `luogu-<pid>`, site path `problems/luogu/<pid>`. IDs match
@@ -1568,7 +1577,7 @@ samples with a warning; judging them refuses before admission (7).
 
 **Network.** Every request to a host goes through one per-user permit
 shared by all cpf processes: at most one request at a time, 2 s apart for
-AtCoder, Codeforces, Kattis, yukicoder, DMOJ, laptrinhonline.club, HUSC, Timus, POJ, HackerEarth practice, Algotester, Dotcpp, infoarena, EOJ, Acepta el Reto, acmp, USACO, Luogu, Szkopuł, Baekjoon, SPOJ, TIOJ, NTUCPC, NTHU OJ, NZOI Training, CodeChef, ZeroJudge, LibreOJ, QOJ, Universal Cup, UOJ, each Eolymp wire host, each oj.uz wire host, each AOJ wire host and each Library Checker wire host, 1 s for CSES and 5 s for Project Euler. `Retry-After`
+AtCoder, Codeforces, Kattis, yukicoder, DMOJ, laptrinhonline.club, HUSC, Timus, POJ, HackerEarth practice, Algotester, Dotcpp, infoarena, EOJ, Acepta el Reto, acmp, USACO, Luogu, Quera, Szkopuł, Baekjoon, SPOJ, TIOJ, NTUCPC, NTHU OJ, NZOI Training, CodeChef, ZeroJudge, LibreOJ, QOJ, Universal Cup, UOJ, each Eolymp wire host, each oj.uz wire host, each AOJ wire host and each Library Checker wire host, 1 s for CSES and 5 s for Project Euler. `Retry-After`
 and cooldowns are persisted before the next request (sites contract §4, §5). One invocation sends at most 200
 requests within 15 minutes (§3.4). The permit lives in the user cache
 directory (`CPF_CACHE_DIR`, else `http.cache_dir` in the user
@@ -1690,6 +1699,7 @@ cpf fetch https://www.spoj.com/problems/TEST/
 cpf fetch https://eolymp.com/problems/1
 cpf fetch https://oj.uz/problem/view/APIO14_palindrome
 cpf fetch https://www.luogu.com.cn/problem/P1001
+cpf fetch https://quera.org/problemset/368743
 cpf fetch "https://szkopul.edu.pl/problemset/problem/18l/site/?key=statement"
 cpf fetch "https://loj.ac/p/1"
 cpf fetch https://judge.yosupo.jp/problem/aplusb
@@ -1917,7 +1927,7 @@ Filters are the same for `ls`, `status` and `search`:
 |---|---|
 | `--status <s>` | with that workflow status (repeat for any of several) |
 | `--tag <t>` | with that tag (repeat: all of them) |
-| `--site <s>` | from that site (`local`, `atcoder`, `cses`, `codeforces`, `kattis`, `yukicoder`, `dmoj`, `timus`, `poj`, `hackerearth`, `algotester`, `ecnu`, `infoarena`, `dotcpp`, `aceptaelreto`, `laptrinhonline`, `husc`, `librarychecker`, `projecteuler`, `qoj`, `ucup`, `uoj`, `usaco`, `aoj`, `loj`, `luogu`, `szkopul`, `boj`, `spoj`, `eolymp`, `ojuz`, `tioj`, `ntucpc`, `nthu`, `nzoi`, `codechef`, `zerojudge`, `informatics`; repeat for any) |
+| `--site <s>` | from that site (`local`, `atcoder`, `cses`, `codeforces`, `kattis`, `yukicoder`, `dmoj`, `timus`, `poj`, `hackerearth`, `algotester`, `ecnu`, `infoarena`, `dotcpp`, `aceptaelreto`, `laptrinhonline`, `husc`, `librarychecker`, `projecteuler`, `qoj`, `ucup`, `uoj`, `usaco`, `aoj`, `loj`, `luogu`, `quera`, `szkopul`, `boj`, `spoj`, `eolymp`, `ojuz`, `tioj`, `ntucpc`, `nthu`, `nzoi`, `codechef`, `zerojudge`, `informatics`; repeat for any) |
 | `--contest <c>` | listed in that contest (repeat for any) |
 | `--created <range>`, `--updated <range>`, `--solved <range>` | with that date in the range |
 | `--archived-in <range>` | archived in the range (active problems restored from a snapshot, and snapshots with `--archived` or in `search`) |

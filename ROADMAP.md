@@ -72,6 +72,7 @@ Also implemented:
   Szkopuł (`szkopul.edu.pl` problemset; Polish HTML preferred, English fallback
   for PDFs; PDF-only problems recorded without samples, PDFs never fetched),
   Luogu (`www.luogu.com.cn/problem/<pid>`, embedded JSON samples),
+  Quera (`quera.org/problemset/<pk>`, embedded Markdown samples),
   LibreOJ (`loj.ac/p/<n>`, read-only public POST API and sample bytes),
   AOJ (public JSON metadata and exact samples, synthetic description fixtures),
   Project Euler (`projecteuler.net` answer-only metadata, using `output_only`),

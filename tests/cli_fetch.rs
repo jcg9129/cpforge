@@ -44,6 +44,8 @@ mod ojuz;
 mod projecteuler;
 #[path = "cli_fetch/qoj.rs"]
 mod qoj;
+#[path = "cli_fetch/quera.rs"]
+mod quera;
 #[path = "cli_fetch/spoj.rs"]
 mod spoj;
 #[allow(dead_code)]
