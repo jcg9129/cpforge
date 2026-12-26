@@ -179,7 +179,7 @@ native error, never treated as success.
   | `flat` | `problems/<key>/`, `contests/<key>/` | `problems/<key>/`, `contests/<key>/` |
   | `site` | `problems/local/<name>/`, `contests/local/<name>/` | `problems/<site>/<native>/`, `contests/<site>/<native>/` |
 
-  `<site>` is the exact known site token (`atcoder`, `cses`, `codeforces`, `kattis`, `yukicoder`, `dmoj`, `timus`, `poj`, `hackerearth`, `algotester`, `ecnu`, `infoarena`, `dotcpp`, `aceptaelreto`, `laptrinhonline`, `husc`, `librarychecker`, `projecteuler`, `qoj`, `ucup`, `uoj`, `usaco`, `aoj`, `loj`, `luogu`, `szkopul`, `boj`, `spoj`, `eolymp`, `ojuz`, `ntucpc`, `nthu`, `nzoi`, …); `local`
+  `<site>` is the exact known site token (`atcoder`, `cses`, `codeforces`, `kattis`, `yukicoder`, `dmoj`, `timus`, `poj`, `hackerearth`, `algotester`, `ecnu`, `infoarena`, `dotcpp`, `aceptaelreto`, `laptrinhonline`, `husc`, `librarychecker`, `projecteuler`, `qoj`, `ucup`, `uoj`, `usaco`, `aoj`, `loj`, `luogu`, `quera`, `szkopul`, `boj`, `spoj`, `eolymp`, `ojuz`, `ntucpc`, `nthu`, `nzoi`, …); `local`
   is reserved as a group folder name. The inverse mapping validates the
   site's native grammar. CSES problem native ids match
   `[1-9][0-9]{0,6}(-[a-z][a-z0-9]{0,3})?`: numeric problemset ids or
@@ -251,6 +251,9 @@ native error, never treated as success.
   `problems/szkopul/<key>` and flat location `problems/szkopul-<key>`.
   There is no contest identity or bulk selection. PDF-only statements are
   recorded without samples (sites §8.20); attachments are never parsed.
+  Quera natives match `[1-9][0-9]{0,8}`. `quera:<pk>` has key
+  `quera-<pk>`, site location `problems/quera/<pk>` and flat location
+  `problems/quera-<pk>`. No contest identity or bulk selection (sites §8.45).
   Luogu problem natives match `[A-Z][A-Za-z0-9_]{1,31}`, preserving case.
   `luogu:<pid>` has key `luogu-<pid>`, site location
   `problems/luogu/<pid>` and flat location `problems/luogu-<pid>`.

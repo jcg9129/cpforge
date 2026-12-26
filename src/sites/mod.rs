@@ -36,6 +36,7 @@ pub mod ojuz;
 pub mod poj;
 pub mod projecteuler;
 pub mod qoj;
+pub mod quera;
 pub(crate) mod recognized;
 mod sample;
 pub mod spoj;

@@ -1,0 +1,4 @@
+adapter = "quera"
+input = "https://quera.org/college/campaign/"
+selection = "problem"
+expect = {failure = "unsupported", reason = "url"}

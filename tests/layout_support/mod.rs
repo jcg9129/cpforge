@@ -42,6 +42,7 @@ pub fn path(root: &Path, relative: impl AsRef<Path>) -> PathBuf {
                 "usaco",
                 "aoj",
                 "luogu",
+                "quera",
                 "szkopul",
                 "boj",
                 "spoj",

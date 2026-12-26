@@ -22,6 +22,7 @@ const SUPPORTED: &[(&str, &str)] = &[
     ("projecteuler", "ordinary"),
     ("usaco", "ordinary"),
     ("luogu", "ordinary"),
+    ("quera", "ordinary"),
     ("boj", "ordinary"),
     ("spoj", "ordinary"),
     ("tioj", "ordinary"),

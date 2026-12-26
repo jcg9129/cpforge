@@ -782,3 +782,14 @@ fn hackerearth_submit_displays_the_validated_canonical_url() {
         None
     );
 }
+
+#[test]
+fn quera_submit_displays_canonical_problem_url() {
+    assert_eq!(
+        submit_url("quera:368743", None).as_deref(),
+        Some("https://quera.org/problemset/368743")
+    );
+    for native in ["0", "01", "1000000000", "-1", "۱"] {
+        assert_eq!(submit_url(&format!("quera:{native}"), None), None);
+    }
+}

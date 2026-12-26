@@ -50,6 +50,7 @@ Early development. The following commands are implemented:
   Szkopuł (`szkopul.edu.pl` problemset; Polish HTML preferred, English fallback
   for PDFs; PDF-only problems recorded without samples, PDFs never fetched),
   Luogu (`www.luogu.com.cn/problem/<pid>`, embedded JSON samples),
+  Quera (`quera.org/problemset/<pk>`, embedded Markdown samples),
   LibreOJ (`loj.ac/p/<n>`, read-only public POST API and sample bytes),
   AOJ (public JSON metadata and exact samples, synthetic description fixtures),
   Project Euler (`projecteuler.net` answer-only metadata, synthetic fixtures),
@@ -141,7 +142,7 @@ for workflow validation.
 The separate [live smoke workflow](.github/workflows/live-smoke.yml) runs
 weekly and by manual dispatch. It builds the release `cpf` without test hooks
 and fetches a deterministic subset of fixed, old problems selected by the UTC
-ISO week number. The corpus covers forty-one wire hosts, including oj.uz and its attachment host;
+ISO week number. The corpus covers forty-two wire hosts, including oj.uz and its attachment host;
 all adapters run within three ordinary weeks (at most five over a 53-week year
 boundary). `--adapters boj,aoj` or the workflow's `adapters` input selects a
 manual subset. Each run uses a temporary workspace with fresh permits and
@@ -287,6 +288,7 @@ cpf fetch https://www.spoj.com/problems/TEST/
 cpf fetch https://eolymp.com/problems/1
 cpf fetch https://oj.uz/problem/view/APIO14_palindrome
 cpf fetch https://www.luogu.com.cn/problem/P1001
+cpf fetch https://quera.org/problemset/368743
 cpf fetch "https://contest.ucup.ac/contest/4937" --only A
 cpf fetch "https://szkopul.edu.pl/problemset/problem/18l/site/?key=statement"
 cpf fetch "https://projecteuler.net/problem=1"
@@ -359,7 +361,7 @@ New workspaces use per-site folders, recorded in tool-owned
 `.cpforge/layout.toml`. Remote problems live in
 `problems/atcoder/abc086_a`, `problems/cses/1068`,
 `problems/codeforces/1950-a`, `problems/kattis/hello`,
-`problems/yukicoder/1`, `problems/dmoj/aplusb`, `problems/laptrinhonline/tichpxmst`, `problems/husc/free002`, `problems/timus/1000`, `problems/poj/1000`, `problems/hackerearth/toggle-string`, `problems/infoarena/suma`, `problems/dotcpp/1000`, `problems/ecnu/1`, `problems/aceptaelreto/100`, `problems/acmp/1`, `problems/usaco/1444`, `problems/projecteuler/1`, `problems/librarychecker/aplusb`, `problems/boj/1000`, `problems/spoj/TEST`, `problems/eolymp/1`, `problems/ojuz/APIO14_palindrome`, `problems/tioj/1001`, `problems/nzoi/1040`, `problems/codechef/FLOW001`, `problems/zerojudge/a001`, `problems/informatics/1`, `problems/luogu/P1001`, `problems/loj/1`, `problems/ucup/28900`, `problems/szkopul/18l` and `problems/aoj/ITP1_2_A`; local problems live in
+`problems/yukicoder/1`, `problems/dmoj/aplusb`, `problems/laptrinhonline/tichpxmst`, `problems/husc/free002`, `problems/timus/1000`, `problems/poj/1000`, `problems/hackerearth/toggle-string`, `problems/infoarena/suma`, `problems/dotcpp/1000`, `problems/ecnu/1`, `problems/aceptaelreto/100`, `problems/acmp/1`, `problems/usaco/1444`, `problems/projecteuler/1`, `problems/librarychecker/aplusb`, `problems/boj/1000`, `problems/spoj/TEST`, `problems/eolymp/1`, `problems/ojuz/APIO14_palindrome`, `problems/tioj/1001`, `problems/nzoi/1040`, `problems/codechef/FLOW001`, `problems/zerojudge/a001`, `problems/informatics/1`, `problems/luogu/P1001`, `problems/quera/368743`, `problems/loj/1`, `problems/ucup/28900`, `problems/szkopul/18l` and `problems/aoj/ITP1_2_A`; local problems live in
 `problems/local/sum`. Contests use the same grouping. Keys and references
 stay unchanged (`atcoder:abc086_a`, `atcoder-abc086_a`, `local:sum`,
 `contest/A`); there is no site/native reference syntax. Active links, fetch,

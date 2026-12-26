@@ -43,6 +43,7 @@ pub enum Host {
     Uoj,
     Loj,
     Luogu,
+    Quera,
     Eolymp,
     EolympContent,
     Ojuz,
@@ -108,6 +109,7 @@ impl Host {
             Self::OjuzStatic => "static.oj.uz",
             Self::EolympContent => "eolympusercontent.com",
             Self::Luogu => "www.luogu.com.cn",
+            Self::Quera => "quera.org",
             Self::AojDescriptions => "judgeapi.u-aizu.ac.jp",
             Self::AojSamples => "judgedat.u-aizu.ac.jp",
             Self::LibraryCheckerApi => "v3.api.judge.yosupo.jp",
@@ -139,6 +141,7 @@ impl Host {
             | Self::OjuzStatic
             | Self::EolympContent
             | Self::Luogu
+            | Self::Quera
             | Self::Usaco
             | Self::Acmp
             | Self::Aceptaelreto

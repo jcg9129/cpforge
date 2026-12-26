@@ -528,7 +528,7 @@ contents are never parsed or written.
 
 HTTP goes through one cpf dispatcher that performs every redirect, retry
 and conditional request itself under a persistent per-host permit shared by
-all `cpf` processes (spacing AtCoder, Codeforces, Kattis, yukicoder, DMOJ, HUSC, Timus, Dotcpp, infoarena, EOJ, Acepta el Reto, USACO, Luogu, Szkopuł, Baekjoon, SPOJ, Eolymp, oj.uz, QOJ, Universal Cup, UOJ, LibreOJ, each Eolymp wire host, each oj.uz wire host, each AOJ wire host and each Library Checker wire host 2 s, CSES 1 s, Project Euler 5 s, one request at a time
+all `cpf` processes (spacing AtCoder, Codeforces, Kattis, yukicoder, DMOJ, HUSC, Timus, Dotcpp, infoarena, EOJ, Acepta el Reto, USACO, Luogu, Quera, Szkopuł, Baekjoon, SPOJ, Eolymp, oj.uz, QOJ, Universal Cup, UOJ, LibreOJ, each Eolymp wire host, each oj.uz wire host, each AOJ wire host and each Library Checker wire host 2 s, CSES 1 s, Project Euler 5 s, one request at a time
 per host), honours `Retry-After`, persists cooldowns, never retries a
 challenge, and bounds each invocation (200 requests, 15 minutes of network
 time). A bulk selection is enumerated with one request and refused before
@@ -618,6 +618,11 @@ Initial feature release adapters:
   no checker/interactive hints. Each host uses 2 s courtesy. At most 20
   examples; zero valid. Contests (`/compete/...`), login and lists unsupported.
   Synthetic fixtures are written from scratch; see sites §8.24.
+- **Quera:** one HTTPS GET to `quera.org/problemset/<pk>`; read exactly
+  one `script#__NEXT_DATA__`, validate `props.pageProps.problem.pk`, and
+  reject zip-only projects before publication. Normalize Markdown newlines,
+  map Persian/Arabic-Indic digits in limits and heading numbers, and pair
+  fenced input/output sections in order. Standard I/O; no contest parser.
 - **Luogu:** only `www.luogu.com.cn/problem/<pid>` (bare host normalizes
   to `www.`), with case-sensitive `[A-Z][A-Za-z0-9_]{1,31}` ids. One HTML
   request supplies the `lentille-context` JSON: validate template and pid,

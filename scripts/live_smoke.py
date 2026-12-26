@@ -65,12 +65,12 @@ class Problem:
 # Library Checker A + B (API and bucket), Project Euler problem 1
 # (answer-only, no samples), LibreOJ A + B (read-only POST),
 # USACO stdin/stdout contest problem 1444, AOJ Comparison (description and samples APIs),
-# Luogu P1001 (embedded JSON samples), Szkopuł Narciarze (inline HTML),
+# Quera 3405 (Next.js Markdown samples), Luogu P1001 (embedded JSON samples), Szkopuł Narciarze (inline HTML),
 # Baekjoon A+B, SPOJ Life, the Universe, and Everything, Eolymp No.1,
 # oj.uz APIO 2014 Palindrome (PDF metadata, optional sample ZIP),
 # NTHUOJ 15115, NTUCPC 1001, TIOJ 1001, NZOI Training 1040, CodeChef FLOW001 (PRACTICE API), and ZeroJudge a001 (JSON API).
 # Algotester 40500 (English archive page), Informatics 1 (public JSON API).
-# Rotate over three UTC ISO weeks (forty-one wire hosts).
+# Rotate over three UTC ISO weeks (forty-two wire hosts).
 # Three groups keep every reservation within the 24-request ceiling.
 PROBLEMS = (
     Problem("atcoder:abc086_a", "https://atcoder.jp/contests/abc086/tasks/abc086_a", "atcoder.jp"),
@@ -110,6 +110,7 @@ PROBLEMS = (
     Problem("ntucpc:1001", "https://oj.ntucpc.org/problems/1001", "oj.ntucpc.org"),
     Problem("husc:free002", "https://coder.husc.edu.vn/problem/free002", "coder.husc.edu.vn"),
     Problem("laptrinhonline:tichpxmst", "https://laptrinhonline.club/problem/tichpxmst", "laptrinhonline.club"),
+    Problem("quera:3405", "https://quera.org/problemset/3405", "quera.org"),
 )
 REQUEST_BUDGET = 24
 CLASSES = {
