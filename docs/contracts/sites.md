@@ -3223,9 +3223,11 @@ the DMOJ and laptrinhonline parsers and their behaviour are unchanged.
 - **Recognition and kind (SI-49.02):** exactly one `script#__NEXT_DATA__`;
   otherwise `unrecognized{markers}`. Parse script text as JSON (malformed
   JSON → `parser_failure{metadata}`). Require object
-  `props.pageProps.problem` with integer `pk` equal to the requested native;
+  `props.pageProps.problem` with `pk` equal to the requested native (real
+  pages carry it as a decimal string; a JSON integer is accepted too);
   missing/mismatched values return `unrecognized{markers}`. A nonempty
-  `allowed_file_types` array containing only `Zip` returns
+  `allowed_file_types` array whose entries (objects with a `label`, as on
+  real pages, or plain strings) are all `Zip` returns
   `unsupported{kind}` during recognition, before samples or cache
   publication. Otherwise batch, standard I/O, no checker or attachment.
   `has_sample_test` does not control sample parsing.

@@ -21,13 +21,22 @@ fn problem(doc: &Document, native: &str) -> Result<Value, Failure> {
     let data: Value =
         serde_json::from_str(&script.text()).map_err(|_| fail("parser_failure", "metadata"))?;
     let problem = &data["props"]["pageProps"]["problem"];
-    if !problem.is_object() || problem["pk"].as_u64() != native.parse::<u64>().ok() {
+    // Real pages carry `pk` as a JSON string ("368743"); accept a number too.
+    let pk = match &problem["pk"] {
+        Value::String(text) => text.parse::<u64>().ok(),
+        other => other.as_u64(),
+    };
+    if !problem.is_object() || pk.is_none() || pk != native.parse::<u64>().ok() {
         return Err(fail("unrecognized", "markers"));
     }
     if problem["allowed_file_types"]
         .as_array()
         .is_some_and(|types| {
-            !types.is_empty() && types.iter().all(|kind| kind.as_str() == Some("Zip"))
+            // Real entries are objects (`{"label": "C++", "extension": ".cpp"}`).
+            !types.is_empty()
+                && types
+                    .iter()
+                    .all(|kind| kind.as_str().or_else(|| kind["label"].as_str()) == Some("Zip"))
         })
     {
         return Err(fail("unsupported", "kind"));
