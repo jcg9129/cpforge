@@ -27,6 +27,7 @@ pub enum Host {
     Dmoj,
     Timus,
     Poj,
+    Algotester,
     Infoarena,
     Dotcpp,
     Ecnu,
@@ -74,6 +75,7 @@ impl Host {
             Self::Yukicoder => "yukicoder.me",
             Self::Dmoj => "dmoj.ca",
             Self::Poj => "poj.org",
+            Self::Algotester => "algotester.com",
             Self::Infoarena => "infoarena.ro",
             Self::Dotcpp => "www.dotcpp.com",
             Self::Ecnu => "acm.ecnu.edu.cn",
@@ -140,6 +142,7 @@ impl Host {
             | Self::Dotcpp
             | Self::Infoarena
             | Self::Poj
+            | Self::Algotester
             | Self::Husc
             | Self::Laptrinhonline
             | Self::Timus

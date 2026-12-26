@@ -72,3 +72,6 @@ tests/fixtures/sites/nthu/** -text
 
 # HUSC canonical sample fixtures preserve literal CR/CRLF and UTF-8 bytes.
 tests/fixtures/sites/husc/** -text
+
+# Algotester HTML and canonical sample expectations are byte-exact UTF-8.
+tests/fixtures/sites/algotester/** -text

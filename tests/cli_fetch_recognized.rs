@@ -314,7 +314,6 @@ fn every_recognised_site_fails_before_http_even_offline() {
         "https://acm.hdu.edu.cn/showproblem.php?pid=1000",
         "https://oj.vnoi.info/problem/a",
         "https://informatics.msk.ru/mod/statements/view.php?chapterid=1",
-        "https://algotester.com/ArchiveProblem/DisplayWithFile/1",
         "https://lightoj.com/problem/a",
         "https://onlinejudge.org/index.php?page=show_problem&problem=1",
         "https://livearchive.onlinejudge.org/index.php?page=show_problem&problem=1",

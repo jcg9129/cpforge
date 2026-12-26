@@ -62,6 +62,7 @@ Also implemented:
   EOJ (`acm.ecnu.edu.cn/problem/<n>/`, token `ecnu`; synthetic HTML fixtures),
   Acepta el Reto (`aceptaelreto.com/problem/statement.php?id=<n>`, Spanish one-page HTML; synthetic fixtures),
   Timus (`acm.timus.ru` archive problems), POJ (`poj.org`, plain HTTP; synthetic fixtures),
+  Algotester (`algotester.com` archive problems; English HTML and table samples; synthetic fixtures),
   acmp (`acmp.ru` numbered problems; strict Windows-1251 HTML and table samples),
   Baekjoon (`acmicpc.net/problem/<n>`, numbered problems and HTML samples),
   SPOJ (`www.spoj.com/problems/<CODE>/`, uppercase codes; synthetic HTML fixtures),

@@ -19,7 +19,6 @@ pub(crate) fn no_parser(identity: &RemoteIdentity) -> bool {
             | "hdu"
             | "vnoj"
             | "informatics"
-            | "algotester"
             | "lightoj"
             | "uva"
             | "livearchive"
@@ -361,6 +360,7 @@ mod tests {
                     | "ecnu"
                     | "aceptaelreto"
                     | "husc"
+                    | "algotester"
             )
         );
     }
