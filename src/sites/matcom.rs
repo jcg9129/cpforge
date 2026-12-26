@@ -150,7 +150,9 @@ fn limits(content: Element<'_>, warnings: &mut Vec<String>) -> (Option<i64>, Opt
         .iter()
         .find(|line| line.starts_with("g++"))
         .unwrap_or(&lines[0]);
-    let values = selected.split_once(" (").and_then(|(name, rest)| {
+    // Real labels hold their own parentheses (`g++ (GCC) 13.2.0 (2 s, 1024 MiB)`):
+    // the limits are the last parenthesised group.
+    let values = selected.rsplit_once(" (").and_then(|(name, rest)| {
         (!name.is_empty())
             .then_some(rest)?
             .strip_suffix(')')?

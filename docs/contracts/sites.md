@@ -3584,7 +3584,9 @@ unchanged.
   In the `h5` starting `Time & Memory limits`, read the
   `a[data-toggle="tooltip"]` title attribute after entity decoding. Split
   literal `<br>` lines; select the first label starting `g++`, else the
-  first line. Selected syntax is `<label> (<decimal> s, <int> MiB)`;
+  first line. Selected syntax is `<label> (<decimal> s, <int> MiB)`, the
+  limits being the last parenthesised group (real labels hold their own,
+  `g++ (GCC) 13.2.0 (2 s, 1024 MiB)`);
   accept `MB` too, checked ×1000 to whole ms and ×2^20 bytes. A malformed
   selected field gives `limits_unparsed{time_ms}` or
   `limits_unparsed{memory_bytes}`. No tooltip or empty title means both
