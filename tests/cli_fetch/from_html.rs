@@ -20,6 +20,7 @@ const SUPPORTED: &[(&str, &str)] = &[
     ("koistudy", "ordinary"),
     ("ecnu", "ordinary"),
     ("aceptaelreto", "ordinary"),
+    ("jutge", "ordinary"),
     ("projecteuler", "ordinary"),
     ("usaco", "ordinary"),
     ("luogu", "ordinary"),

@@ -119,6 +119,12 @@ impl<'a> Element<'a> {
             if name.ns == html5ever::ns!(html) && name.local.as_ref() == tag)
     }
 
+    /// Match an element in the MathML namespace, distinct from HTML tags.
+    pub(crate) fn is_mathml_tag(self, tag: &str) -> bool {
+        matches!(&self.document.nodes[self.id].kind, Kind::Element { name, .. }
+            if name.ns == html5ever::ns!(mathml) && name.local.as_ref() == tag)
+    }
+
     /// Read an unnamespaced attribute after HTML entity decoding.
     pub fn attr(self, attribute: &str) -> Option<String> {
         let Kind::Element { attrs, .. } = &self.document.nodes[self.id].kind else {
@@ -206,11 +212,19 @@ impl<'a> Element<'a> {
 
     /// Descendant text, omitting matching elements and their entire subtrees.
     pub fn text_excluding(self, mut exclude: impl FnMut(Self) -> bool) -> String {
+        self.text_replacing(|e| exclude(e).then(String::new))
+    }
+
+    /// Descendant text, replacing selected element subtrees in DOM order.
+    pub(crate) fn text_replacing(self, mut replace: impl FnMut(Self) -> Option<String>) -> String {
         let mut text = String::new();
         let mut pending = vec![self.id];
         while let Some(id) = pending.pop() {
-            if id != self.id && self.document.element(id).is_some_and(&mut exclude) {
-                continue;
+            if id != self.id {
+                if let Some(replacement) = self.document.element(id).and_then(&mut replace) {
+                    text.push_str(&replacement);
+                    continue;
+                }
             }
             let node = &self.document.nodes[id];
             if let Kind::Text(part) = &node.kind {

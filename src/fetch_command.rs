@@ -402,6 +402,16 @@ fn resolve(root: &Path, cwd: &Path, operand: &str) -> Result<Resolved, Error> {
     if operand.contains("://") {
         return sites::resolve(operand).map_err(|e| e.into_error());
     }
+    // A new Jutge reference defaults to English; an existing problem keeps
+    // its recorded translation through the normal metadata path below.
+    if operand.starts_with("jutge:")
+        && matches!(
+            selection::lookup(root, operand),
+            Err(selection::SelectionError::NotFound { .. })
+        )
+    {
+        return sites::resolve(operand).map_err(|e| e.into_error());
+    }
     let document = if let Some(contest) = operand.strip_prefix("contest:") {
         selection::read_contest(root, contest)?
     } else {
@@ -421,16 +431,20 @@ fn resolve(root: &Path, cwd: &Path, operand: &str) -> Result<Resolved, Error> {
     } else {
         "problem"
     };
-    let url = document
-        .get(table)
-        .and_then(|t| t.get("url"))
-        .and_then(Item::as_str)
-        .ok_or_else(|| Error::Workspace("no recorded URL to fetch".into()))?;
-    let resolved = sites::resolve(url).map_err(|e| e.into_error())?;
     let identity = document
         .get(table)
         .and_then(|t| t.get("id"))
         .and_then(Item::as_str);
+    let stored_url = document.get(table).and_then(|t| t.get("url"));
+    if stored_url.is_none() && table == "problem" {
+        if let Some(identity) = identity.filter(|id| id.starts_with("jutge:")) {
+            return sites::resolve(identity).map_err(|e| e.into_error());
+        }
+    }
+    let url = stored_url
+        .and_then(Item::as_str)
+        .ok_or_else(|| Error::Workspace("no recorded URL to fetch".into()))?;
+    let resolved = sites::resolve(url).map_err(|e| e.into_error())?;
     let bound = match &resolved {
         Resolved::Problem(p) if table == "problem" => {
             identity == Some(p.identity.to_string().as_str())

@@ -1,0 +1,4 @@
+adapter = "jutge"
+input = "https://jutge.org/problems/P10047_en/zip"
+selection = "problem"
+expect = {failure = "unsupported", reason = "url"}

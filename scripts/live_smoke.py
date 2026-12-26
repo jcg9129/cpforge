@@ -70,7 +70,8 @@ class Problem:
 # oj.uz APIO 2014 Palindrome (PDF metadata, optional sample ZIP),
 # NTHUOJ 15115, NTUCPC 1001, TIOJ 1001, NZOI Training 1040, CodeChef FLOW001 (PRACTICE API), and ZeroJudge a001 (JSON API).
 # Algotester 40500 (English archive page), Informatics 1 (public JSON API).
-# Rotate over three UTC ISO weeks (forty-three wire hosts).
+# Jutge P10047 (classic pandoc statement, English translation).
+# Rotate over three UTC ISO weeks (forty-four wire hosts).
 # Three groups keep every reservation within the 24-request ceiling.
 PROBLEMS = (
     Problem("atcoder:abc086_a", "https://atcoder.jp/contests/abc086/tasks/abc086_a", "atcoder.jp"),
@@ -111,6 +112,7 @@ PROBLEMS = (
     Problem("ntucpc:1001", "https://oj.ntucpc.org/problems/1001", "oj.ntucpc.org"),
     Problem("husc:free002", "https://coder.husc.edu.vn/problem/free002", "coder.husc.edu.vn"),
     Problem("laptrinhonline:tichpxmst", "https://laptrinhonline.club/problem/tichpxmst", "laptrinhonline.club"),
+    Problem("jutge:P10047", "https://jutge.org/problems/P10047_en", "jutge.org"),
     Problem("quera:3405", "https://quera.org/problemset/3405", "quera.org"),
 )
 REQUEST_BUDGET = 24

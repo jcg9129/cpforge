@@ -1,0 +1,4 @@
+adapter = "jutge"
+input = "https://jutge.org/"
+selection = "problem"
+expect = {failure = "unsupported", reason = "url"}

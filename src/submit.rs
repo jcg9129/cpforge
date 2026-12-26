@@ -573,6 +573,16 @@ fn submit_url(identity: &str, url: Option<&str>) -> Option<String> {
     {
         return None;
     }
+    if site == "jutge" {
+        crate::names::RemoteIdentity::parse(identity).ok()?;
+        let fallback = format!("https://jutge.org/problems/{task}_en");
+        let crate::sites::Resolved::Problem(problem) =
+            crate::sites::resolve(url.unwrap_or(&fallback)).ok()?
+        else {
+            return None;
+        };
+        return (problem.identity.to_string() == identity).then_some(problem.url);
+    }
     if site == "informatics" {
         crate::names::RemoteIdentity::parse(identity).ok()?;
         return Some(format!(

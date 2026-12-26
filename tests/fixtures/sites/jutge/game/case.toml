@@ -1,0 +1,4 @@
+adapter = "jutge"
+input = "https://jutge.org/problems/G10047_en"
+selection = "problem"
+expect = {failure = "unsupported", reason = "kind"}

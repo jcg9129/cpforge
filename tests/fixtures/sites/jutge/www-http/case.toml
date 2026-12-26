@@ -1,0 +1,12 @@
+adapter = "jutge"
+input = "http://WWW.JUTGE.ORG/problems/P10047_en/?ignored=1#samples"
+selection = "problem"
+expect = {identity = "jutge:P10047", url = "https://jutge.org/problems/P10047_en", kind = "batch", limits = {}, availability = {title = true, kind = true, time_ms = false, memory_bytes = false}, warnings = [], samples = [{input = "1 2\n", answer = "3\n"}, {input = "4 7\n", answer = "11\n"}], title = "Suma sintètica"}
+
+[[exchange]]
+url = "https://jutge.org/problems/P10047_en"
+conditional = false
+status = 200
+headers = [["Content-Type", "text/html; charset=utf-8"]]
+body = "body-0.html"
+body_encoding = "identity"

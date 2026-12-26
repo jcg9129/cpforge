@@ -1,0 +1,4 @@
+adapter = "jutge"
+input = "https://jutge.org/competitions"
+selection = "problem"
+expect = {failure = "unsupported", reason = "contest_no_parser"}

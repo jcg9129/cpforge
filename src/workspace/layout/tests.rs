@@ -106,6 +106,7 @@ fn mapping_and_inverse_preserve_keys() {
         ("loj:9999999", "loj-9999999", ["loj", "9999999"]),
         ("infoarena:suma", "infoarena-suma", ["infoarena", "suma"]),
         ("koistudy:1", "koistudy-1", ["koistudy", "1"]),
+        ("jutge:P10047", "jutge-P10047", ["jutge", "P10047"]),
         ("dotcpp:1000", "dotcpp-1000", ["dotcpp", "1000"]),
         ("ecnu:1", "ecnu-1", ["ecnu", "1"]),
         (
@@ -272,6 +273,7 @@ fn binding_and_cwd_use_the_whole_location() {
             "dmoj:sum1",
             "laptrinhonline:sum1",
             "husc:sum1",
+            "jutge:P10047",
             "timus:1000",
             "qoj:1",
             "ucup:1",
