@@ -89,6 +89,6 @@ Next, [choose a judge](judging.md) when plain comparison is insufficient.
 
 For file-I/O problems, `cpf test` uses the names in `[config] io` in
 `problem.toml`: it stages the input and judges the declared output file.
-Codeforces and USACO fetches record these names when creating the problem.
+Codeforces, USACO and infoarena fetches record these names when creating the problem.
 Refetch warns about differences and preserves your declaration. File-based
 I/O remains unsupported by `cpf stress`.

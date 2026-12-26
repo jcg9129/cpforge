@@ -348,7 +348,14 @@ mod tests {
             no_parser(&p.identity),
             !matches!(
                 p.identity.site().as_str(),
-                "tioj" | "ntucpc" | "nzoi" | "codechef" | "zerojudge" | "acmp" | "poj"
+                "tioj"
+                    | "ntucpc"
+                    | "nzoi"
+                    | "codechef"
+                    | "zerojudge"
+                    | "acmp"
+                    | "poj"
+                    | "infoarena"
             )
         );
     }
@@ -485,6 +492,12 @@ mod tests {
                 "/showproblem.php?pid=1000",
                 "hdu:1000",
                 "https://acm.hdu.edu.cn/showproblem.php?pid=1000",
+            ),
+            (
+                &["infoarena.ro", "www.infoarena.ro"],
+                "/problema/nave_interdimensionale",
+                "infoarena:nave_interdimensionale",
+                "https://infoarena.ro/problema/nave_interdimensionale",
             ),
             (
                 &["poj.org", "www.poj.org"],
@@ -676,6 +689,8 @@ mod tests {
             "https://acm.hdu.edu.cn/contest/problem?pid=1",
             "https://acm.hdu.edu.cn/contests/contest_show.php?cid=2",
             "https://acm.hdu.edu.cn/contest/problems?pid=1",
+            "https://infoarena.ro/concursuri",
+            "https://infoarena.ro/runda/olimpiada",
             "https://poj.org/showcontest?contest_id=1",
             "https://poj.org/problem?id=1000&cid=1",
             "https://oj.vnoi.info/contest/c",
@@ -724,6 +739,9 @@ mod tests {
             "https://codingcompetitions.withgoogle.com/codejam/round/short/00000000000000ab",
             "https://acm.hdu.edu.cn/showproblem.php",
             "https://acm.hdu.edu.cn/showproblem.php?pid=999",
+            "https://infoarena.ro/arhiva",
+            "https://infoarena.ro/problema/_suma",
+            "https://infoarena.ro/problema/Suma",
             "https://poj.org/problem?id=0",
             "https://zerojudge.tw/ShowProblem?problemid=1001",
             "https://onlinejudge.org/external/1/100.pdf",
@@ -921,6 +939,12 @@ mod tests {
                 vec!["999".into(), "1000000".into(), "01000".into()],
             ),
             (
+                "infoarena",
+                "0".into(),
+                "z".repeat(54),
+                vec!["a".repeat(55), "_a".into(), "A".into(), "a.b".into()],
+            ),
+            (
                 "poj",
                 "1000".into(),
                 "99999".into(),
@@ -1007,6 +1031,7 @@ mod tests {
                             | "zerojudge"
                             | "acmp"
                             | "poj"
+                            | "infoarena"
                             | "laptrinhonline"
                     )
                 );

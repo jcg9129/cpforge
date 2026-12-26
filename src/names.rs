@@ -341,6 +341,7 @@ pub(crate) const SITES: &[&str] = &[
     "dmoj",
     "timus",
     "poj",
+    "infoarena",
     "laptrinhonline",
     "librarychecker",
     "projecteuler",
@@ -544,6 +545,14 @@ impl RemoteIdentity {
             "hdu" => (
                 "[1-9][0-9]{3,5}",
                 (4..=6).contains(&native.len()) && cses_contest_native(native),
+            ),
+            "infoarena" => (
+                "[a-z0-9][a-z0-9_-]{0,53}",
+                (1..=54).contains(&native.len())
+                    && native.as_bytes()[0].is_ascii_alphanumeric()
+                    && native.bytes().all(|b| {
+                        b.is_ascii_lowercase() || b.is_ascii_digit() || matches!(b, b'_' | b'-')
+                    }),
             ),
             "poj" => (
                 "[1-9][0-9]{3,4}",

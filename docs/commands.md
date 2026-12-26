@@ -1048,7 +1048,7 @@ call; it conflicts with `--switch`. Neither flag is accepted with `--history`.
 With `--json`, the fetch document remains the only stdout document.
 
 `cpf fetch` creates or updates problems from AtCoder, CSES, Codeforces,
-Kattis, yukicoder, DMOJ, laptrinhonline.club, Timus, POJ, acmp, USACO, QOJ, Universal Cup, UOJ, AOJ, LibreOJ, Luogu, Szkopuł, Baekjoon, SPOJ, Eolymp, oj.uz, TIOJ, NTUCPC, NZOI Training, CodeChef, ZeroJudge, Library Checker and Project Euler: their metadata (title, limits, kind, URL) and their
+Kattis, yukicoder, DMOJ, laptrinhonline.club, Timus, POJ, infoarena, acmp, USACO, QOJ, Universal Cup, UOJ, AOJ, LibreOJ, Luogu, Szkopuł, Baekjoon, SPOJ, Eolymp, oj.uz, TIOJ, NTUCPC, NZOI Training, CodeChef, ZeroJudge, Library Checker and Project Euler: their metadata (title, limits, kind, URL) and their
 sample tests. Project Euler is answer-only, stored as `output_only`, with
 zero samples and `no_samples`; it publishes no time or memory limits. It sends no
 login or cookies and uses HTTPS `GET`, except POJ’s plain HTTP `GET` and LibreOJ’s read-only public
@@ -1067,7 +1067,7 @@ cat saved.html | cpf fetch cses:1068 --from-html -
 
 The reference / `.` forms require an existing problem with a recorded URL;
 a URL can create a new problem. This manual path works for AtCoder, CSES,
-Codeforces public/gym, Kattis, yukicoder, DMOJ, laptrinhonline.club, Timus, POJ, acmp, Project Euler,
+Codeforces public/gym, Kattis, yukicoder, DMOJ, laptrinhonline.club, Timus, POJ, infoarena, acmp, Project Euler,
 USACO, Luogu, Baekjoon, SPOJ, TIOJ, NTUCPC and NZOI Training. Other parsers refuse with
 `unsupported{from_html}`; recognised sites without a parser still report
 `unsupported{no_parser}`. See [the adapter table](contracts/sites.md#831-saved-pages---from-html).
@@ -1159,6 +1159,18 @@ Kattis contest lists give `contest_no_parser`; a task not public on open fails
   warn `samples_unparsed`. Contests give `unsupported{contest_no_parser}`; other
   paths are refused before requests. Submit prints
   `https://laptrinhonline.club/problem/<code>/submit`;
+- an infoarena problem (`https://infoarena.ro/problema/<slug>`; `www` input
+  normalizes to the apex): `infoarena:<slug>`, key `infoarena-<slug>`, site
+  path `problems/infoarena/<slug>` (flat `problems/infoarena-<slug>`).
+  Slugs match `[a-z0-9][a-z0-9_-]{0,53}`. HTTP input becomes HTTPS; one
+  trailing slash, query and fragment are ignored. One HTML GET supplies
+  batch metadata and example-table rows. Validated file names are recorded
+  as `[config] io` on creation with `file_io_recorded`; `stdin, stdout`
+  leaves that override absent. Invalid names give `unsupported{file_io}`.
+  The wiki's same-problem `?action=edit` redirect gives `not_found` after
+  one exchange. `/concursuri…` and `/runda/…` give `contest_no_parser`;
+  archive and other paths give `unsupported{url}`, without requests.
+  Submit displays the problem URL. Saved HTML is supported. See sites §8.36.
 - a POJ problem (`http://poj.org/problem?id=<n>`; `www.poj.org` input resolves
   to `poj.org`): `poj:<n>`, key `poj-<n>`, `problems/poj/<n>`, numbers
   1000–99999. Fetched over plain HTTP: pages travel unencrypted and can be read
@@ -1475,7 +1487,7 @@ samples with a warning; judging them refuses before admission (7).
 
 **Network.** Every request to a host goes through one per-user permit
 shared by all cpf processes: at most one request at a time, 2 s apart for
-AtCoder, Codeforces, Kattis, yukicoder, DMOJ, laptrinhonline.club, Timus, POJ, acmp, USACO, Luogu, Szkopuł, Baekjoon, SPOJ, TIOJ, NTUCPC, NZOI Training, CodeChef, ZeroJudge, LibreOJ, QOJ, Universal Cup, UOJ, each Eolymp wire host, each oj.uz wire host, each AOJ wire host and each Library Checker wire host, 1 s for CSES and 5 s for Project Euler. `Retry-After`
+AtCoder, Codeforces, Kattis, yukicoder, DMOJ, laptrinhonline.club, Timus, POJ, infoarena, acmp, USACO, Luogu, Szkopuł, Baekjoon, SPOJ, TIOJ, NTUCPC, NZOI Training, CodeChef, ZeroJudge, LibreOJ, QOJ, Universal Cup, UOJ, each Eolymp wire host, each oj.uz wire host, each AOJ wire host and each Library Checker wire host, 1 s for CSES and 5 s for Project Euler. `Retry-After`
 and cooldowns are persisted before the next request (sites contract §4, §5). One invocation sends at most 200
 requests within 15 minutes (§3.4). The permit lives in the user cache
 directory (`CPF_CACHE_DIR`, else `http.cache_dir` in the user
@@ -1603,7 +1615,7 @@ cpf fetch https://judge.yosupo.jp/problem/aplusb
 cpf fetch https://yukicoder.me/contests/456 --only A
 ```
 
-For Codeforces and USACO file-I/O problems, creation records the validated
+For Codeforces, USACO and infoarena file-I/O problems, creation records the validated
 site names in `problem.toml`, for example `[config]` with
 `io = { input = "paint.in", output = "paint.out" }`. Standard sides are omitted.
 The informational `file_io_recorded` message confirms this; `cpf test` uses
@@ -1824,7 +1836,7 @@ Filters are the same for `ls`, `status` and `search`:
 |---|---|
 | `--status <s>` | with that workflow status (repeat for any of several) |
 | `--tag <t>` | with that tag (repeat: all of them) |
-| `--site <s>` | from that site (`local`, `atcoder`, `cses`, `codeforces`, `kattis`, `yukicoder`, `dmoj`, `timus`, `poj`, `laptrinhonline`, `librarychecker`, `projecteuler`, `qoj`, `ucup`, `uoj`, `usaco`, `aoj`, `loj`, `luogu`, `szkopul`, `boj`, `spoj`, `eolymp`, `ojuz`, `tioj`, `ntucpc`, `nzoi`, `codechef`, `zerojudge`; repeat for any) |
+| `--site <s>` | from that site (`local`, `atcoder`, `cses`, `codeforces`, `kattis`, `yukicoder`, `dmoj`, `timus`, `poj`, `infoarena`, `laptrinhonline`, `librarychecker`, `projecteuler`, `qoj`, `ucup`, `uoj`, `usaco`, `aoj`, `loj`, `luogu`, `szkopul`, `boj`, `spoj`, `eolymp`, `ojuz`, `tioj`, `ntucpc`, `nzoi`, `codechef`, `zerojudge`; repeat for any) |
 | `--contest <c>` | listed in that contest (repeat for any) |
 | `--created <range>`, `--updated <range>`, `--solved <range>` | with that date in the range |
 | `--archived-in <range>` | archived in the range (active problems restored from a snapshot, and snapshots with `--archived` or in `search`) |

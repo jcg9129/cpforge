@@ -1,0 +1,4 @@
+adapter = "infoarena"
+input = "https://infoarena.ro/runda/olimpiada"
+selection = "problem"
+expect = {failure = "unsupported", reason = "contest_no_parser"}

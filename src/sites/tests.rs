@@ -525,6 +525,7 @@ fn saved_page_support_covers_every_registered_site() {
         "dmoj",
         "timus",
         "poj",
+        "infoarena",
         "laptrinhonline",
         "projecteuler",
         "usaco",

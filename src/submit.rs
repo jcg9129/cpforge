@@ -630,6 +630,10 @@ fn submit_url(identity: &str, url: Option<&str>) -> Option<String> {
         crate::names::RemoteIdentity::parse(identity).ok()?;
         return Some(format!("https://train.nzoi.org.nz/problems/{task}/submit"));
     }
+    if site == "infoarena" {
+        crate::names::RemoteIdentity::parse(identity).ok()?;
+        return Some(format!("https://infoarena.ro/problema/{task}"));
+    }
     if site == "poj" {
         crate::names::RemoteIdentity::parse(identity).ok()?;
         return Some(format!("http://poj.org/submit?problem_id={task}"));

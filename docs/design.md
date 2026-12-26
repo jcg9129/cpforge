@@ -44,9 +44,9 @@ sandbox), redistributing statements, judge-equivalent timing.
 1. **CLI foundation.** Manual problems and tests, C++ build and run, reliable
    cancellation and timeouts, output caps, comparators, structured reports,
    safe file updates, `cpf` config and custom commands (`cpf cmd <name>`).
-2. **First useful release.** AtCoder, CSES, Codeforces, Kattis, yukicoder, DMOJ, Timus, USACO, Baekjoon, SPOJ, Eolymp, oj.uz, QOJ, Universal Cup, UOJ, Library Checker and Project Euler adapters (public
+2. **First useful release.** AtCoder, CSES, Codeforces, Kattis, yukicoder, DMOJ, Timus, infoarena, USACO, Baekjoon, SPOJ, Eolymp, oj.uz, QOJ, Universal Cup, UOJ, Library Checker and Project Euler adapters (public
    problems; AtCoder/CSES/Codeforces/yukicoder/Universal Cup contests; CSES problemset sections;
-   Codeforces HTML gyms; Kattis, DMOJ, Timus, Baekjoon and SPOJ statement HTML; QOJ, Universal Cup and UOJ metadata and sample ZIPs; Library Checker REST and bucket; Eolymp Flight JSON and raw sample files; oj.uz page metadata and optional plain sample ZIPs;
+   Codeforces HTML gyms; Kattis, DMOJ, Timus, infoarena, Baekjoon and SPOJ statement HTML; QOJ, Universal Cup and UOJ metadata and sample ZIPs; Library Checker REST and bucket; Eolymp Flight JSON and raw sample files; oj.uz page metadata and optional plain sample ZIPs;
    Project Euler answer-only metadata), simple
    and testlib checkers and validators, scores, **interactive problems with
    adaptive interactors** (protocol in `design-checkers.md`), file-based
@@ -528,7 +528,7 @@ contents are never parsed or written.
 
 HTTP goes through one cpf dispatcher that performs every redirect, retry
 and conditional request itself under a persistent per-host permit shared by
-all `cpf` processes (spacing AtCoder, Codeforces, Kattis, yukicoder, DMOJ, Timus, USACO, Luogu, Szkopuł, Baekjoon, SPOJ, Eolymp, oj.uz, QOJ, Universal Cup, UOJ, LibreOJ, each Eolymp wire host, each oj.uz wire host, each AOJ wire host and each Library Checker wire host 2 s, CSES 1 s, Project Euler 5 s, one request at a time
+all `cpf` processes (spacing AtCoder, Codeforces, Kattis, yukicoder, DMOJ, Timus, infoarena, USACO, Luogu, Szkopuł, Baekjoon, SPOJ, Eolymp, oj.uz, QOJ, Universal Cup, UOJ, LibreOJ, each Eolymp wire host, each oj.uz wire host, each AOJ wire host and each Library Checker wire host 2 s, CSES 1 s, Project Euler 5 s, one request at a time
 per host), honours `Retry-After`, persists cooldowns, never retries a
 challenge, and bounds each invocation (200 requests, 15 minutes of network
 time). A bulk selection is enumerated with one request and refused before
@@ -909,7 +909,7 @@ start processes are tested as refusals until the Windows supervisor exists.
 
 Design decisions:
 
-- Initial feature release sites: **AtCoder, CSES, Codeforces, Kattis, yukicoder, DMOJ, Timus, USACO, Baekjoon, SPOJ, Eolymp, oj.uz, QOJ, Universal Cup, UOJ, Library Checker and Project Euler** (public
+- Initial feature release sites: **AtCoder, CSES, Codeforces, Kattis, yukicoder, DMOJ, Timus, infoarena, USACO, Baekjoon, SPOJ, Eolymp, oj.uz, QOJ, Universal Cup, UOJ, Library Checker and Project Euler** (public
   HTML; CSES problemset and public numbered contests; Codeforces problems,
   contests and HTML gyms, best effort with manual fallback and no cookies
   or API; Kattis open.kattis.com problems from statement HTML; yukicoder problems and contests; DMOJ problem HTML; Timus archive HTML; Baekjoon numbered problem HTML; SPOJ uppercase-code problem HTML; Eolymp Flight JSON and raw files; oj.uz metadata and attachment ZIPs; QOJ, Universal Cup and UOJ metadata and sample ZIPs; Library Checker REST and public bucket; Project Euler answer-only metadata). CSES collections and login-only contests are not supported.

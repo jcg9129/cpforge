@@ -27,6 +27,7 @@ mod boj;
 mod c34;
 mod connections;
 mod eolymp;
+mod infoarena;
 mod laptrinhonline;
 mod librarychecker;
 mod loj;
@@ -390,6 +391,14 @@ fn replay_first_fetch_and_offline_refetch() {
                 ("dmoj", "half-second"),
                 ("dmoj", "fractional-ms"),
                 ("dmoj", "canonical-bytes"),
+                ("infoarena", "ordinary"),
+                ("infoarena", "stdio"),
+                ("infoarena", "input-file-only"),
+                ("infoarena", "output-file-only"),
+                ("infoarena", "canonical-bytes"),
+                ("infoarena", "two-sample-rows"),
+                ("infoarena", "no-example"),
+                ("infoarena", "bad-time"),
                 ("laptrinhonline", "ordinary"),
                 ("laptrinhonline", "two-examples"),
                 ("laptrinhonline", "comments"),

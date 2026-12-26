@@ -313,6 +313,7 @@ async fn si_2_06_identity_redirect_policy() {
         Host::Luogu,
         Host::Szkopul,
         Host::Boj,
+        Host::Infoarena,
         Host::Spoj,
         Host::Tioj,
         Host::Ntucpc,

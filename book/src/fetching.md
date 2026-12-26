@@ -16,7 +16,7 @@ directory holds samples; `tests.toml` registers them in the test catalog.
 Read the statement in your browser, then use `cpf switch cses:1068` to select it.
 Write your solution before running [the tests](testing.md).
 
-For Codeforces and USACO file-I/O problems, fetch records the site's names
+For Codeforces, USACO and infoarena file-I/O problems, fetch records the site's names
 under `[config]` in the new `problem.toml`, for example:
 
 ```toml
@@ -124,7 +124,7 @@ A saved challenge or login page still fails. Browser saving can change
 markup; `unrecognized` means required structure is missing.
 
 Saved pages work for AtCoder, CSES, Codeforces public/gym, Kattis, yukicoder,
-DMOJ, laptrinhonline.club, Timus, POJ, acmp, Project Euler, USACO, Luogu, Baekjoon, SPOJ, TIOJ, NTUCPC and NZOI Training.
+DMOJ, laptrinhonline.club, Timus, POJ, infoarena, acmp, Project Euler, USACO, Luogu, Baekjoon, SPOJ, TIOJ, NTUCPC and NZOI Training.
 Other adapters refuse `--from-html`.
 
 Next, [test the samples](testing.md). The

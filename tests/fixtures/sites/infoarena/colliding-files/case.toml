@@ -1,0 +1,12 @@
+adapter = "infoarena"
+input = "https://infoarena.ro/problema/suma"
+selection = "problem"
+expect = {failure = "unsupported", reason = "file_io"}
+
+[[exchange]]
+url = "https://infoarena.ro/problema/suma"
+conditional = false
+status = 200
+headers = [["Content-Type", "text/html; charset=utf-8"]]
+body = "body-0.html"
+body_encoding = "identity"

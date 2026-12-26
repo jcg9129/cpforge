@@ -182,6 +182,25 @@ impl<'a> Element<'a> {
         text
     }
 
+    /// Wiki table cells: only br elements break lines; source CR/LF is ignored.
+    pub(super) fn text_br_lines(self) -> String {
+        let mut text = String::new();
+        for id in self.document.walk(self.id) {
+            match &self.document.nodes[id].kind {
+                Kind::Text(part) => {
+                    text.extend(part.borrow().chars().filter(|&c| c != '\r' && c != '\n'))
+                }
+                Kind::Element { .. }
+                    if self.document.element(id).is_some_and(|e| e.is_tag("br")) =>
+                {
+                    text.push('\n')
+                }
+                _ => {}
+            }
+        }
+        text
+    }
+
     /// Descendant text, omitting matching elements and their entire subtrees.
     pub fn text_excluding(self, mut exclude: impl FnMut(Self) -> bool) -> String {
         let mut text = String::new();

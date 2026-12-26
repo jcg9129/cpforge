@@ -179,7 +179,7 @@ native error, never treated as success.
   | `flat` | `problems/<key>/`, `contests/<key>/` | `problems/<key>/`, `contests/<key>/` |
   | `site` | `problems/local/<name>/`, `contests/local/<name>/` | `problems/<site>/<native>/`, `contests/<site>/<native>/` |
 
-  `<site>` is the exact known site token (`atcoder`, `cses`, `codeforces`, `kattis`, `yukicoder`, `dmoj`, `timus`, `poj`, `laptrinhonline`, `librarychecker`, `projecteuler`, `qoj`, `ucup`, `uoj`, `usaco`, `aoj`, `loj`, `luogu`, `szkopul`, `boj`, `spoj`, `eolymp`, `ojuz`, `ntucpc`, `nzoi`, …); `local`
+  `<site>` is the exact known site token (`atcoder`, `cses`, `codeforces`, `kattis`, `yukicoder`, `dmoj`, `timus`, `poj`, `infoarena`, `laptrinhonline`, `librarychecker`, `projecteuler`, `qoj`, `ucup`, `uoj`, `usaco`, `aoj`, `loj`, `luogu`, `szkopul`, `boj`, `spoj`, `eolymp`, `ojuz`, `ntucpc`, `nzoi`, …); `local`
   is reserved as a group folder name. The inverse mapping validates the
   site's native grammar. CSES problem native ids match
   `[1-9][0-9]{0,6}(-[a-z][a-z0-9]{0,3})?`: numeric problemset ids or
@@ -254,6 +254,10 @@ native error, never treated as success.
   Timus problem natives match `[1-9][0-9]{3}` (1000–9999); `timus:1000`
   has key `timus-1000`, site location `problems/timus/1000` and flat location
   `problems/timus-1000`. Timus has no contest identity or bulk selection.
+  infoarena natives match `[a-z0-9][a-z0-9_-]{0,53}`; `infoarena:suma`
+  has key `infoarena-suma`, site location `problems/infoarena/suma` and
+  flat location `problems/infoarena-suma`. The 54-byte slug bound keeps
+  the key within 64 bytes. No contest identity or bulk selection (sites §8.36).
   POJ natives match `[1-9][0-9]{3,4}` (1000–99999); `poj:1000` has key
   `poj-1000`, site location `problems/poj/1000` and flat location
   `problems/poj-1000`. No contest identity or bulk selection (sites §8.32).
@@ -4562,7 +4566,7 @@ through the shared fixture helper.
   --apply` (flat → site) moves it, and the next fetch finds it at its new
   location.
 
-- `SG-IO01` **Fetch file I/O:** Codeforces and USACO creation records both,
+- `SG-IO01` **Fetch file I/O:** Codeforces, USACO and infoarena creation records both,
   input-only and output-only names in the staged config and warns
   `file_io_recorded`; `cpf test` uses the recorded files. Invalid paths and
   colliding names publish nothing. Offline equal refetch warns neither token

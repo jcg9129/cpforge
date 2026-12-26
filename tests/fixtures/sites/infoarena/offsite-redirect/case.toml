@@ -1,0 +1,12 @@
+adapter = "infoarena"
+input = "https://infoarena.ro/problema/suma"
+selection = "problem"
+expect = {failure = "network", reason = "redirect_offsite"}
+
+[[exchange]]
+url = "https://infoarena.ro/problema/suma"
+conditional = false
+status = 302
+headers = [["Content-Type", "text/html; charset=utf-8"], ["Location", "https://other.invalid/problema/suma?action=edit"]]
+body = "body-0.html"
+body_encoding = "identity"

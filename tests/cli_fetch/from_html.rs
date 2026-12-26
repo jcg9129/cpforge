@@ -12,6 +12,7 @@ const SUPPORTED: &[(&str, &str)] = &[
     ("laptrinhonline", "ordinary"),
     ("timus", "ordinary"),
     ("poj", "ordinary"),
+    ("infoarena", "ordinary"),
     ("projecteuler", "ordinary"),
     ("usaco", "ordinary"),
     ("luogu", "ordinary"),

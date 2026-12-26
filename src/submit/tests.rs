@@ -652,3 +652,16 @@ fn ntucpc_submit_uses_the_global_problem_number() {
         assert!(submit_url(&format!("ntucpc:{number}"), None).is_none());
     }
 }
+
+#[test]
+fn infoarena_submit_is_the_problem_page_and_validates_the_slug() {
+    for slug in ["suma", "nave_interdimensionale", &"a".repeat(54)] {
+        assert_eq!(
+            submit_url(&format!("infoarena:{slug}"), None),
+            Some(format!("https://infoarena.ro/problema/{slug}"))
+        );
+    }
+    for slug in ["", "Suma", "_suma", "a/b", &"a".repeat(55)] {
+        assert!(submit_url(&format!("infoarena:{slug}"), None).is_none());
+    }
+}

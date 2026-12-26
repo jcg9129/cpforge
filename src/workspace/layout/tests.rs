@@ -100,6 +100,7 @@ fn mapping_and_inverse_preserve_keys() {
         ("ucup:9999999", "ucup-9999999", ["ucup", "9999999"]),
         ("uoj:9999999", "uoj-9999999", ["uoj", "9999999"]),
         ("loj:9999999", "loj-9999999", ["loj", "9999999"]),
+        ("infoarena:suma", "infoarena-suma", ["infoarena", "suma"]),
         ("poj:1000", "poj-1000", ["poj", "1000"]),
         ("timus:1000", "timus-1000", ["timus", "1000"]),
         ("dmoj:sum1", "dmoj-sum1", ["dmoj", "sum1"]),
