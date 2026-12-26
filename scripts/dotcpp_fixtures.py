@@ -79,7 +79,6 @@ def main():
     case('unknown-id', '<div class=div_errorbox><h2>找不到这个问题!</h2></div>', failure='not_found')
     case('other-notice', '<div class=div_errorbox><h2>暂时无法访问</h2></div>', failure='unrecognized', reason='markers')
     case('missing-panel', page().replace('class=panel_prob>', 'class=other>'), failure='unrecognized', reason='markers')
-    case('missing-body', page().replace('class=panel_prob_body>', 'class=other>'), failure='unrecognized', reason='markers')
     case('output-first', page(sides='<div class=output><pre class=sampledata>1</pre></div>'), failure='parser_failure', reason='pairing')
     case('input-only', page(sides='<div class=input><pre class=sampledata>1</pre></div>'), failure='parser_failure', reason='pairing')
     case('missing-pre', page(sides='<div class=input></div>'), failure='parser_failure', reason='pairing')

@@ -81,7 +81,8 @@ fn limits(doc: &Document) -> Result<[Option<String>; 2], Failure> {
         .skip(1)
         .filter(|&e| markers::LIMIT.matches(e))
     {
-        let text = collapse(&span.text());
+        // Real spans start with a non-breaking space before the label.
+        let text = collapse(&span.text().replace('\u{a0}', " "));
         for (index, label) in ["时间限制:", "内存限制:"].into_iter().enumerate() {
             if let Some(value) = text.strip_prefix(label)
                 && values[index].replace(value.trim().to_owned()).is_some()
@@ -110,12 +111,10 @@ pub(crate) fn recognize(doc: &Document, reference: &ProblemRef) -> Result<(), Fa
         .descendants()
         .filter(|&e| markers::PANEL.matches(e))
         .collect();
+    // Real pages hold sample panels with an input and an output heading and a
+    // tag panel without one, so only the presence of a panel is required.
     if panels.is_empty() {
         return Err(fail("unrecognized", "markers"));
-    }
-    for panel in panels {
-        scoped(panel, markers::HEADING)?;
-        scoped(panel, markers::BODY)?;
     }
     Ok(())
 }

@@ -83,10 +83,14 @@ pub(crate) fn recognize(doc: &Document, native: &str) -> Result<(), Failure> {
 fn maximum(modal: Element<'_>, column: usize) -> Option<i64> {
     let mut maximum = None;
     for row in modal.descendants().filter(|e| e.is_tag("tr")) {
-        if row.children().any(|e| e.is_tag("th")) {
+        // Real rows label the case in a th cell: `<th>Case 1</th><td>1 sec</td><td>32 MB</td>`.
+        let cells: Vec<_> = row
+            .children()
+            .filter(|e| e.is_tag("td") || e.is_tag("th"))
+            .collect();
+        if cells.iter().all(|e| e.is_tag("th")) {
             continue;
         }
-        let cells: Vec<_> = row.children().filter(|e| e.is_tag("td")).collect();
         if cells.len() != 3 {
             return None;
         }

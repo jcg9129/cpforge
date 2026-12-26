@@ -2831,7 +2831,9 @@ contract text and fixtures are unchanged. Only the differences are listed.
   Empty or over-1024-byte titles give unavailable title and `title_unparsed`.
   Require the unique hidden modal id `limit_<n>`; missing/duplicate markers
   are `unrecognized{markers}`.
-- **Limits:** modal table case rows have `Case <k> | <decimal> sec | <int> MB`.
+- **Limits:** modal table case rows have `Case <k> | <decimal> sec | <int> MB`;
+  the case label is a `th` or `td` cell (real rows use `th`), the values are
+  `td` cells. A row made only of `th` cells is a header row.
   Take independent maxima: seconds × 1000 must be whole positive ms;
   MB × 2^20 must be positive bytes (exact arithmetic, at most 2^53).
   Zero rows or any malformed cell makes that field unavailable with
@@ -2888,11 +2890,13 @@ contract text and fixtures are unchanged. Only the differences are listed.
   contains `找不到这个问题` is `not_found`; other notices or missing markers
   are `unrecognized{markers}`. Require a unique
   `main.row_detail div.article-text` statement container and at least one
-  `div.panel_prob`, each with one `h2.h_inherit` and `div.panel_prob_body`.
+  `div.panel_prob`. Panels are not checked further: real sample panels hold
+  an input and an output heading, and the tag panel has none (real-page
+  cases, 2026-12-26).
 
   | Marker / label | Interpretation |
   |---|---|
-  | `span.tooltip-test`, `时间限制:` | Visible collapsed text after the title within its container, `<decimal>s`; checked whole positive milliseconds. Missing/malformed, fractional ms, zero or overflow → `limits_unparsed{time_ms}`. Ignore per-language `title` attributes. |
+  | `span.tooltip-test`, `时间限制:` | Visible text after the title within its container, with non-breaking spaces read as spaces (real spans start with one) and then collapsed; `<decimal>s`; checked whole positive milliseconds. Missing/malformed, fractional ms, zero or overflow → `limits_unparsed{time_ms}`. Ignore per-language `title` attributes. |
   | `span.tooltip-test`, `内存限制:` | Same scope; `<int>MB`, checked positive integer ×2^20 bytes. Missing/malformed, zero or overflow → `limits_unparsed{memory_bytes}`. |
   | Duplicate time or memory label | `unrecognized{markers}`. Sidebar limits never participate. |
   | `div.input` / `div.output` inside the statement | Document order, alternating input first; each must have exactly one `pre.sampledata`. Missing/duplicate pre or unpaired/misordered side → `parser_failure{pairing}`. More than 64 pairs → `parser_failure{too_many_samples}`. |
