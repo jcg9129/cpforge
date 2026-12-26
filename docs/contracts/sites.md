@@ -3058,7 +3058,8 @@ the DMOJ and laptrinhonline parsers and their behaviour are unchanged.
   `tr.sample-test-content` rows in order. More than one
   such table on the page gives `unrecognized{markers}`. Each sample row
   requires exactly one `td` with id `i_<k>` and one with id `o_<k>`, with
-  matching nonempty decimal suffixes; otherwise `parser_failure{pairing}`.
+  matching nonempty suffixes of digits and underscores (real ids join two
+  numbers, `i_70543_73425`); otherwise `parser_failure{pairing}`.
   Descendant cell text uses §7: entities decoded, `br` → LF, CRLF/CR → LF,
   NBSP → space, final LF when needed, empty sides retained. More than 64
   rows gives `parser_failure{too_many_samples}`. No table or no sample rows

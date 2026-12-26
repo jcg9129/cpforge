@@ -1308,7 +1308,11 @@ mod tests {
                 let inverse =
                     crate::workspace::layout::key_identity(id.directory().as_str()).unwrap();
                 assert_eq!(inverse.to_string(), id.to_string());
-                assert!(crate::names::ContestIdentity::parse(&id.to_string()).is_err());
+                // Sites with numbered contests share the number grammar
+                // between problem and contest identities (as NTUCPC does).
+                if !matches!(site, "matcom" | "toph") {
+                    assert!(crate::names::ContestIdentity::parse(&id.to_string()).is_err());
+                }
             }
             for native in
                 invalid

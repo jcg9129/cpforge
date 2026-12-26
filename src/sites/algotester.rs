@@ -121,7 +121,11 @@ fn side<'a>(row: Element<'a>, prefix: &str) -> Result<(Element<'a>, String), Fai
     let (cell, suffix) = cells
         .next()
         .ok_or_else(|| fail("parser_failure", "pairing"))?;
-    if cells.next().is_some() || suffix.is_empty() || !suffix.bytes().all(|b| b.is_ascii_digit()) {
+    // Real ids join two numbers: `i_70543_73425` / `o_70543_73425`.
+    if cells.next().is_some()
+        || suffix.is_empty()
+        || !suffix.bytes().all(|b| b.is_ascii_digit() || b == b'_')
+    {
         return Err(fail("parser_failure", "pairing"));
     }
     Ok((cell, suffix))
