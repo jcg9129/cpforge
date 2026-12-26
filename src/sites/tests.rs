@@ -581,6 +581,7 @@ fn saved_page_support_covers_every_registered_site() {
         let native = match site {
             "timus" | "hdu" | "poj" => "1000",
             "aceptaelreto" => "100",
+            "dotcpp" => "1000",
             "luogu" => "P1",
             "csacademy" => "a.b",
             "hackercup" => "2026.round.a",

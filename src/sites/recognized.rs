@@ -685,7 +685,11 @@ mod tests {
                     // Root already ends in a slash.
                     for slash in [
                         "",
-                        if path == "/" || identity == "poj:1000" || identity == "aceptaelreto:100" {
+                        if path == "/"
+                            || identity == "poj:1000"
+                            || identity == "aceptaelreto:100"
+                            || identity == "dotcpp:1000"
+                        {
                             ""
                         } else {
                             "/"
