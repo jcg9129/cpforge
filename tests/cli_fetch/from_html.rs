@@ -17,6 +17,7 @@ const SUPPORTED: &[(&str, &str)] = &[
     ("algotester", "ordinary"),
     ("infoarena", "ordinary"),
     ("dotcpp", "ordinary"),
+    ("koistudy", "ordinary"),
     ("ecnu", "ordinary"),
     ("aceptaelreto", "ordinary"),
     ("projecteuler", "ordinary"),

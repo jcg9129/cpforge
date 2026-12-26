@@ -31,6 +31,7 @@ pub enum Host {
     Algotester,
     Infoarena,
     Dotcpp,
+    KoiStudy,
     Ecnu,
     Aceptaelreto,
     Laptrinhonline,
@@ -82,6 +83,7 @@ impl Host {
             Self::Algotester => "algotester.com",
             Self::Infoarena => "infoarena.ro",
             Self::Dotcpp => "www.dotcpp.com",
+            Self::KoiStudy => "koistudy.net",
             Self::Ecnu => "acm.ecnu.edu.cn",
             Self::Aceptaelreto => "aceptaelreto.com",
             Self::Laptrinhonline => "laptrinhonline.club",
@@ -146,6 +148,7 @@ impl Host {
             | Self::Acmp
             | Self::Aceptaelreto
             | Self::Ecnu
+            | Self::KoiStudy
             | Self::Dotcpp
             | Self::Infoarena
             | Self::HackerEarth

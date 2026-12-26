@@ -654,6 +654,10 @@ fn submit_url(identity: &str, url: Option<&str>) -> Option<String> {
         crate::names::RemoteIdentity::parse(identity).ok()?;
         return Some(format!("https://acm.ecnu.edu.cn/problem/{task}/submit/"));
     }
+    if site == "koistudy" {
+        crate::names::RemoteIdentity::parse(identity).ok()?;
+        return Some(format!("https://koistudy.net/prob_page?NO={task}"));
+    }
     if site == "infoarena" {
         crate::names::RemoteIdentity::parse(identity).ok()?;
         return Some(format!("https://infoarena.ro/problema/{task}"));

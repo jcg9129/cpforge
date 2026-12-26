@@ -26,6 +26,7 @@ pub mod husc;
 pub mod infoarena;
 pub mod informatics;
 pub mod kattis;
+pub mod koistudy;
 pub mod librarychecker;
 pub mod loj;
 pub mod luogu;

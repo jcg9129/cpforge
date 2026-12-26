@@ -345,6 +345,7 @@ pub(crate) const SITES: &[&str] = &[
     "algotester",
     "infoarena",
     "dotcpp",
+    "koistudy",
     "ecnu",
     "aceptaelreto",
     "laptrinhonline",
@@ -598,6 +599,10 @@ impl RemoteIdentity {
             "acmp" => (
                 "[1-9][0-9]{0,4}",
                 native.len() <= 5 && cses_contest_native(native),
+            ),
+            "koistudy" => (
+                "[1-9][0-9]{0,6}",
+                native.len() <= 7 && cses_contest_native(native),
             ),
             "informatics" => ("[1-9][0-9]{0,6}", cses_contest_native(native)),
             "algotester" => ("[1-9][0-9]{0,6}", cses_contest_native(native)),

@@ -118,6 +118,7 @@ fn worker() {
         "www.hackerearth.com" => Host::HackerEarth,
         "infoarena.ro" => Host::Infoarena,
         "www.dotcpp.com" => Host::Dotcpp,
+        "koistudy.net" => Host::KoiStudy,
         "acm.ecnu.edu.cn" => Host::Ecnu,
         "aceptaelreto.com" => Host::Aceptaelreto,
         "laptrinhonline.club" => Host::Laptrinhonline,

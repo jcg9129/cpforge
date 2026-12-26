@@ -1,0 +1,4 @@
+adapter = "koistudy"
+input = "https://koistudy.net/probCollection/1"
+selection = "problem"
+expect = {failure = "unsupported", reason = "url"}

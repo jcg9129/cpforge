@@ -1,0 +1,12 @@
+adapter = "koistudy"
+input = "https://koistudy.net/prob_page?NO=1"
+selection = "problem"
+expect = {identity = "koistudy:1", url = "https://koistudy.net/prob_page?NO=1", kind = "batch", limits = {time_ms = 1000, memory_bytes = 134217728}, availability = {title = true, kind = true, time_ms = true, memory_bytes = true}, warnings = ["tolerance_hint"], samples = [{input = "2 5\n", answer = "7\n"}], title = "가상 합계"}
+
+[[exchange]]
+url = "https://koistudy.net/prob_page?NO=1"
+conditional = false
+status = 200
+headers = [["Content-Type", "text/html; charset=utf-8"]]
+body = "body-0.html"
+body_encoding = "identity"

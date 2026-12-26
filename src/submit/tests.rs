@@ -793,3 +793,12 @@ fn quera_submit_displays_canonical_problem_url() {
         assert_eq!(submit_url(&format!("quera:{native}"), None), None);
     }
 }
+
+#[test]
+fn koistudy_displays_the_canonical_problem_url() {
+    assert_eq!(
+        submit_url("koistudy:1", None).as_deref(),
+        Some("https://koistudy.net/prob_page?NO=1")
+    );
+    assert!(submit_url("koistudy:01", None).is_none());
+}
