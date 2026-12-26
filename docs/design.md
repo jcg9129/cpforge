@@ -550,7 +550,9 @@ Initial feature release adapters:
   through the shared contest machinery. No cookies or API. Challenges and
   login pages fail without retries; attachment-only gym statements stay
   manual (`cpf test add`). Attachments are never downloaded or parsed.
-  Problemset problem URLs are aliases of contest problem URLs.
+  Problemset problem URLs are aliases of contest problem URLs. Valid site
+  file-I/O names are recorded under `[config] io` on creation; refetch warns
+  on differences and preserves config.
 
 - **Kattis:** `open.kattis.com` problems from the statement HTML, including
   numbered sample tables and limits. Other instances, contests and bulk
@@ -628,7 +630,9 @@ Initial feature release adapters:
   canonical HTTPS query in cache/provenance and identity checks. One page
   supplies panel headings, statement and alternating sample headers with
   immediate `pre.in`/`pre.out` siblings. Use shared HTML canonical bytes.
-  Modern stdin/stdout is batch; input or output file specs are unsupported.
+  Modern stdin/stdout and file-I/O statements are batch. Valid input/output
+  file specs are recorded under `[config] io` on creation; refetch warns on
+  differences without editing config. Invalid or colliding names are refused.
   Unpublished limits are unavailable without warnings; an explicit time
   sentence supplies time only. The logo/navbar-only page means unknown cpid.
   Shared 2 s permit, no contests, bulk selection or submit URL.

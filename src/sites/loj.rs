@@ -124,6 +124,7 @@ fn parse(
     }
     Ok((
         Box::new(ParsedProblem {
+            io: Some(crate::report::FileIo::default()),
             identity: reference.identity.to_string(),
             url: reference.url.clone(),
             title,

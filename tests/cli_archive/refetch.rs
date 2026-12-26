@@ -22,6 +22,7 @@ fn fetched(f: &Fixture, input: &str, answer: &str) -> DocumentMut {
     let out = attempt.finish(
         &lock,
         Ok(Box::new(ParsedProblem {
+            io: Some(cpforge::report::FileIo::default()),
             identity: f.identity.into(),
             url: "https://atcoder.jp/contests/abc400/tasks/abc400_a".into(),
             title: Some("Problem".into()),

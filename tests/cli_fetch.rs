@@ -10,6 +10,8 @@ mod boj;
 mod codechef;
 #[path = "cli_fetch/eolymp.rs"]
 mod eolymp;
+#[path = "cli_fetch/file_io.rs"]
+mod file_io;
 #[path = "cli_fetch/from_html.rs"]
 mod from_html;
 #[path = "cli_fetch/librarychecker.rs"]

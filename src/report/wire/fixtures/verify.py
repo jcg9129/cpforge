@@ -818,12 +818,19 @@ def validate_placeholder_schema(value):
     if not isinstance(value, dict) or value.get("document") not in ["fetch", "status", "ls"]:
         return
     version = value["schema"]
-    assert version in [1, 2] or version == 3 and value["document"] == "fetch"
+    assert version in [1, 2] or version in [3, 4] and value["document"] == "fetch"
     for p in value["problems"]:
+        if value["document"] == "fetch" and "io" in p:
+            assert version >= 4 and p["outcome"] in ["committed", "unchanged"] and p["placeholder"] is None
+            assert list(p["io"]) == ["input", "output"]
+            for name in p["io"].values():
+                if name is not None: portable_name(name)
+            if all(p["io"][side] is not None for side in ["input", "output"]):
+                file_io_config(dict(**p["io"], stdin="null_device"))
         if value["document"] == "fetch" and p.get("provenance") is not None:
             provenance = p["provenance"]
             if "source" in provenance:
-                assert version == 3 and provenance["source"] == "file"
+                assert version >= 3 and provenance["source"] == "file"
                 assert "status" not in provenance and provenance["from_cache"] is False
                 assert provenance["url"] == provenance["final_url"]
             else:
@@ -879,7 +886,7 @@ def verify_saved_page_versions():
     value = json.loads((ROOT / "fetch_saved_page.json").read_bytes())
     validate_placeholder_schema(value)
     invalid = []
-    for version in [1, 2, 4]:
+    for version in [1, 2, 5]:
         doc = copy.deepcopy(value)
         doc["schema"] = version
         invalid.append(doc)
@@ -896,12 +903,38 @@ def verify_saved_page_versions():
         else:
             raise AssertionError("accepted invalid saved-page provenance")
     online = json.loads((ROOT / "fetch.json").read_bytes())
-    for version in [2, 3]:
+    for version in [2, 3, 4]:
         online["schema"] = version
+        online["problems"][0].pop("io", None)
         validate_placeholder_schema(online)
 
 
+def verify_fetch_io():
+    import copy
+    vectors = json.loads((ROOT / "fetch_file_io.json").read_bytes())
+    for vector in vectors:
+        validate_placeholder_schema(vector)
+        assert vector["schema"] == 4
+        for key, value in [("schema", 3), ("outcome", "failed"), ("placeholder", "created"),
+                           ("io", dict(input="../x.in", output=None)),
+                           ("io", dict(input="a/b.in", output=None)),
+                           ("io", dict(input="paint.in", output="PAINT.IN")),
+                           ("io", dict(input="paint.in"))]:
+            invalid = copy.deepcopy(vector)
+            if key == "schema": invalid[key] = value
+            else: invalid["problems"][0][key] = value
+            try:
+                validate_placeholder_schema(invalid)
+            except AssertionError:
+                pass
+            else:
+                raise AssertionError("accepted invalid fetch io")
+    assert [v["problems"][0]["warnings"][0]["kind"] for v in vectors] == ["file_io_recorded", "file_io_changed"]
+    print("fetch schema 4: file names, nullable sides, warning details and invalid declarations")
+
+
 def verify():
+    verify_fetch_io()
     verify_placeholder_versions()
     verify_saved_page_versions()
     files = sorted(ROOT.glob("*.json"))
@@ -915,7 +948,7 @@ def verify():
             assert raw.startswith(b'{"schema":1,"platform":"unix",'), path
             assert value["execution"] == {"kind": "transferred"}, path
         elif "schema" in value:
-            version = 3 if value.get("document") == "fetch" else 2 if value.get("document") in ["job_report", "status", "ls"] and path.name != "schema1_passing.json" else 1
+            version = 4 if value.get("document") == "fetch" else 2 if value.get("document") in ["job_report", "status", "ls"] and path.name != "schema1_passing.json" else 1
             assert raw.startswith(f'{{"schema":{version},"document":'.encode()), path
         vectors = value if isinstance(value, list) else [value]
         for vector in vectors:
@@ -931,7 +964,12 @@ def verify():
             assert vector["network"]["budget_requests"] == 200 and vector["network"]["budget_seconds"] == 900
             assert len({p["identity"] for p in vector["problems"]}) == len(vector["problems"])
             for problem in vector["problems"]:
-                assert list(problem) == ["identity", "outcome", "failure", "provenance", "warnings", "findings", "txn", "placeholder"]
+                assert list(problem) == ["identity", "outcome", "failure", "provenance", "warnings", "findings", "txn", "placeholder"] + (["io"] if "io" in problem else [])
+                if "io" in problem:
+                    assert problem["outcome"] in ["committed", "unchanged"] and problem["placeholder"] is None
+                    assert list(problem["io"]) == ["input", "output"]
+                    for name in problem["io"].values():
+                        if name is not None: portable_name(name)
                 if problem["provenance"] is not None:
                     provenance = problem["provenance"]
                     if "source" in provenance:

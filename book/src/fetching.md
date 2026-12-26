@@ -16,6 +16,17 @@ directory holds samples; `tests.toml` registers them in the test catalog.
 Read the statement in your browser, then use `cpf switch cses:1068` to select it.
 Write your solution before running [the tests](testing.md).
 
+For Codeforces and USACO file-I/O problems, fetch records the site's names
+under `[config]` in the new `problem.toml`, for example:
+
+```toml
+[config]
+io = { input = "paint.in", output = "paint.out" }
+```
+
+A standard input or output side is omitted. `cpf test` then uses these files
+automatically. Invalid or colliding names are refused before creation.
+
 ## Contests and selection
 
 Fetch a contest URL and select a task label:
@@ -40,6 +51,12 @@ a 2 sec time limit and 256 MiB memory limit. This example fetches only A;
 repeat `--only` to select more tasks.
 
 ## Refetch and revisions
+
+Refetch keeps your `[config]` unchanged. If the site's I/O differs from the
+current declaration, `file_io_changed` shows both and asks you to set
+`[config] io` in `problem.toml`. This also applies when a placeholder is filled
+for the first time, and separately to every contest member.
+
 
 Refetch the selected problem and inspect its fetch history:
 

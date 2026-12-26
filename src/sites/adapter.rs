@@ -3,6 +3,8 @@ use super::{
     Document, ParseFailure, atcoder, boj, codeforces, cses, dmoj, dom::Element, kattis, luogu,
     nzoi, poj, projecteuler, qoj, spoj, szkopul, timus, ucup, uoj, usaco, yukicoder,
 };
+/// Every parsed page supplies `io`: a missing side denotes standard I/O.
+/// The optional description is absent only when no page is available.
 pub use crate::storage::fetch::engine::ParsedProblem as Problem;
 use crate::{
     http::{
@@ -895,6 +897,7 @@ pub(crate) fn metadata(
         warnings.push("limits_unparsed{memory_bytes}".into());
     }
     Box::new(ParsedProblem {
+        io: Some(crate::report::FileIo::default()),
         identity: reference.identity.to_string(),
         url: reference.url.clone(),
         title,

@@ -98,6 +98,7 @@ pub(crate) fn metadata(
     // The UOJ family has no reliable interactive HTML marker.
     Ok((
         Box::new(Problem {
+            io: Some(crate::report::FileIo::default()),
             identity: reference.identity.to_string(),
             url: reference.url.clone(),
             title,

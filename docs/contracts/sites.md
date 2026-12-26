@@ -694,6 +694,11 @@ answer, published unchanged by fetch and read unchanged by comparators
   section, members} | failure` (CSES). The shapes are those of storage
   §5.8.1. Recognised sites without a parser (§8.26), including Codeforces EDU,
   fail `fetch_problem` before any request, permit, cache lookup or budget use.
+- Every parsed `Problem` explicitly sets all fields, including optional `io`:
+  input/output each either a validated file name or standard I/O. All current
+  adapters report standard/standard except Codeforces and USACO, which derive
+  it from the page. A placeholder has no page and no description. Site names
+  reuse configuration §6.2 validation before publication.
 - Every result carries **provenance** (`url`, `final_url`, `fetched_at`,
   `status`, `body_sha256`, `from_cache`; saved pages add `source` and omit
   `status`, §8.31), **warnings** (§8.2) and
@@ -787,7 +792,7 @@ answer, published unchanged by fetch and read unchanged by comparators
 | `rate_limited` | §5 rows, or a persisted cooldown over 60 s (§4.3); carries `retry_at` | §5 |
 | `not_found` | `404`, `410`, the adapter's unknown-task document, or Codeforces redirect to `/` | no |
 | `not_available` | recognized not-available markers (contest not started, task not public) | no |
-| `unsupported` | URL form or task kind not supported, URL with userinfo, CSES collection, Codeforces, USACO or NZOI Training file I/O (`file_io`) or gym attachment-only statement (`statement_attachment`), charset not approved by the adapter; saved-page mode not supported (`from_html`, §8.31); recognised problem without a parser (`no_parser`), recognised contest/list (`contest_no_parser`), or derived key over 64 bytes (`identity_too_long`) | no |
+| `unsupported` | URL form or task kind not supported, URL with userinfo, CSES collection, invalid Codeforces/USACO file-I/O names or NZOI Training file I/O (`file_io`) or gym attachment-only statement (`statement_attachment`), charset not approved by the adapter; saved-page mode not supported (`from_html`, §8.31); recognised problem without a parser (`no_parser`), recognised contest/list (`contest_no_parser`), or derived key over 64 bytes (`identity_too_long`) | no |
 | `unrecognized` | a `200` document that is not a recognized page and matches no other row; a redirect or cached `final_url` to another identity (`{redirect}`) | no |
 | `parser_failure` | recognized page with inconsistent content (pairing, duplicates, > 64 pairs, malformed UTF-8 (`utf8`) or unmappable legacy bytes (`encoding`)) | no |
 | `network` | transport, TLS, DNS, timeout, caps, encoding, redirect, protocol, status, proxy, permit, budget; carries `reason` | §5 |
@@ -1007,8 +1012,12 @@ answer, published unchanged by fetch and read unchanged by comparators
   otherwise `limits_unparsed{memory_bytes}`. Input is standard when its value is
   `standard input` or `stdin` (older problems), output when it is
   `standard output` or `stdout`; CSS classes are not consulted. Anything
-  else is `unsupported{file_io}`.
-  The reserved file-I/O configuration key does not alter fetch behavior.
+  else is the collapsed literal file name. Validate both sides with the
+  configuration §6.2 `config.io` validator (portable names and distinct
+  collision keys); invalid names give `unsupported{file_io}`, without
+  publication. Adapter output explicitly describes each side as standard or
+  a file. Creation records file sides under `[config] io`; refetch compares
+  the effective declaration and warns without editing it (S §5.8.4).
 - **Kind**: statement text containing `this is an interactive problem`
   case-insensitively, or `span.tag-box[title="Interactive problem"]`, gives
   `interactive`, empty samples and `interactive_samples_skipped`. Batch
@@ -1647,7 +1656,12 @@ answer, published unchanged by fetch and read unchanged by comparators
   the corresponding terminal/stdout format. Kind is `batch`. An input or
   output spec heading beginning `INPUT FORMAT (file ` or
   `OUTPUT FORMAT (file ` (case-insensitive), such as `paint.in`/`paint.out`,
-  is `unsupported{file_io}` before sample parsing or publication.
+  supplies the literal file name: remove exactly the heading's final `):`.
+  Preserve the name's case; `file ` is case-insensitive. Terminal/stdin/stdout
+  forms stay standard. Apply the configuration §6.2 name and collision-key
+  validator; invalid names give `unsupported{file_io}` before publication.
+  Creation records only file sides under `[config] io`; refetch warns on a
+  difference without editing it, including placeholders (S §5.8.4).
 - **Samples:** inside problem text, each collapsed `h4` `SAMPLE INPUT:`
   must have `pre.in` as its next element sibling, followed in DOM order by
   `h4` `SAMPLE OUTPUT:` with next element sibling `pre.out`. Alternate
@@ -3251,7 +3265,7 @@ request is made. Successful fixtures also parse again from the offline cache.
 | SI-11.02 | several samples within and across blocks, including a pair split across blocks | ordered pairs, ordinals from 1 |
 | SI-11.03 | modern adjacent test-example-line divs, nested inline text, br, empty div, data-content | exact bytes, attributes ignored |
 | SI-11.04 | interactive by statement and by tag; malformed sample markup | interactive, empty samples, skipped warning |
-| SI-11.05 | file input or output; `stdin`/`stdout` values; decimal 0.5/2.5 seconds; nonintegral ms; kilobytes | file_io refusal; short values are standard I/O; exact limits or warnings |
+| SI-11.05 | file input or output; `stdin`/`stdout` values; decimal 0.5/2.5 seconds; nonintegral ms; kilobytes | valid file names recorded on creation; one-sided I/O omits the standard side; invalid path or colliding names refused with file_io; short values are standard I/O; exact limits or warnings |
 | SI-11.06 | G1 label; matching, mismatched, missing-space and collapsed title prefixes | exact prefix stripping only |
 | SI-11.07 | each required marker missing, including property title | unrecognized, no publication |
 | SI-11.08 | input without output, two outputs, missing/two pre elements, 65 pairs | parser_failure{pairing}; 64 accepted |
@@ -3476,7 +3490,7 @@ real-engine cache/publication checks share those exact bodies.
 | Row | Fixture / check | Required result |
 |---|---|---|
 | SI-22.01 | sibling panel/statement, intervening elements or different parents, modern stdin/stdout, two samples, query order, HTTP, minimum/maximum cpid | panel precedes statement in document order; one canonical HTTPS request; batch, collapsed title, ordered pairs |
-| SI-22.02 | input or output file spec | unsupported{file_io}; no publication |
+| SI-22.02 | input, output or both file specs; mixed-case `file `; invalid path or colliding names | valid file names recorded in creation config.io; invalid names unsupported{file_io}, no publication; refetch warns and preserves config |
 | SI-22.03 | absent limits, explicit/mixed-case/decimal time, zero/fractional/overflow/duplicate time, shared hints | unavailable without warnings unless explicit invalid time; exact milliseconds or field warning; hints |
 | SI-22.04 | unknown-cpid logo/navbar with optional br and one redirect script, legacy stub, extra content/text, two scripts or script before navbar, duplicate content, 404, challenge body/header | script text ignored; not_found only for unknown shape/404; unrecognized otherwise; shared challenge cooldown |
 | SI-22.05 | absent/duplicate panel or statement, missing/extra h2, statement before panel, nested statement; empty/long/unprefixed title | invalid markers/order give unrecognized{markers}; nested statement still accepted; shared title rules |
@@ -3871,12 +3885,13 @@ latter belong to the design ratification).
 - Szkopuł `statement_language{en}` uses FetchNote kind `statement_language`,
   detail `en`, with null ordinal/test. `statement_pdf` and `samples_unparsed`
   use their own kinds and null detail (report §6.1 FetchNote).
-- **`fetch` document** (schema 3, report §6.1, which types it): `schema`,
+- **`fetch` document** (schema 4, report §6.1, which types it): `schema`,
   `document = "fetch"`, `selection` (`kind`, `identity`, `url`, member count),
   `problems[]` (`identity`, storage status `outcome`, `failure` with
   `class`, `reason`, `http_status`, `retry_at` when present, `provenance`
   of §8.1, `warnings`, the storage findings, `txn`, `placeholder`
-  (storage §5.8.15 state or null), and optional
+  (storage §5.8.15 state or null), optional `io` (`input`, `output`, null for
+  standard; omitted on failures/placeholders), and optional
   `checker = "checker.cpp"` for Library Checker or
   `attachment = "attachments.zip"` for oj.uz), `network`
   (`wire_requests`, `connection_attempts`, `redirects`, `retries`,

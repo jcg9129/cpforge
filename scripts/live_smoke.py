@@ -166,7 +166,7 @@ def verify_fetch(problem, completed, workspace, wire_count):
         raise SmokeFailure("workflow_failure", "cpf did not emit JSON") from error
     if doc.get("document") == "error":
         raise SmokeFailure("workflow_failure", "cpf refused the smoke invocation")
-    if doc.get("schema") not in [2, 3] or doc.get("document") != "fetch":
+    if doc.get("schema") not in [2, 3, 4] or doc.get("document") != "fetch":
         raise SmokeFailure("workflow_failure", "unexpected fetch document")
     problems = doc.get("problems", [])
     for item in problems:

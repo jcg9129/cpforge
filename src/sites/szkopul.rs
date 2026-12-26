@@ -196,6 +196,7 @@ fn parse(doc: &Document, reference: &ProblemRef) -> Result<(Box<Problem>, Vec<St
     }
     Ok((
         Box::new(Problem {
+            io: Some(crate::report::FileIo::default()),
             identity: reference.identity.to_string(),
             url: reference.url.clone(),
             title,

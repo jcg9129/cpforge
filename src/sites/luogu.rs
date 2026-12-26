@@ -111,6 +111,7 @@ pub(crate) fn parse(
     // Luogu supplies no reliable interactive marker in this context.
     Ok((
         Box::new(Problem {
+            io: Some(crate::report::FileIo::default()),
             identity: reference.identity.to_string(),
             url: reference.url.clone(),
             title,

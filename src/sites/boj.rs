@@ -132,6 +132,7 @@ pub(crate) fn parse(
     }
     let interactive = labels.iter().any(|e| e.has_class(markers::INTERACTIVE));
     let mut problem = Box::new(Problem {
+        io: Some(crate::report::FileIo::default()),
         identity: reference.identity.to_string(),
         url: reference.url.clone(),
         title,

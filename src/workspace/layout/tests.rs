@@ -481,6 +481,7 @@ fn fetch_creation_refetch_and_temp_recovery_follow_layout() {
             let out = attempt.finish(
                 &lock,
                 Ok(Box::new(ParsedProblem {
+                    io: Some(crate::report::FileIo::default()),
                     identity: "cses:1068".into(),
                     url: "https://cses.fi/problemset/task/1068/".into(),
                     title: Some("Weird Algorithm".into()),

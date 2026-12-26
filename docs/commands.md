@@ -1222,8 +1222,10 @@ Kattis contest lists give `contest_no_parser`; a task not public on open fails
   `usaco:<n>`, key `usaco-<n>`, site path `problems/usaco/<n>`, where
   `<n>` is 1–6 decimal digits without a leading zero. Both query parameters
   are required in either order; extras, results and training URLs are refused
-  before requests. One page supplies stdin/stdout samples. File-based input
-  or output is `unsupported{file_io}`. Limits are unavailable without warnings
+  before requests. One page supplies samples and its input/output file names
+  (or standard streams). Valid file names are recorded under `[config] io`
+  on creation; invalid names give `unsupported{file_io}`. Refetch warns on
+  differences and preserves config. Limits are unavailable without warnings
   unless the statement explicitly gives a time limit. No contests, bulk
   selection or submit URL; 2 s courtesy spacing.
 - a UOJ problem (`https://uoj.ac/problem/<n>`): identity `uoj:<n>`, key
@@ -1414,9 +1416,11 @@ with zero requests. A redirect to the root is `not_found`; `/enter…` is
 `auth_required`. Gym attachment-only statements are
 `unsupported{statement_attachment}`: “the statement is only an attachment;
 add the tests manually (cpf test add)”. Attachments of every format are
-never requested, downloaded or parsed. File I/O pages are
-`unsupported{file_io}` regardless of the reserved file-I/O configuration
-key. For challenges or unavailable public HTML, use `cpf test add` as the
+never requested, downloaded or parsed. Standard stream values (`standard input`,
+`stdin`, `standard output`, `stdout`) stay standard; other values are file
+names, validated using the config rules and recorded on creation under
+`[config] io`. Invalid or colliding names give `unsupported{file_io}`.
+Refetch warns on differences and keeps config unchanged. For challenges or unavailable public HTML, use `cpf test add` as the
 manual fallback.
 
 A problem reference (`atcoder:abc300_a`, `cses-1068`, `codeforces:1950-a`, `.`, a
@@ -1598,6 +1602,18 @@ cpf fetch "https://loj.ac/p/1"
 cpf fetch https://judge.yosupo.jp/problem/aplusb
 cpf fetch https://yukicoder.me/contests/456 --only A
 ```
+
+For Codeforces and USACO file-I/O problems, creation records the validated
+site names in `problem.toml`, for example `[config]` with
+`io = { input = "paint.in", output = "paint.out" }`. Standard sides are omitted.
+The informational `file_io_recorded` message confirms this; `cpf test` uses
+those files. Refetch never edits `[config] io`: a difference emits
+`file_io_changed` with both values and the hint `set [config] io in problem.toml`.
+This includes filling a placeholder and each contest member. Invalid names or
+colliding input/output names give `unsupported{file_io}` without publication.
+Fetch JSON uses schema 4 and includes the site's `io: {input, output}` on
+successful parsed problems (null sides mean standard I/O); failures and
+placeholders omit it. Stress still refuses file-based I/O.
 
 Library Checker prints this after downloading or keeping a checker:
 

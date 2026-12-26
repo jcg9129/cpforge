@@ -34,6 +34,7 @@ fn hash(bytes: &[u8]) -> String {
 }
 fn parsed() -> Box<ParsedProblem> {
     Box::new(ParsedProblem {
+        io: Some(cpforge::report::FileIo::default()),
         identity: ID.into(),
         url: URL.into(),
         title: Some("New".into()),

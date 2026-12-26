@@ -189,6 +189,7 @@ pub(crate) fn parse(
         warnings.push("multiple_answers_hint".into());
     }
     let mut parsed = Box::new(Problem {
+        io: Some(crate::report::FileIo::default()),
         identity: reference.identity.to_string(),
         url: reference.url.clone(),
         title,

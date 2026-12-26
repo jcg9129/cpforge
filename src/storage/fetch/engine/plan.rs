@@ -336,6 +336,38 @@ pub(super) fn build(
         .map(doc)
         .transpose()?
         .unwrap_or_default();
+    if !attempt.bases.create {
+        if let Some(site) = &parsed.io {
+            // io is problem-only and has no overlays: its effective value is
+            // exactly the declaration in this checked record snapshot.
+            let current = problem_doc.get("config").and_then(|c| c.get("io"));
+            let configured = (|| -> std::result::Result<crate::report::FileIo, String> {
+                if current.is_some_and(|io| io.as_table_like().is_none()) {
+                    return Err("io must be a table".into());
+                }
+                let side = |key| {
+                    current
+                        .and_then(|io| io.get(key))
+                        .map(|name| {
+                            name.as_str()
+                                .ok_or_else(|| "io name must be a string".to_owned())
+                        })
+                        .transpose()
+                };
+                crate::config::file_io::description(side("input")?, side("output")?)
+            })();
+            if configured.as_ref().ok() != Some(site) {
+                let detail = configured
+                    .map(|io| io.description())
+                    .unwrap_or_else(|_| format!("invalid declaration {current:?}"));
+                out.warnings.push(format!(
+                    "file_io_changed:site {}, problem.toml {}; set [config] io in problem.toml",
+                    site.description(),
+                    detail
+                ));
+            }
+        }
+    }
     for (field, new) in [
         ("url", Some(value(&parsed.url))),
         ("title", parsed.title.as_ref().map(value)),
@@ -480,6 +512,7 @@ pub(super) fn build(
             &attempt.name,
             &journal,
             attempt.config_path.clone(),
+            parsed.io.as_ref(),
         )?))
     } else {
         None
@@ -588,6 +621,7 @@ mod placeholder_tests {
                     assert!(!attempt.creates());
                     let guard = lock.acquire("placeholder plan test").unwrap();
                     let parsed = ParsedProblem {
+                        io: Some(crate::report::FileIo::default()),
                         identity: "cses:1".into(),
                         url: "https://cses.fi/problemset/task/1".into(),
                         title: None,

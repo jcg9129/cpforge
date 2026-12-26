@@ -88,6 +88,7 @@ pub mod cache;
 mod check;
 mod compose;
 mod env;
+pub(crate) mod file_io;
 mod judging;
 mod load;
 pub(crate) mod output_only;

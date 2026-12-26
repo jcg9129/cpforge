@@ -122,6 +122,7 @@ pub(crate) fn parse(
         markers::INTERACTION.matches(e) && collapse(&e.text()) == markers::INTERACTION_TEXT
     });
     let mut parsed = Box::new(Problem {
+        io: Some(crate::report::FileIo::default()),
         identity: reference.identity.to_string(),
         url: reference.url.clone(),
         title,

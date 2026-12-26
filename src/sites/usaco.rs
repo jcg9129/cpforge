@@ -112,17 +112,33 @@ pub(crate) fn recognize(doc: &Document) -> Result<(), Failure> {
     Ok(())
 }
 
-fn file_io(statement: Element<'_>) -> bool {
-    statement
+fn file_io(statement: Element<'_>) -> Result<crate::report::FileIo, Failure> {
+    let mut input = None;
+    let mut output = None;
+    for spec in statement
         .descendants()
         .filter(|&e| markers::INPUT_SPEC.matches(e) || markers::OUTPUT_SPEC.matches(e))
-        .flat_map(|e| e.descendants())
-        .filter(|&e| markers::HEADING.matches(e))
-        .any(|e| {
-            let heading = collapse(&e.text()).to_ascii_lowercase();
-            heading.starts_with("input format (file ")
-                || heading.starts_with("output format (file ")
-        })
+    {
+        for heading in spec.descendants().filter(|&e| markers::HEADING.matches(e)) {
+            let text = collapse(&heading.text());
+            let lower = text.to_ascii_lowercase();
+            let (prefix, slot) = if markers::INPUT_SPEC.matches(spec) {
+                ("input format (file ", &mut input)
+            } else {
+                ("output format (file ", &mut output)
+            };
+            if lower.starts_with(prefix) {
+                let name = text[prefix.len()..]
+                    .strip_suffix("):")
+                    .ok_or_else(|| fail("unsupported", "file_io"))?;
+                if slot.replace(name.to_owned()).is_some() {
+                    return Err(fail("unsupported", "file_io"));
+                }
+            }
+        }
+    }
+    crate::config::file_io::description(input.as_deref(), output.as_deref())
+        .map_err(|_| fail("unsupported", "file_io"))
 }
 
 pub(crate) fn parse(
@@ -131,9 +147,7 @@ pub(crate) fn parse(
 ) -> Result<(Box<Problem>, Vec<String>), Failure> {
     recognize(doc)?;
     let statement = unique(markers::STATEMENT, doc)?;
-    if file_io(statement) {
-        return Err(fail("unsupported", "file_io"));
-    }
+    let io = file_io(statement)?;
     let mut warnings = Vec::new();
     let title = unique(markers::PANEL, doc)?
         .descendants()
@@ -167,6 +181,7 @@ pub(crate) fn parse(
     };
     hints(&text, markers::TOLERANCE, markers::MULTIPLE, &mut warnings);
     let mut parsed = Box::new(Problem {
+        io: Some(io),
         identity: reference.identity.to_string(),
         url: reference.url.clone(),
         title,

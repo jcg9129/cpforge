@@ -1166,8 +1166,11 @@ mod tests {
             "../report/wire/fixtures/fetch.json"
         ))
         .unwrap();
-        for schema in [3, 2, 1] {
+        for schema in [4, 3, 2, 1] {
             online["schema"] = schema.into();
+            if schema < 4 {
+                online["problems"][0].as_object_mut().unwrap().remove("io");
+            }
             if schema == 1 {
                 online["problems"][0]
                     .as_object_mut()
@@ -1182,11 +1185,14 @@ mod tests {
         ))
         .unwrap();
         assert!(fetch(&serde_json::to_vec(&saved).unwrap()).is_ok());
-        for schema in [1, 2, 4] {
+        for schema in [1, 2, 5] {
             saved["schema"] = schema.into();
             assert!(fetch(&serde_json::to_vec(&saved).unwrap()).is_err());
         }
         saved["schema"] = 3.into();
+        saved["problems"][0].as_object_mut().unwrap().remove("io");
+        assert!(fetch(&serde_json::to_vec(&saved).unwrap()).is_ok());
+        saved["schema"] = 4.into();
         saved["problems"][0]["provenance"]["status"] = 200.into();
         assert!(fetch(&serde_json::to_vec(&saved).unwrap()).is_err());
     }

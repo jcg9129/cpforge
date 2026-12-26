@@ -1,12 +1,26 @@
 //! Finalized file-I/O evidence (report §§2.15, 4.3, 4.6 and 4.10).
 use crate::names::PortableComponent;
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct FileIo {
     pub input: Option<PortableComponent>,
     pub output: Option<PortableComponent>,
 }
 impl FileIo {
+    pub(crate) fn uses_files(&self) -> bool {
+        self.input.is_some() || self.output.is_some()
+    }
+
+    pub(crate) fn description(&self) -> String {
+        format!(
+            "reads {}, writes {}",
+            self.input.as_ref().map_or("standard input", |n| n.as_str()),
+            self.output
+                .as_ref()
+                .map_or("standard output", |n| n.as_str())
+        )
+    }
+
     pub const fn stdin_token(&self) -> &'static str {
         if self.input.is_some() {
             "null_device"

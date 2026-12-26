@@ -25,6 +25,8 @@ pub(crate) use reconcile::{reconcile, recover};
 /// Unavailable metadata is represented by None; canonical sample sides always exist.
 #[derive(Debug)]
 pub struct ParsedProblem {
+    /// None only when no page supplied a description.
+    pub io: Option<crate::report::FileIo>,
     pub identity: String,
     pub url: String,
     pub title: Option<String>,
@@ -484,6 +486,13 @@ impl Attempt {
 
     fn validate(&self, parsed: &ParsedProblem) -> Result<()> {
         if parsed.identity != self.identity
+            || parsed.io.as_ref().is_some_and(|io| {
+                crate::config::file_io::description(
+                    io.input.as_ref().map(|name| name.as_str()),
+                    io.output.as_ref().map(|name| name.as_str()),
+                )
+                .is_err()
+            })
             || parsed.samples.len() > 64
             || parsed.checker.as_ref().is_some_and(|bytes| {
                 !parsed.identity.starts_with("librarychecker:")
@@ -818,11 +827,24 @@ fn creation_material(
     name: &Identifier,
     journal: &Journal,
     config_path: Option<PathBuf>,
+    io: Option<&crate::report::FileIo>,
 ) -> Result<CreationMaterial> {
     let now = crate::organisation::now().map_err(|e| e.to_string())?;
     let (mut document, template) =
         crate::add::fetch_material(guard, name, &journal.identity, &now, config_path)
             .map_err(|e| e.to_string())?;
+    if let Some(io) = io.filter(|io| io.uses_files()) {
+        let mut table = toml_edit::InlineTable::new();
+        for (side, name) in [("input", &io.input), ("output", &io.output)] {
+            if let Some(name) = name {
+                table.insert(side, name.as_str().into());
+            }
+        }
+        if document.get("config").is_none() {
+            document["config"] = Item::Table(Table::new());
+        }
+        document["config"]["io"] = value(table);
+    }
     apply_metadata(&mut document, journal, &mut Vec::new())?;
     check_problem(&document, &journal.identity)?;
     if let Some((path, _)) = &template {
@@ -946,6 +968,17 @@ fn publish_creation(
                     "name_taken".to_owned().into()
                 });
             }
+        }
+        if let Some(io) = document.get("config").and_then(|c| c.get("io")) {
+            let description = crate::config::file_io::description(
+                io.get("input").and_then(Item::as_str),
+                io.get("output").and_then(Item::as_str),
+            )
+            .expect("validated staged file-I/O names");
+            out.warnings.push(format!(
+                "file_io_recorded:{} (recorded in problem.toml)",
+                description.description()
+            ));
         }
         storage::crash::point("fetch.problem_published");
         Ok(())

@@ -197,8 +197,7 @@ impl<'a> Validator<'a> {
                             .string()
                             .zip(output.string())
                             .is_some_and(|(input, output)| {
-                                crate::names::collision_key(input)
-                                    == crate::names::collision_key(output)
+                                super::file_io::names_collide(input, output)
                             })
                 });
         let missing_template_path = matches!(ctx, Context::Template) && !t.contains_key("path");
@@ -424,7 +423,7 @@ impl<'a> Validator<'a> {
             Context::Io => match key {
                 "input" | "output" => {
                     if let Some(name) = self.string(n) {
-                        if let Err(error) = crate::names::PortableComponent::new(name) {
+                        if let Err(error) = super::file_io::name(name) {
                             self.error(n, format!("expected a portable file-I/O name: {error}"));
                         }
                     }

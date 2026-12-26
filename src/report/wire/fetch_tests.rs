@@ -23,6 +23,7 @@ fn outcome(kind: &str) -> SelectionOutcome {
         members: 1,
         problems: vec![ProblemOutcome {
             identity: "cses:1".into(),
+            io: matches!(kind, "committed" | "unchanged").then(crate::report::FileIo::default),
             storage,
             failure: None,
             eligible: false,
@@ -452,7 +453,7 @@ fn saved_page_provenance_is_versioned_and_omits_http_status() {
                 .is_err()
         );
     }
-    for schema in [1, 2, 4] {
+    for schema in [1, 2, 5] {
         let mut bad = valid.clone();
         bad["schema"] = serde_json::json!(schema);
         assert!(
@@ -460,13 +461,81 @@ fn saved_page_provenance_is_versioned_and_omits_http_status() {
                 .is_err()
         );
     }
+    let mut legacy_saved = valid.clone();
+    legacy_saved["schema"] = serde_json::json!(3);
+    legacy_saved["problems"][0]
+        .as_object_mut()
+        .unwrap()
+        .remove("io");
+    assert!(
+        crate::report::wire::read::read_document_kind(&serde_json::to_vec(&legacy_saved).unwrap())
+            .is_ok()
+    );
     let online = encode_fetch("unix", &outcome("committed"), &http(), 0).unwrap();
     let mut online: serde_json::Value = serde_json::from_slice(&online).unwrap();
-    for schema in [2, 3] {
+    for schema in [2, 3, 4] {
         online["schema"] = serde_json::json!(schema);
+        if schema < 4 {
+            online["problems"][0].as_object_mut().unwrap().remove("io");
+        }
         assert!(
             crate::report::wire::read::read_document_kind(&serde_json::to_vec(&online).unwrap())
                 .is_ok()
         );
+    }
+}
+
+#[test]
+fn file_io_schema_four_vectors_and_validation() {
+    let vectors: serde_json::Value =
+        serde_json::from_slice(include_bytes!("fixtures/fetch_file_io.json")).unwrap();
+    for (index, kind, output, warning) in [
+        (
+            0,
+            "committed",
+            Some("paint.out"),
+            "file_io_recorded:reads paint.in, writes paint.out (recorded in problem.toml)",
+        ),
+        (
+            1,
+            "unchanged",
+            None,
+            "file_io_changed:site reads paint.in, writes standard output, problem.toml reads mine.in, writes mine.out; set [config] io in problem.toml",
+        ),
+    ] {
+        let mut result = outcome(kind);
+        result.problems[0].io =
+            Some(crate::config::file_io::description(Some("paint.in"), output).unwrap());
+        result.problems[0].storage.warnings.push(warning.into());
+        let bytes = encode_fetch("unix", &result, &http(), 0).unwrap();
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(&bytes).unwrap(),
+            vectors[index]
+        );
+        assert!(crate::report::wire::read::read_document_kind(&bytes).is_ok());
+        let valid: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        for (field, value) in [
+            ("schema", serde_json::json!(3)),
+            ("outcome", serde_json::json!("failed")),
+            ("placeholder", serde_json::json!("created")),
+            ("io", serde_json::json!({"input":"../x.in", "output":null})),
+            ("io", serde_json::json!({"input":"a/b.in", "output":null})),
+            (
+                "io",
+                serde_json::json!({"input":"paint.in", "output":"PAINT.IN"}),
+            ),
+            ("io", serde_json::json!({"input":"paint.in"})),
+        ] {
+            let mut bad = valid.clone();
+            if field == "schema" {
+                bad[field] = value;
+            } else {
+                bad["problems"][0][field] = value;
+            }
+            assert!(
+                crate::report::wire::read::read_document_kind(&serde_json::to_vec(&bad).unwrap())
+                    .is_err()
+            );
+        }
     }
 }

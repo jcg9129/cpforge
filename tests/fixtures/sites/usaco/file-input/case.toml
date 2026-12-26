@@ -1,7 +1,7 @@
 adapter = "usaco"
 input = "https://usaco.org/index.php?page=viewproblem2&cpid=1444"
 selection = "problem"
-expect = {failure = "unsupported", reason = "file_io"}
+expect = {identity = "usaco:1444", url = "https://usaco.org/index.php?page=viewproblem2&cpid=1444", kind = "batch", limits = {}, availability = {title = true, kind = true, time_ms = false, memory_bytes = false}, warnings = [], samples = [{input = "17 4\n", answer = "21\n"}, {input = "9 8\n", answer = "17\n"}], title = "Round Paths", io = {input = "paint.in"}}
 [[exchange]]
 url = "https://usaco.org/index.php?page=viewproblem2&cpid=1444"
 conditional = false

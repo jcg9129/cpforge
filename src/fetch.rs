@@ -42,6 +42,7 @@ pub struct Options {
 #[derive(Debug)]
 pub struct ProblemOutcome {
     pub identity: String,
+    pub io: Option<crate::report::FileIo>,
     pub storage: Outcome,
     pub failure: Option<http::Failure>,
     pub eligible: bool,
@@ -92,6 +93,7 @@ pub async fn problem_with_options(
 ) -> ProblemOutcome {
     let mut result = ProblemOutcome {
         identity: reference.identity.to_string(),
+        io: None,
         storage: Outcome::new("refused"),
         failure: None,
         eligible: false,
@@ -121,7 +123,11 @@ pub async fn problem_with_options(
             let attempt = attempt.with_provenance(&fetched.provenance);
             result.provenance = Some(fetched.provenance);
             result.availability = fetched.availability;
+            let io = fetched.parsed.io.clone();
             result.storage = attempt.finish(lock, Ok(fetched.parsed), attempted_at);
+            if matches!(result.storage.outcome.as_str(), "committed" | "unchanged") {
+                result.io = io;
+            }
             for warning in fetched.warnings {
                 if !result.storage.warnings.contains(&warning) {
                     result.storage.warnings.push(warning);

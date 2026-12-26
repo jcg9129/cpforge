@@ -165,6 +165,7 @@ pub(crate) fn parse(
     hints(&text, markers::TOLERANCE, markers::MULTIPLE, &mut warnings);
     let interactive = text.to_lowercase().contains(markers::INTERACTIVE);
     let mut parsed = Box::new(Problem {
+        io: Some(crate::report::FileIo::default()),
         identity: reference.identity.to_string(),
         url: reference.url.clone(),
         title,

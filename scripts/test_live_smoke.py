@@ -20,7 +20,7 @@ def record(problem, **overrides):
 
 
 def document(problem, wire_count=1):
-    return {"schema": 3, "document": "fetch", "platform": "unix", "cancelled": False,
+    return {"schema": 4, "document": "fetch", "platform": "unix", "cancelled": False,
             "selection": {"kind": "problem", "identity": problem.identity,
                           "url": problem.url, "members": 1},
             "network": {"wire_requests": wire_count, "connection_attempts": wire_count,
@@ -171,12 +171,12 @@ class FetchTests(unittest.TestCase):
         self.assertEqual(self.verify(document(self.problem)), 1)
 
     def test_fetch_versions(self):
-        for version in [2, 3]:
+        for version in [2, 3, 4]:
             with self.subTest(version=version):
                 doc = document(self.problem)
                 doc["schema"] = version
                 self.assertEqual(self.verify(doc), 1)
-        for version in [1, 4]:
+        for version in [1, 5]:
             with self.subTest(version=version):
                 doc = document(self.problem)
                 doc["schema"] = version

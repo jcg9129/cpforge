@@ -1221,7 +1221,8 @@ There are no generation directories.
   ≤ 2^53), each either **available** or **unavailable** in this response;
   `samples`: an ordered list of 0–64 pairs `(input, answer)` of canonical
   bytes, both always present (either may be empty); `fetched_at` (response
-  time); optional Library Checker `checker` bytes (UTF-8, ≤ 1 MiB). The **ordinal** of a pair is its position, from 1.
+  time); optional `io` description, each side a validated file name or standard
+  I/O (available for every parsed page, absent for failures/placeholders); optional Library Checker `checker` bytes (UTF-8, ≤ 1 MiB). The **ordinal** of a pair is its position, from 1.
 - Zero samples are a result only for a page the adapter positively
   recognized; more than 64 pairs, or an identity other than the requested
   one, is an adapter failure. An adapter failure produces no parsed problem;
@@ -1260,6 +1261,7 @@ There are no generation directories.
 |---|---|---|---|
 | `<problem-dir>/tests.toml`: entries with `download`, table `[fetch]` | shared; tool fields (§8.1) | step 5 (creation: step 4) | **commit record**: test membership; `[fetch] txn` names the last committed fetch |
 | `<problem-dir>/problem.toml` `[problem]` `url`, `title`, `kind`, `limits` (`id` fixed at creation) | shared; tool fields | step 6 (creation: step 4) | last successful metadata |
+| `<problem-dir>/problem.toml` `[config] io` | user-owned, initialized from site only on creation | creation step 4 only | validated file sides; refetch warns on differences, never edits |
 | `<contest-dir>/contest.toml` | shared | step 8 | contest membership |
 | `.cpforge/fetch/<p>/journal.toml` | tool-only; no-clobber at step 3, atomic replace at step 6, removed at step 7 | steps 3, 6 | intent of the open transaction, complete for recovery |
 | `.cpforge/fetch/<p>/txn-<txn>.toml` | tool-only, no-clobber, **never rewritten** | step 7, or an abort (§5.8.8) | durable history of one transaction |
@@ -1349,6 +1351,26 @@ There are no generation directories.
   lock, delete it. A failed rename or deletion is left for recovery.
 
 #### 5.8.4 Order of one problem transaction
+
+**File I/O.** Before publication, adapters validate site file names with the
+configuration §6.2 `config.io` validator; invalid names or colliding sides
+are `unsupported{file_io}` with no publication. On creation, when either
+side is a file, write `[config] io = { input?, output? }` in the staged
+`problem.toml`, including exactly the file sides. It is published atomically
+with the directory, using the same staged-record mechanism as `cpf add`
+recording an explicit `--language` (§5.2). Successful directory publication
+adds the informational warning `file_io_recorded` (report §6.1).
+
+An existing record's `[config]` is user-owned: never add, remove or change
+`io`. At step 2 compare the adapter's I/O with the current effective
+`[config] io` (absence means standard/standard); differing names or differing
+file/standard sides give `file_io_changed` with both descriptions and the
+hint `set [config] io in problem.toml`. Equality gives no warning. This
+comparison also runs for an otherwise unchanged fetch, and separately for
+each contest/bulk member. A later `cpf fetch .` filling a placeholder is a
+refetch of an existing record: warn, do not write `io`. A placeholder itself
+records no I/O because it has no parsed page. Cache/offline reparses the
+stored body with the same rules; no cache fields are added.
 
 **Bases** are recorded at step 0: whether `<problem-dir>` exists; the SHA-256
 of the bytes of `problem.toml` and of `tests.toml` (or `absent`); for every
@@ -4503,7 +4525,9 @@ through the shared fixture helper.
   `unchanged`), `[fetch]` is set and the fetch state is `fetched`.
   `custom-*` entries and files are byte-identical and in their original
   catalog positions, followed by `sample-1..3`. Title, kind, limits and
-  URL are written; `[config]`, tags, status and dates are unchanged.
+  URL are written; `[config]`, tags, status and dates are unchanged. A file-I/O
+  page produces `file_io_changed` with the site and record descriptions,
+  never `file_io_recorded` and never a config write.
 - `SG-85` **Name reservation**: a placeholder with a registered user test
   `sample-1` (via `test register tests/sample-1.in`) and an unregistered
   file `tests/sample-2.ans`. The first fetch of 3 pairs adds `sample-1.r2`,
@@ -4537,3 +4561,11 @@ through the shared fixture helper.
   After restore without `--into`, `cpf fetch .` fills it. `cpf layout
   --apply` (flat → site) moves it, and the next fetch finds it at its new
   location.
+
+- `SG-IO01` **Fetch file I/O:** Codeforces and USACO creation records both,
+  input-only and output-only names in the staged config and warns
+  `file_io_recorded`; `cpf test` uses the recorded files. Invalid paths and
+  colliding names publish nothing. Offline equal refetch warns neither token
+  and keeps config bytes; removed/edited config or changed site names warns
+  `file_io_changed` and preserves config. Include a contest member and a
+  placeholder filled by `cpf fetch .` (warning only).

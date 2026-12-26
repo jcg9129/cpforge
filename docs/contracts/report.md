@@ -1284,7 +1284,7 @@ List of n items: 2 + Σ items + (n − 1).
   embedded in event envelopes, declares `schema: 2`. Capture manifests,
   stress failure records, spec/record files, event-stream headers, listings,
   caches, archives and all other documents retain their independent versions.
-  The independent `fetch` schema-2/3 and `status` / `ls` schema-2 deltas are in §6.1.
+  The independent `fetch` schema-2/3/4 and `status` / `ls` schema-2 deltas are in §6.1.
   Readers accept both 1 and 2 with version-aware validation: schema 1 must
   not contain schema-2-only members or enum values, even nullable additions;
   its replay side is implicitly solution. Schema 2 requires the new members.
@@ -2991,7 +2991,7 @@ Fixtures: `ls_archived.json`, `search_archives.json`, `archive_plan.json`,
 and the oracle round trip).
 
 **`fetch` document** (`cpf fetch --json`; sites contract §11.2, storage
-contract §5.8): `{"schema":3,"document":"fetch","platform":…,"selection":
+contract §5.8): `{"schema":4,"document":"fetch","platform":…,"selection":
 FetchSelection,"problems":[FetchProblem],"network":FetchNetwork,
 "cancelled":bool}`, written once a problem transaction has begun; not
 persisted. `problems` holds one entry per selected member whose attempt
@@ -3015,7 +3015,7 @@ began, in selection order (≤ 50, S §5.8.1), or the one problem.
   the selected member count (1 for `problem`).
 - `FetchProblem`: `{identity: pident, outcome: token, failure:
   FetchFailure?, provenance: Provenance?, warnings: [FetchNote], findings:
-  [FetchNote], txn: jid?, placeholder: token?}`; `outcome` the S §5.8.9
+  [FetchNote], txn: jid?, placeholder: token?, io?: {input: string?, output: string?}}`; `outcome` the S §5.8.9
   status outcome
   (`committed`, `unchanged`, `conflict`, `refused`, `failed`,
   `rolled_back`), or `cancelled` (above, document only); `txn` the
@@ -3062,6 +3062,19 @@ began, in selection order (≤ 50, S §5.8.1), or the one problem.
   and target usage errors use the ordinary error document and exit 2; unsupported
   adapters and parsing failures use exit 12. `--create-on-failure` conflicts
   with this mode (2), and `placeholder` is null for every file attempt.
+- **Schema 4 (2026-12-25)** adds optional `FetchProblem.io` as the last
+  member: `{input: string?, output: string?}`. Each file side is its literal
+  validated name and each standard side is null (both null for standard I/O).
+  Present on successful parsed `committed`/`unchanged` attempts; omitted for
+  failures and placeholders. It describes the site, even when user config
+  differs. New warning kinds `file_io_recorded` (creation only, informational)
+  and `file_io_changed` (refetch) carry readable I/O descriptions in `detail`.
+  The changed detail includes both site and current record values and the
+  hint `set [config] io in problem.toml`. These warnings do not affect exit
+  precedence. Human recording output is `file I/O: reads paint.in, writes
+  paint.out (recorded in problem.toml)` (standard sides say `standard input`
+  or `standard output`). Readers accept fetch schemas 1–4; status/ls versions
+  are unchanged. Cache/offline reparses the body and needs no new cache fields.
 - `Provenance` (sites §8.1; `null` when no response was obtained): `{url:
   string, final_url: string, fetched_at: time, status: u32, body_sha256:
   hex64, from_cache: bool}`.
@@ -3077,7 +3090,8 @@ began, in selection order (≤ 50, S §5.8.1), or the one problem.
   sites §8.4) and the storage warnings of the attempt (`zero_samples`,
   `edited_sample_kept`, S §5.8.5; `status_not_written`, S §5.8.9;
   `durability_uncertain`, `cleanup_pending`, S §5.8.8;
-  `placeholder_not_found`, S §5.8.15); `findings` the
+  `placeholder_not_found`, S §5.8.15; `file_io_recorded`,
+  `file_io_changed`, S §5.8.4); `findings` the
   storage findings of S §5.8.4–§5.8.8, in the order they were recorded:
   the ambiguity findings `duplicate_ordinal`, `duplicate_recorded`,
   `duplicate_upstream`, `moved`; the pair outcomes `added`, `updated`,
@@ -4098,8 +4112,9 @@ no request is sent.
 | R-U04 | Windows: errors found only in phase-3 planning, with phases 1–2 valid: a `cpf test` plan of 10 001 runs (repeat), 1 001 judged tests, a `cpf stress` whose start seed + iterations wraps | exit 10 before admission, no job directory; the same command lines on Linux and macOS exit 7 |
 
 | R-U11 | `cpf fetch --history --create-on-failure` | exit 2, nothing created |
-| R-P01 | `cpf fetch <url> --create-on-failure --json` for a `challenge` fixture | `fetch` schema 3, `placeholder: "created"`, exit 9; the same without the flag: `not_requested`, exit 12 |
+| R-P01 | `cpf fetch <url> --create-on-failure --json` for a `challenge` fixture | `fetch` schema 4, `placeholder: "created"`, exit 9; the same without the flag: `not_requested`, exit 12 |
 | R-P02 | contest A committed, B placeholder created | exit 9; all members placeholders, none committed → 9; one placeholder `failed` → 8 |
+| R-IO01 | fetch file-I/O creation, cache/refetch, placeholder fill, contest member | schema 4 io object; file_io_recorded only on creation; file_io_changed includes both values and hint; config preserved on refetch; UI reader accepts 4 |
 | R-P03 | UI fetch form | lists `--create-on-failure` as a toggle; a result with `not_requested` problems shows the hint; a created placeholder appears as `failed, placeholder created` and as `(not fetched)` on Workspace after refresh |
 
 ### 9.10 Cache, file-set, shrinking, playback and two-pass fixtures
@@ -4781,12 +4796,14 @@ final envelope `report` {`report`}.
   `unrecognized`, `parser_failure`, `network`, `offline_miss`),
   `reason`, `http_status`, `retry_at`}), `provenance` {`url`,
   `final_url`, `fetched_at`, `status`, `body_sha256`, `from_cache`},
+  `io` ({`input`, `output`}, nullable sides, omitted on failures/placeholders),
   `warnings`, `findings` (`FetchNote` {`kind`, `ordinal`, `test`,
   `detail`}; warning kinds `no_samples`, `tolerance_hint`,
   `multiple_answers_hint`, `language_fallback`, `limits_unparsed`,
   `title_unparsed`, `interactive_samples_skipped`, `zero_samples`,
   `edited_sample_kept`, `status_not_written`, `durability_uncertain`,
-  `cleanup_pending`, `placeholder_not_found`, `checker_unavailable`,
+  `cleanup_pending`, `placeholder_not_found`, `file_io_recorded`,
+  `file_io_changed`, `checker_unavailable`,
   `checker_kept_edited`, `attachment_unavailable`, `attachment_kept_edited`,
   `grader_task`; finding kinds `duplicate_ordinal`,
   `duplicate_recorded`, `duplicate_upstream`, `moved`, `added`,

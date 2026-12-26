@@ -234,14 +234,14 @@ pub(crate) fn parse(
     let statement = unique(markers::STATEMENT, doc)?;
     let header = child(statement, markers::HEADER)?;
     // The value decides; old problems spell standard I/O `stdin`/`stdout`.
-    let standard = |marker: Marker, names: &[&str]| -> Result<bool, Failure> {
-        Ok(names.contains(&property(child(header, marker)?)?.as_str()))
+    let side = |marker: Marker, standard: &[&str]| -> Result<Option<String>, Failure> {
+        let value = property(child(header, marker)?)?;
+        Ok((!standard.contains(&value.as_str())).then_some(value))
     };
-    if !standard(markers::INPUT_FILE, markers::STANDARD_INPUT)?
-        || !standard(markers::OUTPUT_FILE, markers::STANDARD_OUTPUT)?
-    {
-        return Err(fail("unsupported", "file_io"));
-    }
+    let input = side(markers::INPUT_FILE, markers::STANDARD_INPUT)?;
+    let output = side(markers::OUTPUT_FILE, markers::STANDARD_OUTPUT)?;
+    let io = crate::config::file_io::description(input.as_deref(), output.as_deref())
+        .map_err(|_| fail("unsupported", "file_io"))?;
     let mut warnings = Vec::new();
     let title = collapse(&child(header, markers::TITLE)?.text());
     let label = reference
@@ -279,6 +279,7 @@ pub(crate) fn parse(
             .iter()
             .any(|e| e.attr("title").as_deref() == Some(markers::INTERACTIVE_TITLE));
     let mut parsed = Box::new(Problem {
+        io: Some(io),
         identity: reference.identity.to_string(),
         url: reference.url.clone(),
         title,

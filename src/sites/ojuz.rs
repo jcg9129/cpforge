@@ -188,6 +188,7 @@ fn parse(doc: &Document, reference: &ProblemRef) -> Result<Parsed, Failure> {
     }
     Ok((
         Box::new(Problem {
+            io: Some(crate::report::FileIo::default()),
             identity: reference.identity.to_string(),
             url: reference.url.clone(),
             title,

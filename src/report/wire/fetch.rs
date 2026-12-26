@@ -132,6 +132,15 @@ pub(crate) fn encode_fetch(
                 opt(problem.placeholder, |state| s(state.token())),
             ));
         }
+        if let (Value::Object(fields), Some(io)) = (&mut encoded, &problem.io) {
+            fields.push((
+                "io",
+                obj([
+                    ("input", opt(io.input.as_ref(), |name| s(name.as_str()))),
+                    ("output", opt(io.output.as_ref(), |name| s(name.as_str()))),
+                ]),
+            ));
+        }
         problems.push(encoded);
     }
     let counts = http.dispatcher.counts;

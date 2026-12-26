@@ -489,7 +489,11 @@ fn human(root: &Path, outcome: &fetch::SelectionOutcome) {
             if warning == "placeholder_not_found" {
                 continue;
             }
-            crate::stderrln!("cpf: warning: {}: {warning}", problem.identity);
+            if let Some(detail) = warning.strip_prefix("file_io_recorded:") {
+                crate::stderrln!("cpf: {}: file I/O: {detail}", problem.identity);
+            } else {
+                crate::stderrln!("cpf: warning: {}: {warning}", problem.identity);
+            }
         }
         http_warnings(&problem.cache_warnings, &problem.http_warnings);
         if problem.storage.attachment {

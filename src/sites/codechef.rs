@@ -67,6 +67,7 @@ pub(crate) async fn fetch(
     };
     Ok(Fetched {
         parsed: Box::new(Problem {
+            io: Some(crate::report::FileIo::default()),
             identity: reference.identity.to_string(),
             url: reference.url.clone(),
             title,

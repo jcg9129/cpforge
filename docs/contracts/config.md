@@ -645,7 +645,9 @@ and limits.
   alone (layer 3) accepts `io = { input = "<name>", output = "<name>" }`
   for a program that reads its input from a file and writes its output to
   a file in its working directory. In the user and workspace layers `io`
-  is an unknown key.
+  is an unknown key. Fetch may record the site's file names in this key
+  when creating a problem (storage §5.8.4). Refetch never edits it, including
+  when filling a placeholder; differences produce `file_io_changed`.
   - **Phase 1** (shape and names, ordinary diagnostics and invalid markers
     naming the file, key and source location, §§3.1–3.2): a table; both
     fields optional, at least one present; unknown fields are errors; each

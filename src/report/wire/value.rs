@@ -212,7 +212,7 @@ pub(crate) fn document(
         (
             "schema",
             n(if name == "fetch" {
-                3
+                4
             } else if matches!(name, "job_report" | "status" | "ls") {
                 2
             } else {

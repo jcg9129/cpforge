@@ -54,7 +54,7 @@ fn no_http_state(f: &Fixture) {
     }
 }
 fn file_provenance(report: &Value, bytes: &[u8]) {
-    assert_eq!(report["schema"], 3);
+    assert_eq!(report["schema"], 4);
     assert_eq!(report["network"]["wire_requests"], 0);
     assert_eq!(report["network"]["connection_attempts"], 0);
     let p = &report["problems"][0]["provenance"];

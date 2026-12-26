@@ -279,6 +279,18 @@ async fn case(path: &Path, scratch: &Path) {
                     assert_eq!(got.parsed.attachment, attachment);
                     assert!(got.parsed.checker.is_none());
                 }
+                let side = |key| {
+                    expected
+                        .get("io")
+                        .and_then(|io| io.get(key))
+                        .and_then(Item::as_str)
+                };
+                assert_eq!(
+                    got.parsed.io,
+                    Some(
+                        crate::config::file_io::description(side("input"), side("output")).unwrap()
+                    )
+                );
                 assert_eq!(got.parsed.identity, string(expected, "identity"));
                 assert_eq!(got.parsed.url, string(expected, "url"));
                 assert_eq!(
@@ -324,6 +336,7 @@ async fn case(path: &Path, scratch: &Path) {
                     .unwrap();
                 assert!(cached.provenance.from_cache);
                 assert_eq!(cached.provenance.url, got.provenance.url);
+                assert_eq!(cached.parsed.io, got.parsed.io);
                 assert_eq!(cached.parsed.url, got.parsed.url);
                 assert_eq!(cached.provenance.final_url, got.provenance.final_url);
                 assert_eq!(cached.parsed.samples.len(), got.parsed.samples.len());

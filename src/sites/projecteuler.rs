@@ -107,6 +107,7 @@ pub(crate) fn parse(
     warnings.push("no_samples".into());
     Ok((
         Box::new(Problem {
+            io: Some(crate::report::FileIo::default()),
             identity: reference.identity.to_string(),
             url: reference.url.clone(),
             title,

@@ -95,7 +95,7 @@ pub fn read_document_kind(bytes: &[u8]) -> Result<crate::report::DocumentKind> {
                 value["document"].as_str(),
                 Some("job_report" | "fetch" | "status" | "ls")
             ));
-    let supported = supported || (schema == Some(3) && value["document"] == "fetch");
+    let supported = supported || (matches!(schema, Some(3 | 4)) && value["document"] == "fetch");
     if !supported
         || !matches!(
             value.get("platform").and_then(serde_json::Value::as_str),
@@ -771,7 +771,7 @@ pub(super) fn validate_comparator(v: &serde_json::Value) -> Result<()> {
     job::comparator(v)
 }
 
-/// Fetch schema 3 adds saved-page provenance to the schema-2 extensions.
+/// Fetch schema 4 adds site I/O; schema 3 adds saved-page provenance.
 /// Schema 1 must omit them; unknown future tokens are never guessed by readers.
 pub(crate) fn validate_fetch_extensions(value: &serde_json::Value) -> Result<()> {
     let kind = value["document"].as_str().unwrap_or("");
@@ -781,7 +781,7 @@ pub(crate) fn validate_fetch_extensions(value: &serde_json::Value) -> Result<()>
     let version = member(value, "schema")?
         .as_u64()
         .ok_or(Error("invalid schema"))?;
-    if !(matches!(version, 1 | 2) || (version == 3 && kind == "fetch")) {
+    if !(matches!(version, 1 | 2) || (matches!(version, 3 | 4) && kind == "fetch")) {
         return Err(Error("unsupported schema"));
     }
     let problems = member(value, "problems")?
@@ -809,6 +809,24 @@ pub(crate) fn validate_fetch_extensions(value: &serde_json::Value) -> Result<()>
     for problem in problems {
         match kind {
             "fetch" => {
+                if let Some(io) = problem.get("io") {
+                    if version < 4
+                        || !matches!(problem["outcome"].as_str(), Some("committed" | "unchanged"))
+                        || !problem["placeholder"].is_null()
+                    {
+                        return Err(Error("invalid fetch io member"));
+                    }
+                    let side = |key| -> Result<Option<&str>> {
+                        let value = member(io, key)?;
+                        if value.is_null() {
+                            Ok(None)
+                        } else {
+                            Ok(Some(string(value)?))
+                        }
+                    };
+                    crate::config::file_io::description(side("input")?, side("output")?)
+                        .map_err(|_| Error("invalid fetch io names"))?;
+                }
                 if let Some(provenance) = problem.get("provenance").filter(|p| !p.is_null()) {
                     if let Some(source) = provenance.get("source") {
                         if version < 3

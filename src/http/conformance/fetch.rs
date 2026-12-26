@@ -198,6 +198,27 @@ fn committed(
             expected["limits"].get(field).and_then(Item::as_integer)
         );
     }
+    let record = document(root, &format!("{prefix}/problem.toml"));
+    let configured = record.get("config").and_then(|c| c.get("io"));
+    for side in ["input", "output"] {
+        assert_eq!(
+            configured
+                .and_then(|io| io.get(side))
+                .and_then(Item::as_str),
+            expected
+                .get("io")
+                .and_then(|io| io.get(side))
+                .and_then(Item::as_str)
+        );
+    }
+    if expected.get("io").is_some() {
+        assert!(
+            out.storage
+                .warnings
+                .iter()
+                .any(|w| w.starts_with("file_io_recorded:"))
+        );
+    }
     let catalog_path = path(root, &format!("{prefix}/tests.toml"));
     let Record::Valid(catalog) = tests_store::read_catalog(&catalog_path) else {
         panic!("valid downloaded catalog");

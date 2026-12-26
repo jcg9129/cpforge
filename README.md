@@ -3,7 +3,8 @@
 cpforge is a Rust command-line workspace for competitive programming. It
 manages problems and tests, builds and runs batch solutions under explicit
 limits, compares outputs, and supports custom checkers, validators, scored
-problems, subtasks, file-based input/output, output-only and two-pass
+problems, subtasks, file-based input/output (automatically recorded when fetching
+Codeforces and USACO problems), output-only and two-pass
 problems, and seeded stress testing.
 
 ## Current status
@@ -48,7 +49,7 @@ Early development. The following commands are implemented:
   QOJ (`qoj.ac` metadata and samples from attachments ZIPs; PDFs never fetched),
   Universal Cup (`contest.ucup.ac` public contests and problems; shared QOJ parser and sample ZIPs),
   UOJ (`uoj.ac` statement metadata and exact sample ZIP bytes; PDFs never fetched),
-  USACO (`usaco.org` stdin/stdout contest problems; file I/O is unsupported),
+  USACO (`usaco.org` contest problems, including file I/O),
   TIOJ (HTML limits and numbered sample panels),
   NZOI Training (`train.nzoi.org.nz/problems/<n>`, header limits and highlighted sample lists; synthetic fixtures),
   CodeChef (public PRACTICE JSON API; HTML statements never requested),
