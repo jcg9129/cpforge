@@ -76,3 +76,6 @@ tests/fixtures/sites/husc/** -text
 
 # Algotester HTML and canonical sample expectations are byte-exact UTF-8.
 tests/fixtures/sites/algotester/** -text
+
+# HackerEarth synthetic HTML and expected sample bytes.
+tests/fixtures/sites/hackerearth/** -text

@@ -31,6 +31,7 @@ mod connections;
 mod dotcpp;
 mod ecnu;
 mod eolymp;
+mod hackerearth;
 mod husc;
 mod infoarena;
 mod informatics;

@@ -112,6 +112,12 @@ fn mapping_and_inverse_preserve_keys() {
         ),
         ("poj:1000", "poj-1000", ["poj", "1000"]),
         (
+            "hackerearth:synthetic-sum",
+            "hackerearth-synthetic-sum",
+            ["hackerearth", "synthetic-sum"],
+        ),
+        ("hackerearth:c.a", "hackerearth-c.a", ["hackerearth", "c.a"]),
+        (
             "algotester:40500",
             "algotester-40500",
             ["algotester", "40500"],

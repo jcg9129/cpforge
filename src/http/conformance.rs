@@ -319,6 +319,7 @@ async fn si_2_06_identity_redirect_policy() {
         Host::Ecnu,
         Host::Aceptaelreto,
         Host::Spoj,
+        Host::HackerEarth,
         Host::Tioj,
         Host::Ntucpc,
         Host::Nthu,

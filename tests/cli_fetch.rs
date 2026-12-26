@@ -20,6 +20,8 @@ mod eolymp;
 mod file_io;
 #[path = "cli_fetch/from_html.rs"]
 mod from_html;
+#[path = "cli_fetch/hackerearth.rs"]
+mod hackerearth;
 #[path = "cli_fetch/infoarena.rs"]
 mod infoarena;
 #[path = "cli_fetch/informatics.rs"]

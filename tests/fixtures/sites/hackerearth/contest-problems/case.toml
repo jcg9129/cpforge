@@ -1,0 +1,4 @@
+adapter = "hackerearth"
+input = "https://www.hackerearth.com/challenge/competitive/c/problems/"
+selection = "problem"
+expect = {failure = "unsupported", reason = "contest_no_parser"}

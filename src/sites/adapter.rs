@@ -449,6 +449,7 @@ impl Page<'_> {
             Self::Problem(p) if p.identity.site().as_str() == "timus" => Host::Timus,
             Self::Problem(p) if p.identity.site().as_str() == "algotester" => Host::Algotester,
             Self::Problem(p) if p.identity.site().as_str() == "poj" => Host::Poj,
+            Self::Problem(p) if p.identity.site().as_str() == "hackerearth" => Host::HackerEarth,
             Self::Problem(p) if p.identity.site().as_str() == "infoarena" => Host::Infoarena,
             Self::Problem(p) if p.identity.site().as_str() == "dotcpp" => Host::Dotcpp,
             Self::Problem(p) if p.identity.site().as_str() == "ecnu" => Host::Ecnu,
@@ -566,6 +567,9 @@ impl Page<'_> {
         if self.host() == Host::Algotester {
             return super::algotester::recognize(doc);
         }
+        if self.host() == Host::HackerEarth {
+            return super::hackerearth::recognize(doc);
+        }
         if self.host() == Host::Poj {
             return poj::recognize(doc);
         }
@@ -598,6 +602,41 @@ impl Page<'_> {
 }
 impl Policy for Page<'_> {
     fn redirect(&self, target: &Url) -> Result<(), Failure> {
+        if self.host() == Host::HackerEarth {
+            if target.path().to_ascii_lowercase().contains("login")
+                || target
+                    .query()
+                    .is_some_and(|q| q.to_ascii_lowercase().contains("login"))
+                || target.query_pairs().any(|(k, v)| {
+                    k.to_ascii_lowercase().contains("login")
+                        || v.to_ascii_lowercase().contains("login")
+                })
+            {
+                return Err(fail("auth_required", ""));
+            }
+            if target.path() == "/practice/" {
+                return Err(fail("not_found", ""));
+            }
+            // Category paths may change independently of the public URL grammar.
+            // Native identity omits k, so retain both k and slug in this check.
+            if let Self::Problem(want) = self
+                && target.host_str() == Some("www.hackerearth.com")
+                && want
+                    .url
+                    .strip_prefix("https://www.hackerearth.com/problem/")
+                    .is_some_and(|tail| {
+                        target
+                            .path()
+                            .ends_with(&format!("/practice-problems/{tail}"))
+                    })
+            {
+                return Ok(());
+            }
+            return match (self, resolve(target.as_str())) {
+                (Self::Problem(want), Ok(Resolved::Problem(got))) if want.url == got.url => Ok(()),
+                _ => Err(fail("unrecognized", "redirect")),
+            };
+        }
         if self.host() == Host::Algotester
             && target
                 .path()
@@ -739,7 +778,7 @@ pub fn supports_from_html(reference: &ProblemRef) -> Result<(), Failure> {
         "atcoder" | "cses" | "codeforces" | "kattis" | "yukicoder" | "dmoj" | "laptrinhonline"
         | "husc" | "timus" | "poj" | "ecnu" | "dotcpp" | "infoarena" | "aceptaelreto"
         | "projecteuler" | "usaco" | "luogu" | "boj" | "spoj" | "tioj" | "ntucpc" | "nthu"
-        | "acmp" | "nzoi" | "algotester" => Ok(()),
+        | "acmp" | "nzoi" | "algotester" | "hackerearth" => Ok(()),
         _ => Err(fail("unsupported", "from_html")),
     }
 }
@@ -866,6 +905,8 @@ pub async fn fetch_problem(
         super::nthu::parse(&doc, reference)?
     } else if reference.identity.site().as_str() == "algotester" {
         super::algotester::parse(&doc, reference)?
+    } else if reference.identity.site().as_str() == "hackerearth" {
+        super::hackerearth::parse(&doc, reference)?
     } else if reference.identity.site().as_str() == "poj" {
         poj::parse(&doc, reference)?
     } else if reference.identity.site().as_str() == "timus" {
