@@ -463,6 +463,12 @@ fn human_paths_and_submit_urls_follow_the_problem_identity_and_canonical_url() {
             None,
         ),
         (
+            "nthu:1001",
+            "nthu-1001",
+            None,
+            Some("https://acm.cs.nthu.edu.tw/users/submit/1001"),
+        ),
+        (
             "tioj:1001",
             "tioj-1001",
             None,

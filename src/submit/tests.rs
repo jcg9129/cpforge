@@ -693,3 +693,16 @@ fn ecnu_submit_validates_the_number_and_only_displays_the_url() {
         assert!(submit_url(&format!("ecnu:{number}"), None).is_none());
     }
 }
+
+#[test]
+fn nthu_submit_is_display_only_and_validates_sparse_numbers() {
+    for number in ["1", "999999"] {
+        assert_eq!(
+            submit_url(&format!("nthu:{number}"), None),
+            Some(format!("https://acm.cs.nthu.edu.tw/users/submit/{number}"))
+        );
+    }
+    for number in ["", "0", "01", "1000000", "1a"] {
+        assert!(submit_url(&format!("nthu:{number}"), None).is_none());
+    }
+}

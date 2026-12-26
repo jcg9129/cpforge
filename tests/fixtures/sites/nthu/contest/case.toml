@@ -1,0 +1,4 @@
+adapter = "nthu"
+input = "https://acm.cs.nthu.edu.tw/contest/12/"
+selection = "problem"
+expect = {failure = "unsupported", reason = "contest_no_parser"}

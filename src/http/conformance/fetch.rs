@@ -34,6 +34,7 @@ mod laptrinhonline;
 mod librarychecker;
 mod loj;
 mod luogu;
+mod nthu;
 mod ntucpc;
 mod nzoi;
 mod ojuz;

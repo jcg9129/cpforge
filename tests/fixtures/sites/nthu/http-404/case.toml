@@ -1,0 +1,12 @@
+adapter = "nthu"
+input = "https://acm.cs.nthu.edu.tw/problem/1001/"
+selection = "problem"
+expect = {failure = "not_found", reason = ""}
+
+[[exchange]]
+url = "https://acm.cs.nthu.edu.tw/problem/1001/"
+conditional = false
+status = 404
+headers = [["Content-Type", "text/html; charset=utf-8"]]
+body = "body-0.html"
+body_encoding = "identity"

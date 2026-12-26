@@ -152,6 +152,9 @@ jobs:
       - name: TIOJ, CodeChef and ZeroJudge synthetic fixtures
         if: matrix.lane == 'default'
         run: python -B -m unittest discover -s scripts -p 'test_c34_fixtures.py'
+      - name: NTHUOJ synthetic fixtures
+        if: matrix.lane == 'default'
+        run: python -B -m unittest discover -s scripts -p 'test_nthu_fixtures.py'
       - name: NTUCPC synthetic fixture reproducibility
         if: matrix.lane == 'default'
         run: python -B -m unittest discover -s scripts -p 'test_ntucpc_fixtures.py'

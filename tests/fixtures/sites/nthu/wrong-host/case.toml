@@ -1,0 +1,4 @@
+adapter = "nthu"
+input = "https://other.acm.cs.nthu.edu.tw/problem/1001/"
+selection = "problem"
+expect = {failure = "unsupported", reason = "url"}

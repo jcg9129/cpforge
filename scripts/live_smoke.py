@@ -68,9 +68,9 @@ class Problem:
 # Luogu P1001 (embedded JSON samples), Szkopuł Narciarze (inline HTML),
 # Baekjoon A+B, SPOJ Life, the Universe, and Everything, Eolymp No.1,
 # oj.uz APIO 2014 Palindrome (PDF metadata, optional sample ZIP),
-# NTUCPC 1001, TIOJ 1001, NZOI Training 1040, CodeChef FLOW001 (PRACTICE API), and ZeroJudge a001 (JSON API).
-# Rotate over two UTC ISO weeks (thirty-four wire hosts).
-# Keep Luogu before AOJ so reservations stay at 24 and 23 requests.
+# NTHUOJ 15115, NTUCPC 1001, TIOJ 1001, NZOI Training 1040, CodeChef FLOW001 (PRACTICE API), and ZeroJudge a001 (JSON API).
+# Rotate over three UTC ISO weeks (thirty-six wire hosts).
+# Three groups keep every reservation within the 24-request ceiling.
 PROBLEMS = (
     Problem("atcoder:abc086_a", "https://atcoder.jp/contests/abc086/tasks/abc086_a", "atcoder.jp"),
     Problem("cses:1068", "https://cses.fi/problemset/task/1068", "cses.fi"),
@@ -101,6 +101,7 @@ PROBLEMS = (
     Problem("codechef:FLOW001", "https://www.codechef.com/problems/FLOW001", "www.codechef.com"),
     Problem("zerojudge:a001", "https://zerojudge.tw/ShowProblem?problemid=a001", "zerojudge.tw"),
     Problem("eolymp:1", "https://eolymp.com/problems/1", "eolymp.com"),
+    Problem("nthu:15115", "https://acm.cs.nthu.edu.tw/problem/15115/", "acm.cs.nthu.edu.tw"),
     Problem("ntucpc:1001", "https://oj.ntucpc.org/problems/1001", "oj.ntucpc.org"),
     Problem("laptrinhonline:tichpxmst", "https://laptrinhonline.club/problem/tichpxmst", "laptrinhonline.club"),
 )
@@ -255,7 +256,7 @@ def select_problems(adapters=None, week=None):
             week = datetime.now(timezone.utc).isocalendar().week
         if type(week) is not int or not 1 <= week <= 53:
             raise ValueError("invalid ISO week")
-        selected = tuple(problem for index, problem in enumerate(PROBLEMS) if index % 2 == week % 2)
+        selected = tuple(problem for index, problem in enumerate(PROBLEMS) if index % 3 == week % 3)
     if sum(problem.max_requests for problem in selected) > REQUEST_BUDGET:
         raise ValueError("selected adapters exceed the 24-request reservation")
     return selected

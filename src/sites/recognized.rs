@@ -350,6 +350,7 @@ mod tests {
                 p.identity.site().as_str(),
                 "tioj"
                     | "ntucpc"
+                    | "nthu"
                     | "nzoi"
                     | "codechef"
                     | "zerojudge"
@@ -530,6 +531,12 @@ mod tests {
                 "/problem/a_b1",
                 "vnoj:a_b1",
                 "https://oj.vnoi.info/problem/a_b1",
+            ),
+            (
+                &["acm.cs.nthu.edu.tw"],
+                "/problem/1",
+                "nthu:1",
+                "https://acm.cs.nthu.edu.tw/problem/1/",
             ),
             (
                 &["oj.ntucpc.org"],
@@ -1013,6 +1020,12 @@ mod tests {
                 vec!["a".repeat(33), "A".into(), "a-b".into()],
             ),
             (
+                "nthu",
+                "1".into(),
+                "999999".into(),
+                vec!["0".into(), "01".into(), "1000000".into()],
+            ),
+            (
                 "tioj",
                 "1".into(),
                 "999999".into(),
@@ -1076,6 +1089,7 @@ mod tests {
                         site,
                         "tioj"
                             | "ntucpc"
+                            | "nthu"
                             | "nzoi"
                             | "codechef"
                             | "zerojudge"

@@ -600,6 +600,10 @@ fn submit_url(identity: &str, url: Option<&str>) -> Option<String> {
             "https://acmp.ru/index.asp?main=send&id_task={task}"
         ));
     }
+    if site == "nthu" {
+        crate::names::RemoteIdentity::parse(identity).ok()?;
+        return Some(format!("https://acm.cs.nthu.edu.tw/users/submit/{task}"));
+    }
     if site == "spoj" {
         crate::names::RemoteIdentity::parse(identity).ok()?;
         return Some(format!("https://www.spoj.com/submit/{task}/"));

@@ -1,0 +1,12 @@
+adapter = "nthu"
+input = "https://acm.cs.nthu.edu.tw/problem/1001/"
+selection = "problem"
+expect = {identity = "nthu:1001", url = "https://acm.cs.nthu.edu.tw/problem/1001/", kind = "batch", limits = {time_ms = 1500, memory_bytes = 67108864}, availability = {title = false, kind = true, time_ms = true, memory_bytes = true}, warnings = ["title_unparsed"], samples = [{input = "30 70\n", answer = "100\n"}]}
+
+[[exchange]]
+url = "https://acm.cs.nthu.edu.tw/problem/1001/"
+conditional = false
+status = 200
+headers = [["Content-Type", "text/html; charset=utf-8"]]
+body = "body-0.html"
+body_encoding = "identity"

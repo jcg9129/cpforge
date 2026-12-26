@@ -76,6 +76,7 @@ fn mapping_and_inverse_preserve_keys() {
         ("spoj:TEST", "spoj-TEST", ["spoj", "TEST"]),
         ("tioj:1001", "tioj-1001", ["tioj", "1001"]),
         ("ntucpc:1001", "ntucpc-1001", ["ntucpc", "1001"]),
+        ("nthu:1001", "nthu-1001", ["nthu", "1001"]),
         ("nzoi:1040", "nzoi-1040", ["nzoi", "1040"]),
         (
             "codechef:SUMSTAR",
@@ -261,6 +262,7 @@ fn binding_and_cwd_use_the_whole_location() {
             "spoj:TEST",
             "tioj:1001",
             "ntucpc:1001",
+            "nthu:1001",
             "nzoi:1040",
             "codechef:SUMSTAR",
             "zerojudge:b321",

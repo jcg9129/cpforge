@@ -53,6 +53,7 @@ Early development. The following commands are implemented:
   Universal Cup (`contest.ucup.ac` public contests and problems; shared QOJ parser and sample ZIPs),
   UOJ (`uoj.ac` statement metadata and exact sample ZIP bytes; PDFs never fetched),
   USACO (`usaco.org` contest problems, including file I/O),
+  NTHU OJ (`acm.cs.nthu.edu.tw/problem/<n>/`, token `nthu`; one-page HTML, case-limit maxima and textarea samples),
   TIOJ (HTML limits and numbered sample panels),
   NZOI Training (`train.nzoi.org.nz/problems/<n>`, header limits and highlighted sample lists; synthetic fixtures),
   CodeChef (public PRACTICE JSON API; HTML statements never requested),
@@ -135,8 +136,8 @@ for workflow validation.
 The separate [live smoke workflow](.github/workflows/live-smoke.yml) runs
 weekly and by manual dispatch. It builds the release `cpf` without test hooks
 and fetches a deterministic subset of fixed, old problems selected by the UTC
-ISO week number. The corpus covers thirty-four wire hosts, including oj.uz and its attachment host;
-all adapters run within two ordinary weeks (at most three over a 53-week year
+ISO week number. The corpus covers thirty-six wire hosts, including oj.uz and its attachment host;
+all adapters run within three ordinary weeks (at most five over a 53-week year
 boundary). `--adapters boj,aoj` or the workflow's `adapters` input selects a
 manual subset. Each run uses a temporary workspace with fresh permits and
 requires recognized pages and valid samples where supplied (Project Euler and

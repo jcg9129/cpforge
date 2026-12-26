@@ -26,6 +26,8 @@ mod librarychecker;
 mod loj;
 #[path = "cli_fetch/luogu.rs"]
 mod luogu;
+#[path = "cli_fetch/nthu.rs"]
+mod nthu;
 #[path = "cli_fetch/ntucpc.rs"]
 mod ntucpc;
 #[path = "cli_fetch/nzoi.rs"]

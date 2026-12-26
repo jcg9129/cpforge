@@ -64,3 +64,6 @@ tests/fixtures/sites/infoarena/** -text
 tests/fixtures/sites/ecnu/** -text
 # Acepta el Reto synthetic fixtures preserve significant sample spaces and LF.
 tests/fixtures/sites/aceptaelreto/** -text
+
+# NTHU textarea fixtures contain literal CR/CRLF bytes.
+tests/fixtures/sites/nthu/** -text

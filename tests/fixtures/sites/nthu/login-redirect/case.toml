@@ -1,0 +1,12 @@
+adapter = "nthu"
+input = "https://acm.cs.nthu.edu.tw/problem/1001/"
+selection = "problem"
+expect = {failure = "auth_required", reason = ""}
+
+[[exchange]]
+url = "https://acm.cs.nthu.edu.tw/problem/1001/"
+conditional = false
+status = 302
+headers = [["Content-Type", "text/html; charset=utf-8"], ["Location", "/users/login/?next=/problem/1001/"]]
+body = "body-0.html"
+body_encoding = "identity"

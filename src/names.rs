@@ -371,6 +371,7 @@ pub(crate) const SITES: &[&str] = &[
     "vnoj",
     "tioj",
     "ntucpc",
+    "nthu",
     "zerojudge",
     "acmp",
     "informatics",
@@ -571,7 +572,7 @@ impl RemoteIdentity {
                         .bytes()
                         .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_'),
             ),
-            "tioj" | "ntucpc" | "ecnu" => (
+            "tioj" | "ntucpc" | "nthu" | "ecnu" => (
                 "[1-9][0-9]{0,5}",
                 native.len() <= 6 && cses_contest_native(native),
             ),

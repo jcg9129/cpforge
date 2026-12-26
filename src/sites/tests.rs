@@ -536,6 +536,7 @@ fn saved_page_support_covers_every_registered_site() {
         "spoj",
         "tioj",
         "ntucpc",
+        "nthu",
         "acmp",
         "nzoi",
     ];

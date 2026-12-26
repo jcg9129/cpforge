@@ -22,6 +22,7 @@ const SUPPORTED: &[(&str, &str)] = &[
     ("spoj", "ordinary"),
     ("tioj", "ordinary"),
     ("ntucpc", "ordinary"),
+    ("nthu", "ordinary"),
     ("nzoi", "ordinary"),
     ("acmp", "ordinary"),
 ];

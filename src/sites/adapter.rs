@@ -66,6 +66,9 @@ pub fn resolve(input: &str) -> Result<Resolved, Failure> {
     ) {
         return aceptaelreto::resolve(&url);
     }
+    if url.host_str() == Some("acm.cs.nthu.edu.tw") {
+        return super::nthu::resolve(&url);
+    }
     if url.host_str() == Some("acm.ecnu.edu.cn") {
         return ecnu::resolve(&url);
     }
@@ -456,6 +459,7 @@ impl Page<'_> {
             Self::Problem(p) if p.identity.site().as_str() == "ojuz" => Host::Ojuz,
             Self::Problem(p) if p.identity.site().as_str() == "tioj" => Host::Tioj,
             Self::Problem(p) if p.identity.site().as_str() == "ntucpc" => Host::Ntucpc,
+            Self::Problem(p) if p.identity.site().as_str() == "nthu" => Host::Nthu,
             Self::Contest(c) if c.identity.starts_with("ntucpc:") => Host::Ntucpc,
             Self::Problem(p) if p.identity.site().as_str() == "nzoi" => Host::Nzoi,
             Self::Section => Host::Cses,
@@ -488,6 +492,9 @@ impl Page<'_> {
             return yukicoder::recognize(doc, number);
         }
         if let Self::Problem(p) = self {
+            if self.host() == Host::Nthu {
+                return super::nthu::recognize(doc, p.identity.native());
+            }
             if self.host() == Host::Ecnu {
                 return ecnu::recognize(doc, p);
             }
@@ -594,6 +601,8 @@ impl Policy for Page<'_> {
             super::tioj::markers::LOGIN_PATH
         } else if self.host() == Host::Aceptaelreto {
             aceptaelreto::markers::LOGIN_PATH
+        } else if self.host() == Host::Nthu {
+            super::nthu::markers::LOGIN_PATH
         } else if self.host() == Host::Ecnu {
             "/login/"
         } else if self.host() == Host::Infoarena {
@@ -697,7 +706,7 @@ pub fn supports_from_html(reference: &ProblemRef) -> Result<(), Failure> {
     match reference.identity.site().as_str() {
         "atcoder" | "cses" | "codeforces" | "kattis" | "yukicoder" | "dmoj" | "laptrinhonline"
         | "timus" | "poj" | "ecnu" | "infoarena" | "aceptaelreto" | "projecteuler" | "usaco"
-        | "luogu" | "boj" | "spoj" | "tioj" | "ntucpc" | "acmp" | "nzoi" => Ok(()),
+        | "luogu" | "boj" | "spoj" | "tioj" | "ntucpc" | "nthu" | "acmp" | "nzoi" => Ok(()),
         _ => Err(fail("unsupported", "from_html")),
     }
 }
@@ -813,6 +822,8 @@ pub async fn fetch_problem(
         ecnu::parse(&doc, reference)?
     } else if reference.identity.site().as_str() == "infoarena" {
         infoarena::parse(&doc, reference)?
+    } else if reference.identity.site().as_str() == "nthu" {
+        super::nthu::parse(&doc, reference)?
     } else if reference.identity.site().as_str() == "poj" {
         poj::parse(&doc, reference)?
     } else if reference.identity.site().as_str() == "timus" {

@@ -75,6 +75,7 @@ Also implemented:
   Universal Cup (`contest.ucup.ac` public contests and problems; shared QOJ parser and sample ZIPs),
   UOJ (`uoj.ac` statement metadata and exact sample ZIP bytes; PDFs never fetched),
   USACO (`usaco.org` stdin/stdout contest problems; file I/O is unsupported),
+  NTHU OJ (`acm.cs.nthu.edu.tw/problem/<n>/`, token `nthu`; one-page HTML, case-limit maxima and textarea samples),
   TIOJ (HTML subtask limits and numbered samples),
   NTUCPC (`oj.ntucpc.org`, shared TIOJ problem parser and public contest Tasks panels),
   NZOI Training (`train.nzoi.org.nz` header limits and highlighted sample lists; synthetic fixtures),

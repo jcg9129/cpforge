@@ -89,10 +89,10 @@ class CountingTests(unittest.TestCase):
         counts = self.read([record(problem, status=302), record(problem, hop=1, status=503),
                             record(problem, hop=1, retry=1), record(problem, status=304)])
         self.assertEqual(counts, {problem.host: 4})
-        self.assertEqual(len({host for p in smoke.PROBLEMS for host in p.wire_hosts}), 35)
+        self.assertEqual(len({host for p in smoke.PROBLEMS for host in p.wire_hosts}), 36)
         self.assertIn("acmicpc.net", {p.host for p in smoke.PROBLEMS})
         self.assertIn("www.spoj.com", {p.host for p in smoke.PROBLEMS})
-        for adapter, host in [("ecnu", "acm.ecnu.edu.cn"), ("aceptaelreto", "aceptaelreto.com"), ("infoarena", "infoarena.ro"), ("ntucpc", "oj.ntucpc.org"), ("nzoi", "train.nzoi.org.nz"), ("poj", "poj.org"), ("laptrinhonline", "laptrinhonline.club"), ("acmp", "acmp.ru"), ("tioj", "tioj.ck.tp.edu.tw"), ("codechef", "www.codechef.com"), ("zerojudge", "zerojudge.tw")]:
+        for adapter, host in [("nthu", "acm.cs.nthu.edu.tw"), ("ecnu", "acm.ecnu.edu.cn"), ("aceptaelreto", "aceptaelreto.com"), ("infoarena", "infoarena.ro"), ("ntucpc", "oj.ntucpc.org"), ("nzoi", "train.nzoi.org.nz"), ("poj", "poj.org"), ("laptrinhonline", "laptrinhonline.club"), ("acmp", "acmp.ru"), ("tioj", "tioj.ck.tp.edu.tw"), ("codechef", "www.codechef.com"), ("zerojudge", "zerojudge.tw")]:
             problem = next(p for p in smoke.PROBLEMS if p.adapter == adapter)
             self.assertEqual(problem.wire_hosts, (host,))
             self.assertEqual(problem.max_requests, 1)
@@ -104,7 +104,7 @@ class CountingTests(unittest.TestCase):
         self.assertEqual(ojuz.max_requests, 2)
 
     def test_full_corpus_exceeds_bound_and_rotation_counts_all_assets(self):
-        for examples, total in [(1, 46), (2, 48)]:
+        for examples, total in [(1, 47), (2, 49)]:
             lines = []
             for problem in smoke.PROBLEMS:
                 count = 3 + 2 * examples if problem.adapter == "librarychecker" else problem.max_requests
@@ -119,7 +119,22 @@ class CountingTests(unittest.TestCase):
             self.assertLess(len(selected), len(smoke.PROBLEMS))
             self.assertLessEqual(sum(p.max_requests for p in selected), 24)
             self.assertEqual(selected, smoke.select_problems(week=week))
-        self.assertEqual(set(smoke.select_problems(week=1)) | set(smoke.select_problems(week=2)), set(smoke.PROBLEMS))
+        self.assertEqual(set(smoke.select_problems(week=1)) | set(smoke.select_problems(week=2)) | set(smoke.select_problems(week=3)), set(smoke.PROBLEMS))
+
+    def test_three_week_rotation_covers_year_boundaries_within_five_runs(self):
+        expected = set(smoke.PROBLEMS)
+        for weeks_in_year in [52, 53]:
+            weeks = list(range(weeks_in_year - 4, weeks_in_year + 1)) + list(range(1, 6))
+            for start in range(len(weeks) - 4):
+                covered = set()
+                for week in weeks[start:start + 5]:
+                    covered.update(smoke.select_problems(week=week))
+                self.assertEqual(covered, expected)
+        for start in range(1, 52):
+            covered = set()
+            for week in range(start, start + 3):
+                covered.update(smoke.select_problems(week=week))
+            self.assertEqual(covered, expected)
 
     def test_rotation_uses_utc_iso_week_and_manual_override_is_validated(self):
         with patch.object(smoke, "datetime") as clock:
@@ -301,7 +316,7 @@ class RunTests(unittest.TestCase):
                     log.write(json.dumps(record(problem, host=host, status=problem.success_status)) + "\n")
             return completed(document(problem, count))
 
-        for week in [1, 2]:
+        for week in [1, 2, 3]:
             with self.subTest(week=week):
                 result = smoke.run_smoke(Path("/unused/cpf"), runner=assets, week=week)
                 selected = smoke.select_problems(week=week)
