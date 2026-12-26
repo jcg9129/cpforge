@@ -34,6 +34,7 @@ pub enum Host {
     KoiStudy,
     Ecnu,
     Aceptaelreto,
+    Jutge,
     Laptrinhonline,
     Husc,
     Acmp,
@@ -85,6 +86,7 @@ impl Host {
             Self::Dotcpp => "www.dotcpp.com",
             Self::KoiStudy => "koistudy.net",
             Self::Ecnu => "acm.ecnu.edu.cn",
+            Self::Jutge => "jutge.org",
             Self::Aceptaelreto => "aceptaelreto.com",
             Self::Laptrinhonline => "laptrinhonline.club",
             Self::Husc => "coder.husc.edu.vn",
@@ -146,6 +148,7 @@ impl Host {
             | Self::Quera
             | Self::Usaco
             | Self::Acmp
+            | Self::Jutge
             | Self::Aceptaelreto
             | Self::Ecnu
             | Self::KoiStudy

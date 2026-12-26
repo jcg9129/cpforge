@@ -789,6 +789,7 @@ Informative; cpf never requests it.
 | `atcoder:<t>` with `[problem] url` = `https://atcoder.jp/contests/<c>/tasks/<t>` (sites §8.4 canonical form) | `https://atcoder.jp/contests/<c>/submit?taskScreenName=<t>` |
 | `cses:<n>` | `https://cses.fi/problemset/submit/<n>/` |
 | `aceptaelreto:<n>` (validated native, sites §8.37) | `https://aceptaelreto.com/problem/send.php?id=<n>` |
+| `jutge:P<5 digits>` (sites §8.47) | Canonical stored problem URL, preserving language; `https://jutge.org/problems/<id>_en` without a stored URL |
 | `ecnu:<n>` (validated native, sites §8.38) | `https://acm.ecnu.edu.cn/problem/<n>/submit/` |
 | `dotcpp:<n>` (sites §8.40) | unavailable: no established submit form |
 | `infoarena:<slug>` (validated native, sites §8.36) | `https://infoarena.ro/problema/<slug>` (form on problem page) |

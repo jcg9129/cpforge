@@ -25,6 +25,7 @@ pub mod hackerearth;
 pub mod husc;
 pub mod infoarena;
 pub mod informatics;
+pub mod jutge;
 pub mod kattis;
 pub mod koistudy;
 pub mod librarychecker;

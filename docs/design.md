@@ -563,6 +563,10 @@ Initial feature release adapters:
   reactive problems. Contests use shared membership and `--only`; lists,
   internal problem ids and API paths are unsupported. No language setting.
 
+- **Jutge:** classic `P[0-9]{5}` problems use `jutge:P10047` independently
+  of translation. The canonical page URL retains the requested language;
+  refetch uses that stored URL, while a new bare identity defaults to `_en`.
+  Public samples come only from each item's horizontal view (sites §8.47).
 - **HUSC:** exact `coder.husc.edu.vn/problem/<code>`, `[a-z0-9]{1,20}`.
   A separate fl-theme parser supplies UTF-8 text metadata and samples; PDF-only
   statements are refused without requesting the PDF. DMOJ transport rules,

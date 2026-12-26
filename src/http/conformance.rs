@@ -319,6 +319,7 @@ async fn si_2_06_identity_redirect_policy() {
         Host::Infoarena,
         Host::Ecnu,
         Host::Aceptaelreto,
+        Host::Jutge,
         Host::Spoj,
         Host::HackerEarth,
         Host::Tioj,

@@ -418,6 +418,7 @@ async fn case(path: &Path, scratch: &Path) {
             "koistudy" => Host::KoiStudy,
             "ecnu" => Host::Ecnu,
             "aceptaelreto" => Host::Aceptaelreto,
+            "jutge" => Host::Jutge,
             "laptrinhonline" => Host::Laptrinhonline,
             "husc" => Host::Husc,
             "acmp" => Host::Acmp,
@@ -571,6 +572,7 @@ fn sites_private() {
         "koistudy",
         "ecnu",
         "aceptaelreto",
+        "jutge",
         "laptrinhonline",
         "husc",
         "acmp",
@@ -677,6 +679,7 @@ async fn synthetic_replay_cases() {
         "koistudy",
         "ecnu",
         "aceptaelreto",
+        "jutge",
         "laptrinhonline",
         "husc",
         "acmp",
@@ -708,7 +711,7 @@ async fn synthetic_replay_cases() {
         }
     }
     cases.sort();
-    assert!(cases.len() >= 40);
+    assert!(cases.len() >= 41);
     let scratch = std::env::current_dir().unwrap();
     for path in cases {
         eprintln!("site fixture {}", path.display());
@@ -743,6 +746,7 @@ fn private_harness_with_synthetic_cases() {
         ("koistudy", "ordinary"),
         ("ecnu", "ordinary"),
         ("aceptaelreto", "ordinary"),
+        ("jutge", "ordinary"),
         ("laptrinhonline", "ordinary"),
         ("husc", "ordinary"),
         ("acmp", "ordinary"),
@@ -814,7 +818,7 @@ fn private_harness_with_synthetic_cases() {
         "synthetic private corpus failed: {}",
         String::from_utf8_lossy(&success.stderr)
     );
-    assert_eq!(fs::read_to_string(&count).unwrap(), "executed = 40\n");
+    assert_eq!(fs::read_to_string(&count).unwrap(), "executed = 41\n");
 
     // An invalid TOML diagnostic normally contains its source. The private
     // process must suppress it and leave no stale success count behind.

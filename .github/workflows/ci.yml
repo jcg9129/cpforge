@@ -164,6 +164,9 @@ jobs:
       - name: Acepta el Reto synthetic fixture reproducibility
         if: matrix.lane == 'default'
         run: python -B -m unittest discover -s scripts -p 'test_aceptaelreto_fixtures.py'
+      - name: Jutge fixture checks
+        if: matrix.lane == 'default'
+        run: python -B -m unittest discover -s scripts -p 'test_jutge_fixtures.py'
       - name: Dotcpp synthetic fixture reproducibility
         if: matrix.lane == 'default'
         run: python -B -m unittest discover -s scripts -p 'test_dotcpp_fixtures.py'

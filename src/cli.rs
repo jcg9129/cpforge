@@ -413,7 +413,7 @@ pub enum ConfigCommand {
 #[derive(Debug, Args)]
 pub struct FetchArgs {
     /// Problem, contest or section URL of a supported judge, or an existing problem / contest reference.
-    /// Supported sites: atcoder, cses, codeforces, kattis, yukicoder, dmoj, timus, poj, hackerearth (practice), algotester, ecnu, infoarena, dotcpp, koistudy, aceptaelreto,
+    /// Supported sites: atcoder, cses, codeforces, kattis, yukicoder, dmoj, timus, poj, hackerearth (practice), algotester, ecnu, infoarena, dotcpp, koistudy, aceptaelreto, jutge,
     /// laptrinhonline, husc, librarychecker, projecteuler, qoj, ucup, uoj, usaco, aoj, loj, luogu, quera,
     /// szkopul, boj, spoj, eolymp, ojuz, tioj, ntucpc, nthu, nzoi, codechef, zerojudge, informatics.
     /// Recognised without a parser: hackerrank, csacademy,
@@ -1246,6 +1246,8 @@ mod tests {
             ("https://dmoj.ca/problem/sum1", (false, false)),
             ("https://laptrinhonline.club/problem/sum1", (false, false)),
             ("https://coder.husc.edu.vn/problem/sum1", (false, false)),
+            ("https://jutge.org/problems/P10047_ca", (false, false)),
+            ("jutge:P10047", (false, false)),
             ("https://acm.timus.ru/problem.aspx?num=1000", (false, false)),
             ("http://www.poj.org/problem?id=1000", (false, false)),
             (

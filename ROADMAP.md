@@ -62,6 +62,7 @@ Also implemented:
   infoarena (`infoarena.ro/problema/<slug>`, wiki HTML and file-I/O names; synthetic fixtures),
   EOJ (`acm.ecnu.edu.cn/problem/<n>/`, token `ecnu`; synthetic HTML fixtures),
   Acepta el Reto (`aceptaelreto.com/problem/statement.php?id=<n>`, Spanish one-page HTML; synthetic fixtures),
+  Jutge (`jutge.org/problems/P10047_en`, token `jutge`; classic P problems, language-independent identities; synthetic pandoc fixtures),
   Timus (`acm.timus.ru` archive problems), POJ (`poj.org`, plain HTTP; synthetic fixtures),
   HackerEarth (`www.hackerearth.com` practice problems; server-rendered HTML; synthetic fixtures),
   Algotester (`algotester.com` archive problems; English HTML and table samples; synthetic fixtures),

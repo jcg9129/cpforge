@@ -802,3 +802,34 @@ fn koistudy_displays_the_canonical_problem_url() {
     );
     assert!(submit_url("koistudy:01", None).is_none());
 }
+
+#[test]
+fn jutge_submit_displays_the_recorded_translation() {
+    assert_eq!(
+        submit_url("jutge:P10047", None).as_deref(),
+        Some("https://jutge.org/problems/P10047_en")
+    );
+    assert_eq!(
+        submit_url(
+            "jutge:P10047",
+            Some("http://www.jutge.org/problems/P10047_ca/")
+        )
+        .as_deref(),
+        Some("https://jutge.org/problems/P10047_ca")
+    );
+    for url in [
+        "https://jutge.org/problems/P10051_ca",
+        "https://jutge.org/problems/P10047_en/pdf",
+        "https://other.invalid/",
+    ] {
+        assert!(submit_url("jutge:P10047", Some(url)).is_none());
+    }
+    for id in [
+        "jutge:G10047",
+        "jutge:X10047",
+        "jutge:P10047_ca",
+        "jutge:p10047",
+    ] {
+        assert!(submit_url(id, None).is_none());
+    }
+}

@@ -532,6 +532,7 @@ fn saved_page_support_covers_every_registered_site() {
         "koistudy",
         "ecnu",
         "aceptaelreto",
+        "jutge",
         "laptrinhonline",
         "husc",
         "projecteuler",
@@ -583,6 +584,7 @@ fn saved_page_support_covers_every_registered_site() {
         let native = match site {
             "timus" | "hdu" | "poj" => "1000",
             "aceptaelreto" => "100",
+            "jutge" => "P10047",
             "dotcpp" => "1000",
             "luogu" => "P1",
             "csacademy" => "a.b",

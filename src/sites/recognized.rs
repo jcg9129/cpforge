@@ -362,6 +362,7 @@ mod tests {
                         | "koistudy"
                         | "ecnu"
                         | "aceptaelreto"
+                        | "jutge"
                         | "husc"
                         | "algotester"
                 )
@@ -374,6 +375,51 @@ mod tests {
             ("unsupported", reason),
             "{input}"
         );
+    }
+
+    #[test]
+    fn jutge_languages_share_identity_and_only_classic_problem_paths_resolve() {
+        for host in ["jutge.org", "www.jutge.org"] {
+            for scheme in ["http", "https"] {
+                for lang in ["en", "ca", "es", "fr", "de", "nl"] {
+                    check(
+                        &format!("{scheme}://{host}/problems/P10047_{lang}/?ignored=1#samples"),
+                        "jutge:P10047",
+                        &format!("https://jutge.org/problems/P10047_{lang}"),
+                    );
+                }
+            }
+        }
+        check(
+            "jutge:P10047",
+            "jutge:P10047",
+            "https://jutge.org/problems/P10047_en",
+        );
+        for family in ["G", "X", "Z"] {
+            refused(
+                &format!("https://jutge.org/problems/{family}10047_en"),
+                "kind",
+            );
+        }
+        for path in [
+            "/problems/P10047_en/pdf",
+            "/problems/P10047_en/zip",
+            "/problems/P10047_en/other",
+            "/problems/P10047_en//",
+            "/problems/P10047",
+            "/problems/P10047_it",
+            "/problems/P10047_EN",
+            "/problems/P1047_en",
+            "/problems/P100047_en",
+            "/",
+        ] {
+            refused(&format!("https://jutge.org{path}"), "url");
+        }
+        for path in ["/competitions", "/competitions/synthetic/problems"] {
+            refused(&format!("https://jutge.org{path}"), "contest_no_parser");
+        }
+        refused("https://other.jutge.org/problems/P10047_en", "url");
+        refused("jutge:P10047_ca", "url");
     }
 
     #[test]
@@ -1071,6 +1117,20 @@ mod tests {
                 vec!["999".into(), "1000000".into(), "01000".into()],
             ),
             (
+                "jutge",
+                "P00000".into(),
+                "P99999".into(),
+                vec![
+                    "p10047".into(),
+                    "G10047".into(),
+                    "X10047".into(),
+                    "P10047_en".into(),
+                    "P1004".into(),
+                    "P100047".into(),
+                    "P1a047".into(),
+                ],
+            ),
+            (
                 "aceptaelreto",
                 "100".into(),
                 "999999".into(),
@@ -1208,6 +1268,7 @@ mod tests {
                                 | "koistudy"
                                 | "ecnu"
                                 | "aceptaelreto"
+                                | "jutge"
                                 | "laptrinhonline"
                                 | "husc"
                         )

@@ -1182,6 +1182,21 @@ Kattis contest lists give `contest_no_parser`; a task not public on open fails
   warn `samples_unparsed`. Contests give `unsupported{contest_no_parser}`; other
   paths are refused before requests. Submit prints
   `https://laptrinhonline.club/problem/<code>/submit`;
+- a Jutge classic problem (`https://jutge.org/problems/P10047_en`): token
+  `jutge`, native `P[0-9]{5}`, identity `jutge:P10047`, key `jutge-P10047`,
+  site path `problems/jutge/P10047` (flat `problems/jutge-P10047`). HTTP and
+  `www` input normalize to apex HTTPS. Languages `en`, `ca`, `es`, `fr`,
+  `de`, `nl` share an identity; the canonical GET and stored URL keep the
+  requested language. A new bare `jutge:P10047` reference defaults to `_en`;
+  refetches use the recorded URL. Fetching another translation updates that
+  URL without changing the identity. Both limits are unavailable without
+  warnings. Horizontal public test cases are stored once; repeated vertical
+  views are ignored. G and other letter families give `unsupported{kind}`;
+  pdf/zip and other paths give `unsupported{url}`; competitions give
+  `unsupported{contest_no_parser}`, all before requests. Saved HTML is
+  supported. Courtesy is 2 s with concurrency 1, using shared cache/offline,
+  budgets, fsck/status/layout. Submit displays the canonical problem URL.
+  See sites §8.47.
 - an Acepta el Reto problem (`https://aceptaelreto.com/problem/statement.php?id=<n>`;
   `www` and HTTP input normalize to apex HTTPS): `aceptaelreto:<n>`, key
   `aceptaelreto-<n>`, site path `problems/aceptaelreto/<n>` (flat
@@ -1936,7 +1951,7 @@ Filters are the same for `ls`, `status` and `search`:
 |---|---|
 | `--status <s>` | with that workflow status (repeat for any of several) |
 | `--tag <t>` | with that tag (repeat: all of them) |
-| `--site <s>` | from that site (`local`, `atcoder`, `cses`, `codeforces`, `kattis`, `yukicoder`, `dmoj`, `timus`, `poj`, `hackerearth`, `algotester`, `ecnu`, `infoarena`, `dotcpp`, `koistudy`, `aceptaelreto`, `laptrinhonline`, `husc`, `librarychecker`, `projecteuler`, `qoj`, `ucup`, `uoj`, `usaco`, `aoj`, `loj`, `luogu`, `quera`, `szkopul`, `boj`, `spoj`, `eolymp`, `ojuz`, `tioj`, `ntucpc`, `nthu`, `nzoi`, `codechef`, `zerojudge`, `informatics`; repeat for any) |
+| `--site <s>` | from that site (`local`, `atcoder`, `cses`, `codeforces`, `kattis`, `yukicoder`, `dmoj`, `timus`, `poj`, `hackerearth`, `algotester`, `ecnu`, `infoarena`, `dotcpp`, `koistudy`, `aceptaelreto`, `jutge`, `laptrinhonline`, `husc`, `librarychecker`, `projecteuler`, `qoj`, `ucup`, `uoj`, `usaco`, `aoj`, `loj`, `luogu`, `quera`, `szkopul`, `boj`, `spoj`, `eolymp`, `ojuz`, `tioj`, `ntucpc`, `nthu`, `nzoi`, `codechef`, `zerojudge`, `informatics`; repeat for any) |
 | `--contest <c>` | listed in that contest (repeat for any) |
 | `--created <range>`, `--updated <range>`, `--solved <range>` | with that date in the range |
 | `--archived-in <range>` | archived in the range (active problems restored from a snapshot, and snapshots with `--archived` or in `search`) |

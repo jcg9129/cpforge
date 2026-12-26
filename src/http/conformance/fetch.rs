@@ -35,6 +35,7 @@ mod hackerearth;
 mod husc;
 mod infoarena;
 mod informatics;
+mod jutge;
 mod koistudy;
 mod laptrinhonline;
 mod librarychecker;
@@ -409,6 +410,9 @@ fn replay_first_fetch_and_offline_refetch() {
                 ("dmoj", "fractional-ms"),
                 ("dmoj", "canonical-bytes"),
                 ("aceptaelreto", "ordinary"),
+                ("jutge", "ordinary"),
+                ("jutge", "catalan"),
+                ("jutge", "canonical-bytes"),
                 ("aceptaelreto", "canonical-bytes"),
                 ("aceptaelreto", "decimal-comma"),
                 ("aceptaelreto", "time-range"),

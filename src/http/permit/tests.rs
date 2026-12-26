@@ -595,6 +595,7 @@ fn c34_courtesy_uses_separate_two_second_hosts() {
         (Host::Acmp, "acmp.ru"),
         (Host::Laptrinhonline, "laptrinhonline.club"),
         (Host::Husc, "coder.husc.edu.vn"),
+        (Host::Jutge, "jutge.org"),
         (Host::Algotester, "algotester.com"),
         (Host::Tioj, "tioj.ck.tp.edu.tw"),
         (Host::KoiStudy, "koistudy.net"),

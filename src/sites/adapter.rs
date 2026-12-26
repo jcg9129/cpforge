@@ -1,8 +1,8 @@
 //! Adapter results and the shared cached-dispatcher entry points.
 use super::{
     Document, ParseFailure, aceptaelreto, atcoder, boj, codeforces, cses, dmoj, dom::Element,
-    dotcpp, ecnu, husc, infoarena, kattis, koistudy, luogu, nzoi, poj, projecteuler, qoj, quera,
-    spoj, szkopul, timus, ucup, uoj, usaco, yukicoder,
+    dotcpp, ecnu, husc, infoarena, jutge, kattis, koistudy, luogu, nzoi, poj, projecteuler, qoj,
+    quera, spoj, szkopul, timus, ucup, uoj, usaco, yukicoder,
 };
 /// Every parsed page supplies `io`: a missing side denotes standard I/O.
 /// The optional description is absent only when no page is available.
@@ -44,6 +44,10 @@ pub enum Resolved {
 
 /// A list URL alone cannot identify a section; supply its member task via SectionRef.
 pub fn resolve(input: &str) -> Result<Resolved, Failure> {
+    if let Some(native) = input.strip_prefix("jutge:") {
+        RemoteIdentity::parse(input).map_err(|_| fail("unsupported", "url"))?;
+        return resolve(&format!("https://jutge.org/problems/{native}_en"));
+    }
     let url = Url::parse(input).map_err(|_| fail("unsupported", "url"))?;
     // URL parsers erase empty userinfo, so inspect the authority as well.
     let authority = input
@@ -65,6 +69,9 @@ pub fn resolve(input: &str) -> Result<Resolved, Failure> {
         Some("aceptaelreto.com" | "www.aceptaelreto.com")
     ) {
         return aceptaelreto::resolve(&url);
+    }
+    if matches!(url.host_str(), Some("jutge.org" | "www.jutge.org")) {
+        return jutge::resolve(&url);
     }
     if url.host_str() == Some("acm.cs.nthu.edu.tw") {
         return super::nthu::resolve(&url);
@@ -456,6 +463,7 @@ impl Page<'_> {
             Self::Problem(p) if p.identity.site().as_str() == "yukicoder" => Host::Yukicoder,
             Self::Contest(c) if c.identity.starts_with("yukicoder:") => Host::Yukicoder,
             Self::Problem(p) if p.identity.site().as_str() == "husc" => Host::Husc,
+            Self::Problem(p) if p.identity.site().as_str() == "jutge" => Host::Jutge,
             Self::Problem(p) if p.identity.site().as_str() == "dmoj" => Host::Dmoj,
             Self::Problem(p) if p.identity.site().as_str() == "laptrinhonline" => {
                 Host::Laptrinhonline
@@ -600,6 +608,9 @@ impl Page<'_> {
         }
         if self.host() == Host::Timus {
             return timus::recognize(doc);
+        }
+        if self.host() == Host::Jutge {
+            return jutge::recognize(doc);
         }
         if self.host() == Host::Husc {
             return husc::recognize(doc);
@@ -811,7 +822,7 @@ pub fn supports_from_html(reference: &ProblemRef) -> Result<(), Failure> {
     }
     match reference.identity.site().as_str() {
         "atcoder" | "cses" | "codeforces" | "kattis" | "yukicoder" | "dmoj" | "laptrinhonline"
-        | "koistudy" | "husc" | "timus" | "poj" | "ecnu" | "dotcpp" | "infoarena"
+        | "koistudy" | "husc" | "jutge" | "timus" | "poj" | "ecnu" | "dotcpp" | "infoarena"
         | "aceptaelreto" | "projecteuler" | "usaco" | "quera" | "luogu" | "boj" | "spoj"
         | "tioj" | "ntucpc" | "nthu" | "acmp" | "nzoi" | "algotester" | "hackerearth" => Ok(()),
         _ => Err(fail("unsupported", "from_html")),
@@ -920,6 +931,8 @@ pub async fn fetch_problem(
             reference,
             dmoj::Instance::of(reference.identity.site().as_str()),
         )?
+    } else if reference.identity.site().as_str() == "jutge" {
+        jutge::parse(&doc, reference)?
     } else if reference.identity.site().as_str() == "husc" {
         husc::parse(&doc, reference)?
     } else if reference.identity.site().as_str() == "projecteuler" {

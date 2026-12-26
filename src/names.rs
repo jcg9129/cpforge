@@ -348,6 +348,7 @@ pub(crate) const SITES: &[&str] = &[
     "koistudy",
     "ecnu",
     "aceptaelreto",
+    "jutge",
     "laptrinhonline",
     "husc",
     "librarychecker",
@@ -558,6 +559,12 @@ impl RemoteIdentity {
             "hdu" | "dotcpp" => (
                 "[1-9][0-9]{3,5}",
                 (4..=6).contains(&native.len()) && cses_contest_native(native),
+            ),
+            "jutge" => (
+                "P[0-9]{5}",
+                native.len() == 6
+                    && native.starts_with('P')
+                    && native.as_bytes()[1..].iter().all(u8::is_ascii_digit),
             ),
             "aceptaelreto" => (
                 "[1-9][0-9]{2,5}",
@@ -1708,6 +1715,7 @@ mod tests {
             "dmoj:sum1",
             "laptrinhonline:sum1",
             "husc:sum1",
+            "jutge:P10047",
             "timus:1000",
             "codeforces:1950-a",
             "codeforces:gym1",

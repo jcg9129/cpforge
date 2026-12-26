@@ -33,6 +33,7 @@ pub fn path(root: &Path, relative: impl AsRef<Path>) -> PathBuf {
                 "koistudy",
                 "ecnu",
                 "aceptaelreto",
+                "jutge",
                 "laptrinhonline",
                 "husc",
                 "librarychecker",
