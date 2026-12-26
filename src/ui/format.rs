@@ -145,6 +145,7 @@ pub fn name(name: &str) -> String {
         "ecnu:",
         "aceptaelreto:",
         "laptrinhonline:",
+        "husc:",
         "librarychecker:",
         "projecteuler:",
         "qoj:",
@@ -386,6 +387,7 @@ mod tests {
         assert_eq!(name("yukicoder:123"), "123");
         assert_eq!(name("dmoj:sum1"), "sum1");
         assert_eq!(name("laptrinhonline:sum1"), "sum1");
+        assert_eq!(name("husc:sum1"), "sum1");
         assert_eq!(name("timus:1000"), "1000");
         assert_eq!(name("usaco:1444"), "1444");
         assert_eq!(name("luogu:CF1A"), "CF1A");

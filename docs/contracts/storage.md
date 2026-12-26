@@ -179,7 +179,7 @@ native error, never treated as success.
   | `flat` | `problems/<key>/`, `contests/<key>/` | `problems/<key>/`, `contests/<key>/` |
   | `site` | `problems/local/<name>/`, `contests/local/<name>/` | `problems/<site>/<native>/`, `contests/<site>/<native>/` |
 
-  `<site>` is the exact known site token (`atcoder`, `cses`, `codeforces`, `kattis`, `yukicoder`, `dmoj`, `timus`, `poj`, `ecnu`, `infoarena`, `dotcpp`, `aceptaelreto`, `laptrinhonline`, `librarychecker`, `projecteuler`, `qoj`, `ucup`, `uoj`, `usaco`, `aoj`, `loj`, `luogu`, `szkopul`, `boj`, `spoj`, `eolymp`, `ojuz`, `ntucpc`, `nthu`, `nzoi`, …); `local`
+  `<site>` is the exact known site token (`atcoder`, `cses`, `codeforces`, `kattis`, `yukicoder`, `dmoj`, `timus`, `poj`, `ecnu`, `infoarena`, `dotcpp`, `aceptaelreto`, `laptrinhonline`, `husc`, `librarychecker`, `projecteuler`, `qoj`, `ucup`, `uoj`, `usaco`, `aoj`, `loj`, `luogu`, `szkopul`, `boj`, `spoj`, `eolymp`, `ojuz`, `ntucpc`, `nthu`, `nzoi`, …); `local`
   is reserved as a group folder name. The inverse mapping validates the
   site's native grammar. CSES problem native ids match
   `[1-9][0-9]{0,6}(-[a-z][a-z0-9]{0,3})?`: numeric problemset ids or
@@ -196,6 +196,9 @@ native error, never treated as success.
   contest identities. laptrinhonline problem natives match the same
   `[a-z0-9]{1,20}`; `laptrinhonline:sum1` has key `laptrinhonline-sum1` and site
   location `problems/laptrinhonline/sum1`. It has no contest identities.
+  HUSC uses the same `[a-z0-9]{1,20}` native grammar: `husc:free002` has key
+  `husc-free002`, site location `problems/husc/free002` and flat location
+  `problems/husc-free002`. It has no contest identities.
   Project Euler problem natives match `[1-9][0-9]{0,3}`; `projecteuler:<n>`
   has key `projecteuler-<n>`, site location `problems/projecteuler/<n>` and
   flat location `problems/projecteuler-<n>`. No contest grammar or bulk selection.

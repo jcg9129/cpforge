@@ -346,6 +346,7 @@ pub(crate) const SITES: &[&str] = &[
     "ecnu",
     "aceptaelreto",
     "laptrinhonline",
+    "husc",
     "librarychecker",
     "projecteuler",
     "qoj",
@@ -472,7 +473,7 @@ impl RemoteIdentity {
                         .bytes()
                         .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit()),
             ),
-            "laptrinhonline" => (
+            "laptrinhonline" | "husc" => (
                 "[a-z0-9]{1,20}",
                 (1..=20).contains(&native.len())
                     && native
@@ -1437,6 +1438,12 @@ mod tests {
                 format!("dmoj:{}", "z".repeat(20)),
                 format!("dmoj-{}", "z".repeat(20)),
             ),
+            ("husc:0".to_owned(), "husc-0".to_owned()),
+            ("husc:a0".to_owned(), "husc-a0".to_owned()),
+            (
+                format!("husc:{}", "z".repeat(20)),
+                format!("husc-{}", "z".repeat(20)),
+            ),
             ("laptrinhonline:0".to_owned(), "laptrinhonline-0".to_owned()),
             (
                 "laptrinhonline:a0".to_owned(),
@@ -1565,6 +1572,12 @@ mod tests {
             "dmoj:a_b".to_owned(),
             "dmoj:é".to_owned(),
             format!("dmoj:{}", "a".repeat(21)),
+            "husc:".to_owned(),
+            "husc:Upper".to_owned(),
+            "husc:a-b".to_owned(),
+            "husc:a_b".to_owned(),
+            "husc:é".to_owned(),
+            format!("husc:{}", "a".repeat(21)),
             "laptrinhonline:".to_owned(),
             "laptrinhonline:Upper".to_owned(),
             "laptrinhonline:a-b".to_owned(),
@@ -1673,6 +1686,7 @@ mod tests {
             "aoj:ITP1_2_A",
             "dmoj:sum1",
             "laptrinhonline:sum1",
+            "husc:sum1",
             "timus:1000",
             "codeforces:1950-a",
             "codeforces:gym1",

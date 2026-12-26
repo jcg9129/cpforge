@@ -1,0 +1,4 @@
+adapter = "husc"
+input = "https://coder.husc.edu.vn/contest/round1/ranking"
+selection = "problem"
+expect = {failure = "unsupported", reason = "contest_no_parser"}

@@ -718,3 +718,22 @@ fn dotcpp_has_no_established_submit_form() {
         .is_none()
     );
 }
+
+#[test]
+fn husc_submit_urls_validate_codes() {
+    for code in ["a", "0", "12345", "abcdefghijklmnopqrst"] {
+        assert_eq!(
+            submit_url(&format!("husc:{code}"), None),
+            Some(format!("https://coder.husc.edu.vn/problem/{code}/submit"))
+        );
+    }
+    for identity in [
+        "husc:",
+        "husc:Upper",
+        "husc:a-b",
+        "husc:a_b",
+        "husc:abcdefghijklmnopqrstu",
+    ] {
+        assert_eq!(submit_url(identity, None), None);
+    }
+}

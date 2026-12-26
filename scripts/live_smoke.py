@@ -61,7 +61,7 @@ class Problem:
 
 # Keep the fixed, long-lived problems in this one place: Product (2018) and
 # Weird Algorithm (the first CSES introductory task), Hello World, yukicoder No.1,
-# Acepta el Reto 100 (single Spanish statement), DMOJ A + B, laptrinhonline tichpxmst (a DMOJ instance), POJ A + B (plain HTTP), Timus A + B, Universal Cup Acrobats, QOJ and UOJ No.1 (sample archives),
+# Acepta el Reto 100 (single Spanish statement), DMOJ A + B, laptrinhonline tichpxmst (a DMOJ instance), HUSC free002 (fl theme), POJ A + B (plain HTTP), Timus A + B, Universal Cup Acrobats, QOJ and UOJ No.1 (sample archives),
 # Library Checker A + B (API and bucket), Project Euler problem 1
 # (answer-only, no samples), LibreOJ A + B (read-only POST),
 # USACO stdin/stdout contest problem 1444, AOJ Comparison (description and samples APIs),
@@ -69,7 +69,7 @@ class Problem:
 # Baekjoon A+B, SPOJ Life, the Universe, and Everything, Eolymp No.1,
 # oj.uz APIO 2014 Palindrome (PDF metadata, optional sample ZIP),
 # NTHUOJ 15115, NTUCPC 1001, TIOJ 1001, NZOI Training 1040, CodeChef FLOW001 (PRACTICE API), and ZeroJudge a001 (JSON API).
-# Rotate over three UTC ISO weeks (thirty-seven wire hosts).
+# Rotate over three UTC ISO weeks (thirty-eight wire hosts).
 # Three groups keep every reservation within the 24-request ceiling.
 PROBLEMS = (
     Problem("atcoder:abc086_a", "https://atcoder.jp/contests/abc086/tasks/abc086_a", "atcoder.jp"),
@@ -104,6 +104,7 @@ PROBLEMS = (
     Problem("eolymp:1", "https://eolymp.com/problems/1", "eolymp.com"),
     Problem("nthu:15115", "https://acm.cs.nthu.edu.tw/problem/15115/", "acm.cs.nthu.edu.tw"),
     Problem("ntucpc:1001", "https://oj.ntucpc.org/problems/1001", "oj.ntucpc.org"),
+    Problem("husc:free002", "https://coder.husc.edu.vn/problem/free002", "coder.husc.edu.vn"),
     Problem("laptrinhonline:tichpxmst", "https://laptrinhonline.club/problem/tichpxmst", "laptrinhonline.club"),
 )
 REQUEST_BUDGET = 24

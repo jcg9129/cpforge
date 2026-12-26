@@ -10,6 +10,7 @@ const SUPPORTED: &[(&str, &str)] = &[
     ("yukicoder", "ordinary"),
     ("dmoj", "ordinary"),
     ("laptrinhonline", "ordinary"),
+    ("husc", "ordinary"),
     ("timus", "ordinary"),
     ("poj", "ordinary"),
     ("infoarena", "ordinary"),

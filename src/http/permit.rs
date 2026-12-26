@@ -32,6 +32,7 @@ pub enum Host {
     Ecnu,
     Aceptaelreto,
     Laptrinhonline,
+    Husc,
     Acmp,
     Usaco,
     ProjectEuler,
@@ -78,6 +79,7 @@ impl Host {
             Self::Ecnu => "acm.ecnu.edu.cn",
             Self::Aceptaelreto => "aceptaelreto.com",
             Self::Laptrinhonline => "laptrinhonline.club",
+            Self::Husc => "coder.husc.edu.vn",
             Self::Timus => "acm.timus.ru",
             Self::Acmp => "acmp.ru",
             Self::Usaco => "usaco.org",
@@ -138,6 +140,7 @@ impl Host {
             | Self::Dotcpp
             | Self::Infoarena
             | Self::Poj
+            | Self::Husc
             | Self::Laptrinhonline
             | Self::Timus
             | Self::Yukicoder

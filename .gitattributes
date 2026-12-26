@@ -69,3 +69,6 @@ tests/fixtures/sites/aceptaelreto/** -text
 
 # NTHU textarea fixtures contain literal CR/CRLF bytes.
 tests/fixtures/sites/nthu/** -text
+
+# HUSC canonical sample fixtures preserve literal CR/CRLF and UTF-8 bytes.
+tests/fixtures/sites/husc/** -text

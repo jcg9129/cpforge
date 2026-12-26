@@ -18,6 +18,7 @@ The linked site contract lists aliases and id rules.
 | `ecnu` | `https://acm.ecnu.edu.cn/problem/1/` (EOJ) | No contest parser |
 | `aceptaelreto` | `https://aceptaelreto.com/problem/statement.php?id=100` | No contest parser |
 | `laptrinhonline` | `https://laptrinhonline.club/problem/sum1` | No contest parser |
+| `husc` | `https://coder.husc.edu.vn/problem/sum1` (HUSC, text statements only) | No contest parser |
 | `librarychecker` | `https://judge.yosupo.jp/problem/a_plus_b` | No contest parser |
 | `projecteuler` | `https://projecteuler.net/problem=1` | No contest parser |
 | `qoj` | `https://qoj.ac/problem/1` | No contest parser |

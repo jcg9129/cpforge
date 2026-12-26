@@ -360,6 +360,7 @@ mod tests {
                     | "dotcpp"
                     | "ecnu"
                     | "aceptaelreto"
+                    | "husc"
             )
         );
     }
@@ -370,6 +371,41 @@ mod tests {
             ("unsupported", reason),
             "{input}"
         );
+    }
+
+    #[test]
+    fn husc_problem_forms_and_unsupported_paths() {
+        for scheme in ["http", "https"] {
+            for code in ["a", "0", "free002", "abcdefghijklmnopqrst"] {
+                check(
+                    &format!("{scheme}://coder.husc.edu.vn/problem/{code}/?locale=en#statement"),
+                    &format!("husc:{code}"),
+                    &format!("https://coder.husc.edu.vn/problem/{code}"),
+                );
+            }
+        }
+        for path in [
+            "/problem/A",
+            "/problem/a-b",
+            "/problem/abcdefghijklmnopqrstu",
+            "/problem/a/pdf",
+            "/problem/a/pdfdata/statements.pdf",
+            "/pdfdata/a",
+            "/problem/a/submit",
+            "/submit",
+            "/problems",
+            "/user/a",
+            "/api/problem/list",
+        ] {
+            refused(&format!("https://coder.husc.edu.vn{path}"), "url");
+        }
+        for path in ["/contest/key", "/contest/key/ranking/"] {
+            refused(
+                &format!("https://coder.husc.edu.vn{path}"),
+                "contest_no_parser",
+            );
+        }
+        refused("https://www.coder.husc.edu.vn/problem/a", "url");
     }
 
     #[test]
@@ -1026,6 +1062,12 @@ mod tests {
                 vec!["999".into(), "100000".into(), "0".into()],
             ),
             (
+                "husc",
+                "0".into(),
+                "z".repeat(20),
+                vec!["a".repeat(21), "A".into(), "a-b".into(), "a_b".into()],
+            ),
+            (
                 "laptrinhonline",
                 "0".into(),
                 "z".repeat(20),
@@ -1118,6 +1160,7 @@ mod tests {
                             | "ecnu"
                             | "aceptaelreto"
                             | "laptrinhonline"
+                            | "husc"
                     )
                 );
                 let inverse =

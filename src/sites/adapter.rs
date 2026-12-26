@@ -1,8 +1,8 @@
 //! Adapter results and the shared cached-dispatcher entry points.
 use super::{
     Document, ParseFailure, aceptaelreto, atcoder, boj, codeforces, cses, dmoj, dom::Element,
-    dotcpp, ecnu, infoarena, kattis, luogu, nzoi, poj, projecteuler, qoj, spoj, szkopul, timus,
-    ucup, uoj, usaco, yukicoder,
+    dotcpp, ecnu, husc, infoarena, kattis, luogu, nzoi, poj, projecteuler, qoj, spoj, szkopul,
+    timus, ucup, uoj, usaco, yukicoder,
 };
 /// Every parsed page supplies `io`: a missing side denotes standard I/O.
 /// The optional description is absent only when no page is available.
@@ -86,6 +86,9 @@ pub fn resolve(input: &str) -> Result<Resolved, Failure> {
         Some("laptrinhonline.club" | "www.laptrinhonline.club")
     ) {
         return dmoj::resolve_laptrinhonline(&url);
+    }
+    if url.host_str() == Some("coder.husc.edu.vn") {
+        return husc::resolve(&url);
     }
     if url.host_str() == Some("train.nzoi.org.nz") {
         return nzoi::resolve(&url);
@@ -438,6 +441,7 @@ impl Page<'_> {
             Self::Problem(p) if p.identity.site().as_str() == "kattis" => Host::Kattis,
             Self::Problem(p) if p.identity.site().as_str() == "yukicoder" => Host::Yukicoder,
             Self::Contest(c) if c.identity.starts_with("yukicoder:") => Host::Yukicoder,
+            Self::Problem(p) if p.identity.site().as_str() == "husc" => Host::Husc,
             Self::Problem(p) if p.identity.site().as_str() == "dmoj" => Host::Dmoj,
             Self::Problem(p) if p.identity.site().as_str() == "laptrinhonline" => {
                 Host::Laptrinhonline
@@ -567,6 +571,9 @@ impl Page<'_> {
         if self.host() == Host::Timus {
             return timus::recognize(doc);
         }
+        if self.host() == Host::Husc {
+            return husc::recognize(doc);
+        }
         if self.host() == Host::Dmoj {
             return dmoj::recognize(doc, dmoj::Instance::DmojCa);
         }
@@ -628,7 +635,7 @@ impl Policy for Page<'_> {
             projecteuler::markers::LOGIN_PATH
         } else if self.host() == Host::Timus {
             timus::markers::LOGIN_PATH
-        } else if matches!(self.host(), Host::Dmoj | Host::Laptrinhonline) {
+        } else if matches!(self.host(), Host::Dmoj | Host::Laptrinhonline | Host::Husc) {
             dmoj::markers::LOGIN_PATH
         } else {
             "/login"
@@ -717,10 +724,9 @@ pub fn supports_from_html(reference: &ProblemRef) -> Result<(), Failure> {
     }
     match reference.identity.site().as_str() {
         "atcoder" | "cses" | "codeforces" | "kattis" | "yukicoder" | "dmoj" | "laptrinhonline"
-        | "timus" | "poj" | "ecnu" | "dotcpp" | "infoarena" | "aceptaelreto" | "projecteuler"
-        | "usaco" | "luogu" | "boj" | "spoj" | "tioj" | "ntucpc" | "nthu" | "acmp" | "nzoi" => {
-            Ok(())
-        }
+        | "husc" | "timus" | "poj" | "ecnu" | "dotcpp" | "infoarena" | "aceptaelreto"
+        | "projecteuler" | "usaco" | "luogu" | "boj" | "spoj" | "tioj" | "ntucpc" | "nthu"
+        | "acmp" | "nzoi" => Ok(()),
         _ => Err(fail("unsupported", "from_html")),
     }
 }
@@ -824,6 +830,8 @@ pub async fn fetch_problem(
             reference,
             dmoj::Instance::of(reference.identity.site().as_str()),
         )?
+    } else if reference.identity.site().as_str() == "husc" {
+        husc::parse(&doc, reference)?
     } else if reference.identity.site().as_str() == "projecteuler" {
         projecteuler::parse(&doc, reference)?
     } else if reference.identity.site().as_str() == "usaco" {

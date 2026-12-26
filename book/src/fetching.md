@@ -124,7 +124,7 @@ A saved challenge or login page still fails. Browser saving can change
 markup; `unrecognized` means required structure is missing.
 
 Saved pages work for AtCoder, CSES, Codeforces public/gym, Kattis, yukicoder,
-DMOJ, laptrinhonline.club, Timus, POJ, Dotcpp, infoarena, EOJ, Acepta el Reto, acmp, Project Euler, USACO, Luogu, Baekjoon, SPOJ, TIOJ, NTUCPC, NTHU OJ and NZOI Training.
+DMOJ, laptrinhonline.club, HUSC, Timus, POJ, Dotcpp, infoarena, EOJ, Acepta el Reto, acmp, Project Euler, USACO, Luogu, Baekjoon, SPOJ, TIOJ, NTUCPC, NTHU OJ and NZOI Training.
 Other adapters refuse `--from-html`.
 
 Next, [test the samples](testing.md). The

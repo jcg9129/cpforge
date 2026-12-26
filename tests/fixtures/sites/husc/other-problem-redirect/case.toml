@@ -1,0 +1,12 @@
+adapter = "husc"
+input = "https://coder.husc.edu.vn/problem/sum1"
+selection = "problem"
+expect = {failure = "unrecognized", reason = "redirect"}
+
+[[exchange]]
+url = "https://coder.husc.edu.vn/problem/sum1"
+conditional = false
+status = 302
+headers = [["Content-Type", "text/html; charset=utf-8"], ["Location", "/problem/sum2"]]
+body = "body-0.html"
+body_encoding = "identity"

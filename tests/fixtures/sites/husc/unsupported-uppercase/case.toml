@@ -1,0 +1,4 @@
+adapter = "husc"
+input = "https://coder.husc.edu.vn/problem/Sum1"
+selection = "problem"
+expect = {failure = "unsupported", reason = "url"}

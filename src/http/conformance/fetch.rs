@@ -30,6 +30,7 @@ mod connections;
 mod dotcpp;
 mod ecnu;
 mod eolymp;
+mod husc;
 mod infoarena;
 mod laptrinhonline;
 mod librarychecker;
@@ -422,6 +423,12 @@ fn replay_first_fetch_and_offline_refetch() {
                 ("infoarena", "no-example"),
                 ("infoarena", "bad-time"),
                 ("laptrinhonline", "ordinary"),
+                ("husc", "ordinary"),
+                ("husc", "unnumbered"),
+                ("husc", "canonical-bytes"),
+                ("husc", "english-limits"),
+                ("husc", "missing-time_ms"),
+                ("husc", "no-samples"),
                 ("laptrinhonline", "two-examples"),
                 ("laptrinhonline", "comments"),
                 ("laptrinhonline", "decomposed-labels"),
@@ -484,6 +491,7 @@ fn local_tls_server_creates_problem_records() {
             ("atcoder", "canonical-publication"),
             ("cses", "several-examples"),
             ("dmoj", "ordinary"),
+            ("husc", "ordinary"),
         ] {
             let root = Directory::new();
             let (doc, exchange) = fixture(site, name);
@@ -580,6 +588,9 @@ fn adapter_failure_and_offline_miss_publish_status_only() {
             ("laptrinhonline", "duplicate-statement"),
             ("laptrinhonline", "statement-not-direct-child"),
             ("laptrinhonline", "samples-65"),
+            ("husc", "samples-65"),
+            ("husc", "pre-inside-head"),
+            ("husc", "pdf-only-script"),
         ] {
             let root = Directory::new();
             let (doc, exchange) = fixture(site, name);

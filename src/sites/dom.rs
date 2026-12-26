@@ -40,6 +40,9 @@ struct Node {
 #[derive(Debug)]
 pub struct Document {
     nodes: Vec<Rc<Node>>,
+    // HUSC's PDF viewer URL can occur in scripts, attributes or comments.
+    // Remember the raw-source marker without retaining a second page body.
+    pub(crate) has_pdfdata_reference: bool,
 }
 
 impl Document {

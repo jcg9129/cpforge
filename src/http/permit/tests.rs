@@ -589,6 +589,7 @@ fn c34_courtesy_uses_separate_two_second_hosts() {
     for (host, name) in [
         (Host::Acmp, "acmp.ru"),
         (Host::Laptrinhonline, "laptrinhonline.club"),
+        (Host::Husc, "coder.husc.edu.vn"),
         (Host::Tioj, "tioj.ck.tp.edu.tw"),
         (Host::Ntucpc, "oj.ntucpc.org"),
         (Host::Nthu, "acm.cs.nthu.edu.tw"),

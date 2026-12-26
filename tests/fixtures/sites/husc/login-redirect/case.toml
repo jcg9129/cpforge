@@ -1,0 +1,12 @@
+adapter = "husc"
+input = "https://coder.husc.edu.vn/problem/sum1"
+selection = "problem"
+expect = {failure = "auth_required", reason = ""}
+
+[[exchange]]
+url = "https://coder.husc.edu.vn/problem/sum1"
+conditional = false
+status = 302
+headers = [["Content-Type", "text/html; charset=utf-8"], ["Location", "/accounts/login/?next=/problem/sum1"]]
+body = "body-0.html"
+body_encoding = "identity"

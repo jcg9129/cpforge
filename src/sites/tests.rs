@@ -530,6 +530,7 @@ fn saved_page_support_covers_every_registered_site() {
         "ecnu",
         "aceptaelreto",
         "laptrinhonline",
+        "husc",
         "projecteuler",
         "usaco",
         "luogu",

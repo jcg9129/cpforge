@@ -20,6 +20,7 @@ pub mod dom;
 pub mod dotcpp;
 pub mod ecnu;
 pub mod eolymp;
+pub mod husc;
 pub mod infoarena;
 pub mod kattis;
 pub mod librarychecker;

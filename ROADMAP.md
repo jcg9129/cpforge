@@ -56,6 +56,7 @@ Also implemented:
   yukicoder (`yukicoder.me` numbered problems and contests),
   DMOJ (`dmoj.ca` problem HTML, synthetic fixture coverage),
   laptrinhonline.club (a DMOJ instance; free-text sample labels; synthetic fixtures),
+  HUSC (`coder.husc.edu.vn`, token `husc`; custom fl-theme text statements; PDF-only statements refused),
   Dotcpp (`www.dotcpp.com/oj/problem<n>.html`, C语言网 UTF-8 HTML; synthetic fixtures),
   infoarena (`infoarena.ro/problema/<slug>`, wiki HTML and file-I/O names; synthetic fixtures),
   EOJ (`acm.ecnu.edu.cn/problem/<n>/`, token `ecnu`; synthetic HTML fixtures),

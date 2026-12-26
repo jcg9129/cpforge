@@ -20,7 +20,9 @@ pub(super) fn parse(source: &str) -> Document {
         nodes: RefCell::new(Vec::new()),
     };
     sink.create(Kind::Document);
-    html5ever::parse_document(sink, Default::default()).one(source)
+    let mut document = html5ever::parse_document(sink, Default::default()).one(source);
+    document.has_pdfdata_reference = source.contains("/pdfdata/");
+    document
 }
 
 struct Sink {
@@ -80,6 +82,7 @@ impl TreeSink for Sink {
     fn finish(self) -> Document {
         Document {
             nodes: self.nodes.into_inner(),
+            has_pdfdata_reference: false,
         }
     }
 
