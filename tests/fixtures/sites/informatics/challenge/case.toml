@@ -1,0 +1,12 @@
+adapter = "informatics"
+input = "https://informatics.msk.ru/mod/statements/view.php?chapterid=1"
+selection = "problem"
+expect = {failure = "challenge", reason = ""}
+
+[[exchange]]
+url = "https://informatics.msk.ru/py/problem/1/json"
+conditional = false
+status = 200
+headers = [["Content-Type", "application/json; charset=utf-8"]]
+body = "body-0.json"
+body_encoding = "identity"

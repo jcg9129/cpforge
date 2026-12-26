@@ -294,6 +294,10 @@ native error, never treated as success.
   `librarychecker:<name>` has key `librarychecker-<name>` (at most 63 bytes)
   and site location `problems/librarychecker/<name>`. No contest grammar.
 
+  Informatics natives match `[1-9][0-9]{0,6}`; `informatics:1` has key
+  `informatics-1`, site location `problems/informatics/1` and flat location
+  `problems/informatics-1`. No contest identity or bulk selection (sites §8.43).
+
   Recognised sites without parsers (sites §8.26) have these additional
   problem native grammars; no contest identities are defined for them:
 
@@ -310,7 +314,6 @@ native error, never treated as success.
   | `tioj` | `[1-9][0-9]{0,5}` |
   | `zerojudge` | `[a-z][0-9]{3,4}` |
   | `acmp` | `[1-9][0-9]{0,4}` |
-  | `informatics` | `[1-9][0-9]{0,6}` |
   | `lightoj` | `[a-z0-9][a-z0-9-]{0,55}` |
   | `uva`, `livearchive` | `[1-9][0-9]{0,5}` (internal id, not public number) |
 

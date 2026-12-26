@@ -50,6 +50,7 @@ pub fn path(root: &Path, relative: impl AsRef<Path>) -> PathBuf {
                 "nzoi",
                 "codechef",
                 "zerojudge",
+                "informatics",
                 "eolymp",
             ]
             .iter()

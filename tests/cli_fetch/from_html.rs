@@ -41,6 +41,7 @@ const UNSUPPORTED: &[&str] = &[
     "eolymp",
     "codechef",
     "zerojudge",
+    "informatics",
 ];
 
 fn fixture(site: &str, name: &str) -> (toml_edit::DocumentMut, Vec<u8>) {

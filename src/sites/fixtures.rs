@@ -240,7 +240,10 @@ async fn case(path: &Path, scratch: &Path) {
                     } else {
                         assert!(got.parsed.checker.is_none());
                     }
-                } else if matches!(p.identity.site().as_str(), "codechef" | "zerojudge") {
+                } else if matches!(
+                    p.identity.site().as_str(),
+                    "codechef" | "zerojudge" | "informatics"
+                ) {
                     envelope(
                         expected,
                         &got,
@@ -434,6 +437,7 @@ async fn case(path: &Path, scratch: &Path) {
             "nzoi" => Host::Nzoi,
             "codechef" => Host::CodeChef,
             "zerojudge" => Host::ZeroJudge,
+            "informatics" => Host::Informatics,
             "aoj" => {
                 if final_response
                     .as_ref()
@@ -585,6 +589,7 @@ fn sites_private() {
         "nzoi",
         "codechef",
         "zerojudge",
+        "informatics",
     ] {
         let directory = root.join(adapter);
         if !directory.exists() {
@@ -687,6 +692,7 @@ async fn synthetic_replay_cases() {
         "nzoi",
         "codechef",
         "zerojudge",
+        "informatics",
     ] {
         for entry in fs::read_dir(root.join(adapter)).unwrap() {
             cases.push(entry.unwrap().path());
@@ -749,6 +755,7 @@ fn private_harness_with_synthetic_cases() {
         ("nzoi", "ordinary"),
         ("codechef", "ordinary"),
         ("zerojudge", "ordinary"),
+        ("informatics", "ordinary"),
     ] {
         let target = root.join(adapter).join(name);
         fs::create_dir_all(&target).unwrap();
@@ -795,7 +802,7 @@ fn private_harness_with_synthetic_cases() {
         "synthetic private corpus failed: {}",
         String::from_utf8_lossy(&success.stderr)
     );
-    assert_eq!(fs::read_to_string(&count).unwrap(), "executed = 36\n");
+    assert_eq!(fs::read_to_string(&count).unwrap(), "executed = 37\n");
 
     // An invalid TOML diagnostic normally contains its source. The private
     // process must suppress it and leave no stale success count behind.

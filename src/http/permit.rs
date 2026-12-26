@@ -55,6 +55,7 @@ pub enum Host {
     Nzoi,
     CodeChef,
     ZeroJudge,
+    Informatics,
     AojDescriptions,
     AojSamples,
     LibraryCheckerApi,
@@ -97,6 +98,7 @@ impl Host {
             Self::Nzoi => "train.nzoi.org.nz",
             Self::CodeChef => "www.codechef.com",
             Self::ZeroJudge => "zerojudge.tw",
+            Self::Informatics => "informatics.msk.ru",
             Self::Spoj => "www.spoj.com",
             Self::Szkopul => "szkopul.edu.pl",
             Self::Eolymp => "eolymp.com",
@@ -153,6 +155,7 @@ impl Host {
             | Self::LibraryCheckerBucket => 2000,
             Self::Cses => 1000,
             Self::ProjectEuler => 5000,
+            Self::Informatics => 10_000,
         }
     }
 }

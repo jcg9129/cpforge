@@ -573,6 +573,12 @@ fn submit_url(identity: &str, url: Option<&str>) -> Option<String> {
     {
         return None;
     }
+    if site == "informatics" {
+        crate::names::RemoteIdentity::parse(identity).ok()?;
+        return Some(format!(
+            "https://informatics.msk.ru/mod/statements/view.php?chapterid={task}"
+        ));
+    }
     if site == "projecteuler" {
         crate::names::RemoteIdentity::parse(identity).ok()?;
         return Some(format!("https://projecteuler.net/problem={task}"));

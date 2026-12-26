@@ -33,6 +33,7 @@ mod ecnu;
 mod eolymp;
 mod husc;
 mod infoarena;
+mod informatics;
 mod laptrinhonline;
 mod librarychecker;
 mod loj;

@@ -554,7 +554,6 @@ fn recognised_sites_and_edu_have_no_submit_url() {
         "kickstart:0000000000000000.0000000000000000",
         "hdu:1000",
         "vnoj:a",
-        "informatics:1",
         "lightoj:a",
         "uva:1",
         "livearchive:1",
@@ -573,6 +572,10 @@ fn recognised_sites_and_edu_have_no_submit_url() {
 fn c34_submit_urls_validate_existing_identities() {
     for (id, url) in [
         (
+            "informatics:1",
+            "https://informatics.msk.ru/mod/statements/view.php?chapterid=1",
+        ),
+        (
             "tioj:1001",
             "https://tioj.ck.tp.edu.tw/problems/1001/submissions/new",
         ),
@@ -587,7 +590,7 @@ fn c34_submit_urls_validate_existing_identities() {
     ] {
         assert_eq!(submit_url(id, None).as_deref(), Some(url));
     }
-    for id in ["tioj:0", "codechef:bad", "zerojudge:123"] {
+    for id in ["tioj:0", "codechef:bad", "zerojudge:123", "informatics:01"] {
         assert_eq!(submit_url(id, None), None);
     }
 }

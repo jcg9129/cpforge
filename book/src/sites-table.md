@@ -36,11 +36,12 @@ The linked site contract lists aliases and id rules.
 | `ojuz` | `https://oj.uz/problem/view/APIO14_lamps` | No contest parser |
 | `nzoi` | `https://train.nzoi.org.nz/problems/1040` | No contest parser |
 | `codechef` | `https://www.codechef.com/problems/SUMSTAR` | No contest parser |
+| `informatics` | `https://informatics.msk.ru/mod/statements/view.php?chapterid=1` (public JSON API; Moodle page is a shell) | No contest parser |
 | `tioj` | `https://tioj.ck.tp.edu.tw/problems/1001` | No contest parser |
 | `ntucpc` | `https://oj.ntucpc.org/problems/1001` | `https://oj.ntucpc.org/contests/12` |
 | `nthu` | `https://acm.cs.nthu.edu.tw/problem/1001/` (NTHU OJ) | No contest parser |
 | `zerojudge` | `https://zerojudge.tw/ShowProblem?problemid=b321` | No contest parser |
 | `acmp` | `https://acmp.ru/index.asp?main=task&id_task=42` | No contest parser |
 
-Recognised identities without a page parser: `hackerrank`, `hackerearth`, `csacademy`, `hackercup`, `codejam`, `kickstart`, `hdu`, `vnoj`, `informatics`, `lightoj`, `uva`, `livearchive`.
+Recognised identities without a page parser: `hackerrank`, `hackerearth`, `csacademy`, `hackercup`, `codejam`, `kickstart`, `hdu`, `vnoj`, `lightoj`, `uva`, `livearchive`.
 Codeforces EDU also has no page parser. These problem URLs can create approved placeholders.

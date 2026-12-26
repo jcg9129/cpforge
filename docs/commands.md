@@ -1088,7 +1088,7 @@ The terminal UI fetch form is unchanged.
 
 Recognised (no parser yet): HackerRank, HackerEarth, CSAcademy,
 Hacker Cup, Code Jam, Kick Start, HDU, VNOJ,
-Informatics, LightOJ, UVa and Live Archive, plus Codeforces EDU.
+LightOJ, UVa and Live Archive, plus Codeforces EDU.
 Their problem URLs resolve to ordinary identities (sites §8.26), but fetching
 fails before HTTP as `unsupported: no_parser (cpf cannot read <site> pages yet)`,
 including offline. A new problem is created as a placeholder after approval
@@ -1332,6 +1332,15 @@ Kattis contest lists give `contest_no_parser`; a task not public on open fails
   The stored URL remains the canonical `/problems/<CODE>` page. Memory is
   unpublished; deleted samples are ignored. Missing or invalid sample data
   keeps the problem with `samples_unparsed` and `no_samples`.
+- an Informatics problem (`https://informatics.msk.ru/mod/statements/view.php?chapterid=<n>`
+  or `view3.php?chapterid=<n>`, extra `id` ignored): identity `informatics:<n>`,
+  `[1-9][0-9]{0,6}`; one logical GET of `/py/problem/<n>/json`, with API
+  provenance/cache key and the canonical `view.php?chapterid=<n>` stored URL.
+  Title, optional limits and HTML samples come from JSON; absent limits have no
+  warning. Output-only tasks need no samples; otherwise batch, standard I/O.
+  Courtesy spacing is 10 s, concurrency 1. No contests or `--from-html` support
+  (`unsupported{from_html}`); the Moodle shell has no statement. Submit displays
+  the canonical problem URL. See sites §8.43.
 - a ZeroJudge problem (`https://zerojudge.tw/ShowProblem?problemid=<id>`):
   identity `zerojudge:<id>`, lower-case id; fetches
   `https://zerojudge.tw/ShowProblem.api?problemid=<id>`. The stored URL remains
@@ -1458,9 +1467,10 @@ Kattis contest lists give `contest_no_parser`; a task not public on open fails
 
 `http` URLs are normalized to HTTPS (POJ canonical URLs use HTTP); trailing `/`, query and fragment are
 dropped, except for the identity queries of recognised sites (sites §8.26),
-Timus, POJ, Acepta el Reto, USACO and Szkopuł: validate them first
+Timus, POJ, Acepta el Reto, USACO, Informatics and Szkopuł: validate them first
 and keep canonical `?space=1&num=<n>`, `?page=viewproblem2&cpid=<n>`
-or Szkopuł's `/site/?key=statement`
+or Szkopuł's `/site/?key=statement`; Informatics keeps `?chapterid=<n>`
+in its stored problem URL and fetches its JSON API
 (§8.12, §8.18 and §8.20 of the sites contract). USACO requires the exact `/index.php` path. CSES `/problemset/view/<n>` URLs also select a task. Collections
 (`/boi/...`, `/ceoi/...`, `/dt/...`, `/contests`, `/courses`) are unsupported
 (12): open one of their numbered contests instead, e.g.
@@ -1894,7 +1904,7 @@ Filters are the same for `ls`, `status` and `search`:
 |---|---|
 | `--status <s>` | with that workflow status (repeat for any of several) |
 | `--tag <t>` | with that tag (repeat: all of them) |
-| `--site <s>` | from that site (`local`, `atcoder`, `cses`, `codeforces`, `kattis`, `yukicoder`, `dmoj`, `timus`, `poj`, `ecnu`, `infoarena`, `dotcpp`, `aceptaelreto`, `laptrinhonline`, `husc`, `librarychecker`, `projecteuler`, `qoj`, `ucup`, `uoj`, `usaco`, `aoj`, `loj`, `luogu`, `szkopul`, `boj`, `spoj`, `eolymp`, `ojuz`, `tioj`, `ntucpc`, `nthu`, `nzoi`, `codechef`, `zerojudge`; repeat for any) |
+| `--site <s>` | from that site (`local`, `atcoder`, `cses`, `codeforces`, `kattis`, `yukicoder`, `dmoj`, `timus`, `poj`, `ecnu`, `infoarena`, `dotcpp`, `aceptaelreto`, `laptrinhonline`, `husc`, `librarychecker`, `projecteuler`, `qoj`, `ucup`, `uoj`, `usaco`, `aoj`, `loj`, `luogu`, `szkopul`, `boj`, `spoj`, `eolymp`, `ojuz`, `tioj`, `ntucpc`, `nthu`, `nzoi`, `codechef`, `zerojudge`, `informatics`; repeat for any) |
 | `--contest <c>` | listed in that contest (repeat for any) |
 | `--created <range>`, `--updated <range>`, `--solved <range>` | with that date in the range |
 | `--archived-in <range>` | archived in the range (active problems restored from a snapshot, and snapshots with `--archived` or in `search`) |
