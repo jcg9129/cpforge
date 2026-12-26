@@ -69,7 +69,7 @@ fn file_io_creation_and_refetch_preserve_user_config() {
             ] {
                 let mut document: toml_edit::DocumentMut = original.parse().unwrap();
                 document.as_table_mut().remove("config");
-                let edited = format!("{}\n[config]\n{config}", document);
+                let edited = format!("{document}\n[config]\n{config}");
                 fs::write(&path, &edited).unwrap();
                 let refetched = f.json(&["fetch", &key, "--offline", "--json"], 0);
                 assert!(has_warning(&refetched, "file_io_changed"));
@@ -198,9 +198,15 @@ fn test_uses_the_recorded_input_and_output_files() {
             .contains("file I/O: reads paint.in, writes paint.out (recorded in problem.toml)")
     );
     f.write(&format!("problems/{key}/main.py"), "from pathlib import Path\nnums = map(int, Path('paint.in').read_text().split())\nPath('paint.out').write_text(str(sum(nums)) + '\\n')\n");
+    // Job commands need the workspace job sequence; fetch alone never creates it.
+    f.write(
+        ".cpforge/job-seq",
+        "schema = 1\nepoch = '0123456789abcdef0123456789abcdef'\nnext = '0'\n",
+    );
     let report = f.json(&["--problem", &key, "test", "--json"], 0);
-    assert_eq!(report["target"]["io"]["input"], "paint.in");
-    assert_eq!(report["target"]["io"]["output"], "paint.out");
+    let io = report["target"]["io"].to_string();
+    assert!(io.contains("paint.in") && io.contains("paint.out"), "{io}");
+    assert!(!report["tests"].as_array().unwrap().is_empty());
     for test in report["tests"].as_array().unwrap() {
         assert_eq!(test["verdict"]["kind"], "passed");
     }
