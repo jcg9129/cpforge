@@ -529,6 +529,7 @@ fn saved_page_support_covers_every_registered_site() {
         "algotester",
         "infoarena",
         "dotcpp",
+        "koistudy",
         "ecnu",
         "aceptaelreto",
         "laptrinhonline",

@@ -359,6 +359,7 @@ mod tests {
                         | "hackerearth"
                         | "infoarena"
                         | "dotcpp"
+                        | "koistudy"
                         | "ecnu"
                         | "aceptaelreto"
                         | "husc"
@@ -373,6 +374,31 @@ mod tests {
             ("unsupported", reason),
             "{input}"
         );
+    }
+
+    #[test]
+    fn koistudy_rejects_nonproblem_paths_and_ambiguous_numbers() {
+        for path in [
+            "/",
+            "/prob_page",
+            "/prob_page?no=1",
+            "/prob_page?NO=1&NO=2",
+            "/prob_page?NO=1&NO=1",
+            "/prob_page?NO=",
+            "/prob_page?NO=0",
+            "/prob_page?NO=01",
+            "/prob_page?NO=10000000",
+            "/prob_page/?NO=1",
+            "/comp/1",
+            "/competition",
+            "/ksc2026",
+            "/problems",
+            "/probCollection/1",
+            "/other?NO=1",
+        ] {
+            refused(&format!("https://koistudy.net{path}"), "url");
+        }
+        refused("https://other.koistudy.net/prob_page?NO=1", "url");
     }
 
     #[test]
@@ -548,6 +574,12 @@ mod tests {
                 "https://aceptaelreto.com/problem/statement.php?id=100",
             ),
             (
+                &["koistudy.net", "www.koistudy.net"],
+                "/prob_page?NO=1",
+                "koistudy:1",
+                "https://koistudy.net/prob_page?NO=1",
+            ),
+            (
                 &["www.dotcpp.com", "dotcpp.com"],
                 "/oj/problem1000.html",
                 "dotcpp:1000",
@@ -691,6 +723,7 @@ mod tests {
                             || identity == "poj:1000"
                             || identity == "aceptaelreto:100"
                             || identity == "dotcpp:1000"
+                            || identity == "koistudy:1"
                         {
                             ""
                         } else {
@@ -1044,6 +1077,12 @@ mod tests {
                 vec!["99".into(), "1000000".into(), "0100".into(), "0".into()],
             ),
             (
+                "koistudy",
+                "1".into(),
+                "9999999".into(),
+                vec!["0".into(), "01".into(), "10000000".into(), "x".into()],
+            ),
+            (
                 "dotcpp",
                 "1000".into(),
                 "999999".into(),
@@ -1166,6 +1205,7 @@ mod tests {
                                 | "hackerearth"
                                 | "infoarena"
                                 | "dotcpp"
+                                | "koistudy"
                                 | "ecnu"
                                 | "aceptaelreto"
                                 | "laptrinhonline"

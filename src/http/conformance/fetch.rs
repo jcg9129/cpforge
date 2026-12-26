@@ -35,6 +35,7 @@ mod hackerearth;
 mod husc;
 mod infoarena;
 mod informatics;
+mod koistudy;
 mod laptrinhonline;
 mod librarychecker;
 mod loj;
@@ -420,6 +421,11 @@ fn replay_first_fetch_and_offline_refetch() {
                 ("ecnu", "leading-newline"),
                 ("ecnu", "bad-time"),
                 ("ecnu", "bad-memory"),
+                ("koistudy", "ordinary"),
+                ("koistudy", "two-pairs"),
+                ("koistudy", "no-input"),
+                ("koistudy", "empty-ex"),
+                ("koistudy", "malformed-limits"),
                 ("dotcpp", "ordinary"),
                 ("dotcpp", "two-pairs"),
                 ("dotcpp", "placeholder"),

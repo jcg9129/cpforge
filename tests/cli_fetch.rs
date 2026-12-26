@@ -26,6 +26,8 @@ mod hackerearth;
 mod infoarena;
 #[path = "cli_fetch/informatics.rs"]
 mod informatics;
+#[path = "cli_fetch/koistudy.rs"]
+mod koistudy;
 #[path = "cli_fetch/librarychecker.rs"]
 mod librarychecker;
 #[path = "cli_fetch/loj.rs"]

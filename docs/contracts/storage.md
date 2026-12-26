@@ -179,7 +179,7 @@ native error, never treated as success.
   | `flat` | `problems/<key>/`, `contests/<key>/` | `problems/<key>/`, `contests/<key>/` |
   | `site` | `problems/local/<name>/`, `contests/local/<name>/` | `problems/<site>/<native>/`, `contests/<site>/<native>/` |
 
-  `<site>` is the exact known site token (`atcoder`, `cses`, `codeforces`, `kattis`, `yukicoder`, `dmoj`, `timus`, `poj`, `hackerearth`, `algotester`, `ecnu`, `infoarena`, `dotcpp`, `aceptaelreto`, `laptrinhonline`, `husc`, `librarychecker`, `projecteuler`, `qoj`, `ucup`, `uoj`, `usaco`, `aoj`, `loj`, `luogu`, `quera`, `szkopul`, `boj`, `spoj`, `eolymp`, `ojuz`, `ntucpc`, `nthu`, `nzoi`, …); `local`
+  `<site>` is the exact known site token (`atcoder`, `cses`, `codeforces`, `kattis`, `yukicoder`, `dmoj`, `timus`, `poj`, `hackerearth`, `algotester`, `ecnu`, `infoarena`, `dotcpp`, `koistudy`, `aceptaelreto`, `laptrinhonline`, `husc`, `librarychecker`, `projecteuler`, `qoj`, `ucup`, `uoj`, `usaco`, `aoj`, `loj`, `luogu`, `quera`, `szkopul`, `boj`, `spoj`, `eolymp`, `ojuz`, `ntucpc`, `nthu`, `nzoi`, …); `local`
   is reserved as a group folder name. The inverse mapping validates the
   site's native grammar. CSES problem native ids match
   `[1-9][0-9]{0,6}(-[a-z][a-z0-9]{0,3})?`: numeric problemset ids or
@@ -268,6 +268,9 @@ native error, never treated as success.
   EOJ natives match `[1-9][0-9]{0,5}`; `ecnu:1` has key `ecnu-1`,
   site location `problems/ecnu/1` and flat location `problems/ecnu-1`.
   No contest identity or bulk selection (sites §8.38).
+  KOI Study natives match `[1-9][0-9]{0,6}`; `koistudy:1` has key
+  `koistudy-1`, site location `problems/koistudy/1` and flat location
+  `problems/koistudy-1`. No contest identity or bulk selection (sites §8.46).
   Dotcpp natives match `[1-9][0-9]{3,5}`; `dotcpp:1000` has key
   `dotcpp-1000`, site location `problems/dotcpp/1000` and flat location
   `problems/dotcpp-1000`. No contest identity or bulk selection (sites §8.40).
