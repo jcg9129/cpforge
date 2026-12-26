@@ -18,13 +18,24 @@ fn statement(doc: &Document) -> Result<Element<'_>, Failure> {
     let mut blocks = doc
         .elements()
         .filter(|e| e.is_tag("div") && e.has_class("prose") && e.has_class("prose-sm"));
-    let block = blocks
-        .next()
-        .ok_or_else(|| fail("unrecognized", "markers"))?;
-    if blocks.next().is_some() {
-        return Err(fail("unrecognized", "markers"));
+    // Real pages hold a second prose block (the sample explanation) after
+    // the statement; the statement is the first one.
+    blocks.next().ok_or_else(|| fail("unrecognized", "markers"))
+}
+
+/// Real chips read `1s time` and `256MB memory`; separate the number from
+/// its unit so both spellings parse as `1 s time` / `256 MB memory`.
+fn spaced_unit(text: &str) -> String {
+    let digits = text
+        .bytes()
+        .take_while(|b| b.is_ascii_digit() || *b == b'.')
+        .count();
+    match text[digits..].chars().next() {
+        Some(c) if digits > 0 && c.is_ascii_alphabetic() => {
+            format!("{} {}", &text[..digits], &text[digits..])
+        }
+        _ => text.to_owned(),
     }
-    Ok(block)
 }
 
 pub(crate) fn recognize(doc: &Document) -> Result<(), Failure> {
@@ -73,6 +84,15 @@ pub(crate) fn parse(
     let title = header
         .iter()
         .find(|e| e.is_tag("h1"))
+        // Real pages have no h1: the title is a styled span in the header.
+        .or_else(|| {
+            header.iter().find(|e| {
+                e.is_tag("span")
+                    && e.has_class("text-foreground")
+                    && e.has_class("text-lg")
+                    && e.has_class("font-semibold")
+            })
+        })
         .map(|e| collapse(&e.text()))
         .filter(|s| !s.is_empty() && s.len() <= 1024);
     if title.is_none() {
@@ -81,7 +101,7 @@ pub(crate) fn parse(
     let chips: Vec<_> = header
         .iter()
         .filter(|e| e.is_tag("span"))
-        .map(|e| collapse(&e.text()))
+        .map(|e| spaced_unit(&collapse(&e.text())))
         .collect();
     let mut times = chips.iter().filter(|s| s.ends_with(" time"));
     let time_ms = times

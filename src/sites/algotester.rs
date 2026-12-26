@@ -36,6 +36,25 @@ fn title(statement: Element<'_>) -> Result<Element<'_>, Failure> {
     Ok(title)
 }
 
+/// Real pages hold two `div.statement-html`: the statement inside
+/// `#block-html` and the editorial tab inside `#block-html-analysis`.
+fn statement(doc: &Document) -> Result<Element<'_>, Failure> {
+    let blocks = markers::STATEMENT.find(doc);
+    let in_block: Vec<_> = blocks
+        .iter()
+        .copied()
+        .filter(|e| {
+            std::iter::successors(e.parent(), |p| p.parent())
+                .any(|p| p.attr("id").as_deref() == Some("block-html"))
+        })
+        .collect();
+    match (in_block.as_slice(), blocks.as_slice()) {
+        ([one], _) => Ok(*one),
+        ([], [one]) => Ok(*one),
+        _ => Err(fail("unrecognized", "markers")),
+    }
+}
+
 pub(crate) fn recognize(doc: &Document) -> Result<(), Failure> {
     classify(doc, &[("challenge", markers::CHALLENGE)])?;
     if markers::STATEMENT.find(doc).is_empty()
@@ -46,7 +65,7 @@ pub(crate) fn recognize(doc: &Document) -> Result<(), Failure> {
     {
         return Err(fail("not_found", ""));
     }
-    title(unique(markers::STATEMENT, doc)?)?;
+    title(statement(doc)?)?;
     if markers::SAMPLES.find(doc).len() > 1 {
         return Err(fail("unrecognized", "markers"));
     }
@@ -113,7 +132,7 @@ pub(crate) fn parse(
     reference: &ProblemRef,
 ) -> Result<(Box<Problem>, Vec<String>), Failure> {
     recognize(doc)?;
-    let statement = unique(markers::STATEMENT, doc)?;
+    let statement = statement(doc)?;
     let mut warnings = Vec::new();
     let title = api::title(&title(statement)?.text(), &mut warnings);
     let line = statement
