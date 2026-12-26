@@ -64,7 +64,7 @@ class Samples(HTMLParser):
 
 class InfoarenaFixtures(unittest.TestCase):
     def records(self):
-        return {p.parent.name: tomllib.loads(p.read_text()) for p in fixtures.ROOT.glob('*/case.toml')}
+        return {p.parent.name: tomllib.loads(p.read_text(encoding="utf-8")) for p in fixtures.ROOT.glob('*/case.toml')}
 
     def test_rebuild_is_identical(self):
         with TemporaryDirectory(prefix='.infoarena-', dir=REPO / 'tests') as temporary:
@@ -94,7 +94,7 @@ class InfoarenaFixtures(unittest.TestCase):
                 self.assertEqual(len(exchanges), 2 if name == 'same-problem-redirect' else 1)
                 self.assertEqual(exchanges[0]['url'], expected['url'])
                 parser = Samples()
-                parser.feed((fixtures.ROOT / name / exchanges[-1]['body']).read_text())
+                parser.feed((fixtures.ROOT / name / exchanges[-1]['body']).read_text(encoding="utf-8"))
                 self.assertEqual(parser.samples(), pairs)
         self.assertEqual(records['unknown-edit']['exchange'][0]['headers'][-1], ['Location', '?action=edit'])
         self.assertEqual(records['unknown-edit']['expect']['failure'], 'not_found')
@@ -114,7 +114,7 @@ class InfoarenaFixtures(unittest.TestCase):
             archive, lock = site_fixtures.build(source, '2026-12-26.1')
             files = site_fixtures.validate(archive, lock)
             self.assertIn('infoarena/ordinary/body-0.html', files)
-        self.assertIn('"infoarena",', (REPO / 'src/names.rs').read_text())
+        self.assertIn('"infoarena",', (REPO / 'src/names.rs').read_text(encoding="utf-8"))
         for path in ['src/sites/fixtures.rs', 'src/sites/tests.rs', 'src/cli.rs', 'src/ui/format.rs',
                      'src/http/test_hooks.rs', 'tests/http_tls_fixtures.py', 'scripts/live_smoke.py']:
             self.assertIn('infoarena', (REPO / path).read_text(), path)

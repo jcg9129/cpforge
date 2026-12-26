@@ -57,3 +57,6 @@ tests/fixtures/sites/ntucpc/** -text
 
 # NZOI synthetic fixtures keep LF line endings.
 tests/fixtures/sites/nzoi/** -text
+
+# infoarena synthetic fixtures keep LF line endings.
+tests/fixtures/sites/infoarena/** -text
