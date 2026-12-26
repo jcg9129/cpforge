@@ -1,0 +1,4 @@
+adapter = "hackerearth"
+input = "https://www.hackerearth.com/challenges/competitive/c/algorithm/synthetic-sum/"
+selection = "problem"
+expect = {failure = "unsupported", reason = "no_parser"}

@@ -149,3 +149,9 @@ POJ is fetched over plain HTTP (`http://poj.org/problem?id=1000`). Its pages
 travel unencrypted and can be read or altered in transit. They are untrusted
 input like every response; no scraped value becomes a judging setting, so
 the exposure is the page content itself. Every other fetching adapter uses HTTPS.
+
+HackerEarth practice pages support both fetching and saved HTML. A legacy
+`/problem/<k>/<slug>/` URL may redirect to its current practice category;
+cpf keeps the canonical URL and records the final page URL in provenance.
+HackerEarth challenge problems still require a contest context and report
+`unsupported{no_parser}`.

@@ -626,7 +626,7 @@ fn submit_url(identity: &str, url: Option<&str>) -> Option<String> {
         crate::names::RemoteIdentity::parse(identity).ok()?;
         return Some(format!("https://loj.ac/p/{task}/submit"));
     }
-    if site == "ucup" {
+    if matches!(site, "ucup" | "hackerearth") {
         let crate::sites::Resolved::Problem(problem) = crate::sites::resolve(url?).ok()? else {
             return None;
         };

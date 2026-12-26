@@ -39,11 +39,11 @@ def table():
             recognised.append(site)
             continue
         problem = examples['problem'].replace('|', '%7C')
-        note = {'informatics': ' (public JSON API; Moodle page is a shell)', 'algotester': ' (English archive page)', 'poj': ' (fetched over plain HTTP)', 'ecnu': ' (EOJ)', 'dotcpp': ' (C语言网)', 'nthu': ' (NTHU OJ)', 'husc': ' (HUSC, text statements only)'}.get(site, '')
+        note = {'hackerearth': ' (practice only; challenge problems have no parser)', 'informatics': ' (public JSON API; Moodle page is a shell)', 'algotester': ' (English archive page)', 'poj': ' (fetched over plain HTTP)', 'ecnu': ' (EOJ)', 'dotcpp': ' (C语言网)', 'nthu': ' (NTHU OJ)', 'husc': ' (HUSC, text statements only)'}.get(site, '')
         contest = '`' + examples['contest'] + '`' if 'contest' in examples else 'No contest parser'
         lines.append(f'| `{site}` | `{problem}`{note} | {contest} |')
     lines += ['', 'Recognised identities without a page parser: ' + ', '.join(f'`{site}`' for site in recognised) + '.',
-              'Codeforces EDU also has no page parser. These problem URLs can create approved placeholders.', '']
+              'Codeforces EDU and HackerEarth challenge problems also have no page parser. These problem URLs can create approved placeholders.', '']
     return '\n'.join(lines)
 
 
