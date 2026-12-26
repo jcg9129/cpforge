@@ -92,7 +92,7 @@ def main():
         case(name, exchanges=[(URL, 307, [['Location', target]], '')], failure='unrecognized', reason='redirect')
     for name, path, reason in [('challenge-problem', '/challenges/competitive/c/algorithm/synthetic-sum/', 'no_parser'), ('challenge-approximate', '/challenges/competitive/c/approximate/synthetic-sum/', 'no_parser'), ('contest', '/challenges/competitive/c/', 'contest_no_parser'), ('contest-problems', '/challenge/competitive/c/problems/', 'contest_no_parser')]:
         case(name, url='https://www.hackerearth.com' + path, wire=False, failure='unsupported', reason=reason)
-    for name, raw in [('missing-statement', '<main><h1>Title</h1></main>'), ('duplicate-statement', page() + '<div class="prose prose-sm">Other</div>'), ('partial-statement', page().replace('prose-sm extra prose', 'prose'))]:
+    for name, raw in [('missing-statement', '<main><h1>Title</h1></main>'), ('partial-statement', page().replace('prose-sm extra prose', 'prose'))]:
         case(name, raw, failure='unrecognized', reason='markers')
     for name, raw in [('empty-title', page(title=' ')), ('long-title', page(title='x'*1025)), ('missing-title', page().replace('<h1>', '<h2>').replace('</h1>', '</h2>'))]:
         case(name, raw, title=None, warnings=['title_unparsed'])

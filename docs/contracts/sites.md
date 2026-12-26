@@ -3015,7 +3015,12 @@ the DMOJ and laptrinhonline parsers and their behaviour are unchanged.
   without following it. HTTP 404 gives `not_found`. UTF-8 and §7 apply.
   Submit displays the canonical problem URL; its submit form is on the page.
   `--from-html` is supported (§8.31).
-- **Recognition/title (SI-46.03):** require a unique `div.statement-html`.
+- **Recognition/title (SI-46.03):** the statement is the unique
+  `div.statement-html` inside the element with id `block-html`; real pages
+  also hold the editorial tab's `div.statement-html` inside
+  `#block-html-analysis`, which is never read. Without `#block-html`, a
+  single `div.statement-html` is accepted; anything else is
+  `unrecognized{markers}`.
   If none exists and collapsed page text contains `Entry Not Found`, return
   `not_found` (observed unknown ids answer 200 with a `div.box-danger`
   containing `h4 Entry Not Found`). Without either, return
@@ -3148,13 +3153,16 @@ the DMOJ and laptrinhonline parsers and their behaviour are unchanged.
   remains canonical. Submit displays only the canonical problem URL.
   `--from-html` is supported (§8.31).
 - **Recognition/title (SI-48.03):** parse server-rendered HTML, never Next.js
-  RSC scripts. Require exactly one `div` whose class list contains both
-  `prose` and `prose-sm`; missing/duplicate blocks give
-  `unrecognized{markers}`. Read the first main-content `h1` preceding that
-  block (the problem header h1 on observed pages), collapse whitespace;
+  RSC scripts. The statement is the first `div` whose class list contains
+  both `prose` and `prose-sm` (real pages hold a second one, the sample
+  explanation); none gives `unrecognized{markers}`. Read the first
+  main-content `h1` preceding that block; real pages have no `h1` and carry
+  the title in a `span` with classes `text-foreground`, `text-lg` and
+  `font-semibold`, used when no `h1` exists. Collapse whitespace;
   missing, empty or over 1024 UTF-8 bytes gives `title_unparsed`.
 - **Limits (SI-48.04):** header chip spans have collapsed text `<t> s time`
-  or `<t> sec time`, and `<m> MB memory`. Positive decimal seconds convert
+  or `<t> sec time`, and `<m> MB memory`; the unit may follow the number
+  without a space (real chips read `1s time` and `256MB memory`). Positive decimal seconds convert
   exactly to whole ms; memory is a positive integer MB × 2^20. Use checked
   arithmetic within the shared 2^53 range. Missing, duplicate, malformed,
   zero, sub-ms or overflowing fields independently give
