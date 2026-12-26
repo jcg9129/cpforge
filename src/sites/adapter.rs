@@ -447,6 +447,7 @@ impl Page<'_> {
                 Host::Laptrinhonline
             }
             Self::Problem(p) if p.identity.site().as_str() == "timus" => Host::Timus,
+            Self::Problem(p) if p.identity.site().as_str() == "algotester" => Host::Algotester,
             Self::Problem(p) if p.identity.site().as_str() == "poj" => Host::Poj,
             Self::Problem(p) if p.identity.site().as_str() == "infoarena" => Host::Infoarena,
             Self::Problem(p) if p.identity.site().as_str() == "dotcpp" => Host::Dotcpp,
@@ -562,6 +563,9 @@ impl Page<'_> {
         if self.host() == Host::Aceptaelreto {
             return aceptaelreto::recognize(doc);
         }
+        if self.host() == Host::Algotester {
+            return super::algotester::recognize(doc);
+        }
         if self.host() == Host::Poj {
             return poj::recognize(doc);
         }
@@ -594,6 +598,13 @@ impl Page<'_> {
 }
 impl Policy for Page<'_> {
     fn redirect(&self, target: &Url) -> Result<(), Failure> {
+        if self.host() == Host::Algotester
+            && target
+                .path()
+                .contains(super::algotester::markers::LOGIN_PATH)
+        {
+            return Err(fail("auth_required", ""));
+        }
         if self.host() == Host::Infoarena
             && Url::parse(self.url()).is_ok_and(|url| {
                 target.path().strip_suffix('/').unwrap_or(target.path()) == url.path()
@@ -611,7 +622,9 @@ impl Policy for Page<'_> {
         {
             return Err(fail("auth_required", ""));
         }
-        let login_path = if matches!(self.host(), Host::Tioj | Host::Ntucpc) {
+        let login_path = if self.host() == Host::Algotester {
+            super::algotester::markers::LOGIN_PATH
+        } else if matches!(self.host(), Host::Tioj | Host::Ntucpc) {
             super::tioj::markers::LOGIN_PATH
         } else if self.host() == Host::Aceptaelreto {
             aceptaelreto::markers::LOGIN_PATH
@@ -726,7 +739,7 @@ pub fn supports_from_html(reference: &ProblemRef) -> Result<(), Failure> {
         "atcoder" | "cses" | "codeforces" | "kattis" | "yukicoder" | "dmoj" | "laptrinhonline"
         | "husc" | "timus" | "poj" | "ecnu" | "dotcpp" | "infoarena" | "aceptaelreto"
         | "projecteuler" | "usaco" | "luogu" | "boj" | "spoj" | "tioj" | "ntucpc" | "nthu"
-        | "acmp" | "nzoi" => Ok(()),
+        | "acmp" | "nzoi" | "algotester" => Ok(()),
         _ => Err(fail("unsupported", "from_html")),
     }
 }
@@ -848,6 +861,8 @@ pub async fn fetch_problem(
         infoarena::parse(&doc, reference)?
     } else if reference.identity.site().as_str() == "nthu" {
         super::nthu::parse(&doc, reference)?
+    } else if reference.identity.site().as_str() == "algotester" {
+        super::algotester::parse(&doc, reference)?
     } else if reference.identity.site().as_str() == "poj" {
         poj::parse(&doc, reference)?
     } else if reference.identity.site().as_str() == "timus" {

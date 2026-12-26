@@ -8,6 +8,7 @@
 pub mod aceptaelreto;
 pub mod acmp;
 mod adapter;
+pub mod algotester;
 pub mod aoj;
 mod api;
 pub mod atcoder;

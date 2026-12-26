@@ -173,6 +173,9 @@ jobs:
       - name: acmp legacy fixture reproducibility
         if: matrix.lane == 'default'
         run: python -B -m unittest discover -s scripts -p 'test_acmp_fixtures.py'
+      - name: Algotester synthetic fixture reproducibility
+        if: matrix.lane == 'default'
+        run: python -B -m unittest discover -s scripts -p 'test_algotester_fixtures.py'
       - name: Test live smoke logic offline
         if: matrix.lane == 'default'
         run: python -B -m unittest discover -s scripts -p 'test_live_smoke.py'

@@ -1,0 +1,4 @@
+adapter = "algotester"
+input = "https://algotester.com/ArchiveProblem/DisplayWithFile/040500"
+selection = "problem"
+expect = {failure = "unsupported", reason = "url"}

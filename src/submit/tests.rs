@@ -555,7 +555,6 @@ fn recognised_sites_and_edu_have_no_submit_url() {
         "hdu:1000",
         "vnoj:a",
         "informatics:1",
-        "algotester:1",
         "lightoj:a",
         "uva:1",
         "livearchive:1",
@@ -735,5 +734,20 @@ fn husc_submit_urls_validate_codes() {
         "husc:abcdefghijklmnopqrstu",
     ] {
         assert_eq!(submit_url(identity, None), None);
+    }
+}
+
+#[test]
+fn algotester_submit_url_is_the_canonical_problem_page() {
+    for native in ["1", "40500", "9999999"] {
+        assert_eq!(
+            submit_url(&format!("algotester:{native}"), None),
+            Some(format!(
+                "https://algotester.com/en/ArchiveProblem/DisplayWithFile/{native}"
+            ))
+        );
+    }
+    for native in ["", "0", "01", "10000000", "1a"] {
+        assert_eq!(submit_url(&format!("algotester:{native}"), None), None);
     }
 }

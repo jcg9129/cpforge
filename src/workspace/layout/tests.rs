@@ -110,6 +110,11 @@ fn mapping_and_inverse_preserve_keys() {
             ["aceptaelreto", "100"],
         ),
         ("poj:1000", "poj-1000", ["poj", "1000"]),
+        (
+            "algotester:40500",
+            "algotester-40500",
+            ["algotester", "40500"],
+        ),
         ("timus:1000", "timus-1000", ["timus", "1000"]),
         ("dmoj:sum1", "dmoj-sum1", ["dmoj", "sum1"]),
         ("husc:sum1", "husc-sum1", ["husc", "sum1"]),

@@ -648,6 +648,12 @@ fn submit_url(identity: &str, url: Option<&str>) -> Option<String> {
         crate::names::RemoteIdentity::parse(identity).ok()?;
         return Some(format!("https://infoarena.ro/problema/{task}"));
     }
+    if site == "algotester" {
+        crate::names::RemoteIdentity::parse(identity).ok()?;
+        return Some(format!(
+            "https://algotester.com/en/ArchiveProblem/DisplayWithFile/{task}"
+        ));
+    }
     if site == "poj" {
         crate::names::RemoteIdentity::parse(identity).ok()?;
         return Some(format!("http://poj.org/submit?problem_id={task}"));

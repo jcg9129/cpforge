@@ -1048,7 +1048,7 @@ call; it conflicts with `--switch`. Neither flag is accepted with `--history`.
 With `--json`, the fetch document remains the only stdout document.
 
 `cpf fetch` creates or updates problems from AtCoder, CSES, Codeforces,
-Kattis, yukicoder, DMOJ, laptrinhonline.club, HUSC, Timus, POJ, Dotcpp, infoarena, EOJ, Acepta el Reto, acmp, USACO, QOJ, Universal Cup, UOJ, AOJ, LibreOJ, Luogu, Szkopuł, Baekjoon, SPOJ, Eolymp, oj.uz, TIOJ, NTUCPC, NTHU OJ, NZOI Training, CodeChef, ZeroJudge, Library Checker and Project Euler: their metadata (title, limits, kind, URL) and their
+Kattis, yukicoder, DMOJ, laptrinhonline.club, HUSC, Timus, POJ, Algotester, Dotcpp, infoarena, EOJ, Acepta el Reto, acmp, USACO, QOJ, Universal Cup, UOJ, AOJ, LibreOJ, Luogu, Szkopuł, Baekjoon, SPOJ, Eolymp, oj.uz, TIOJ, NTUCPC, NTHU OJ, NZOI Training, CodeChef, ZeroJudge, Library Checker and Project Euler: their metadata (title, limits, kind, URL) and their
 sample tests. Project Euler is answer-only, stored as `output_only`, with
 zero samples and `no_samples`; it publishes no time or memory limits. It sends no
 login or cookies and uses HTTPS `GET`, except POJ’s plain HTTP `GET` and LibreOJ’s read-only public
@@ -1067,7 +1067,7 @@ cat saved.html | cpf fetch cses:1068 --from-html -
 
 The reference / `.` forms require an existing problem with a recorded URL;
 a URL can create a new problem. This manual path works for AtCoder, CSES,
-Codeforces public/gym, Kattis, yukicoder, DMOJ, laptrinhonline.club, HUSC, Timus, POJ, Dotcpp, infoarena, EOJ, Acepta el Reto, acmp, Project Euler,
+Codeforces public/gym, Kattis, yukicoder, DMOJ, laptrinhonline.club, HUSC, Timus, POJ, Algotester, Dotcpp, infoarena, EOJ, Acepta el Reto, acmp, Project Euler,
 USACO, Luogu, Baekjoon, SPOJ, TIOJ, NTUCPC, NTHU OJ and NZOI Training. Other parsers refuse with
 `unsupported{from_html}`; recognised sites without a parser still report
 `unsupported{no_parser}`. See [the adapter table](contracts/sites.md#831-saved-pages---from-html).
@@ -1088,7 +1088,7 @@ The terminal UI fetch form is unchanged.
 
 Recognised (no parser yet): HackerRank, HackerEarth, CSAcademy,
 Hacker Cup, Code Jam, Kick Start, HDU, VNOJ,
-Informatics, Algotester, LightOJ, UVa and Live Archive, plus Codeforces EDU.
+Informatics, LightOJ, UVa and Live Archive, plus Codeforces EDU.
 Their problem URLs resolve to ordinary identities (sites §8.26), but fetching
 fails before HTTP as `unsupported: no_parser (cpf cannot read <site> pages yet)`,
 including offline. A new problem is created as a placeholder after approval
@@ -1147,6 +1147,17 @@ Kattis contest lists give `contest_no_parser`; a task not public on open fails
   refused before requests. Submit prints `https://dmoj.ca/problem/<code>/submit`.
   Coverage uses synthetic markup following DMOJ’s open-source templates; real-page
   cases are pending after Cloudflare challenges;
+- an Algotester problem (`https://algotester.com/en/ArchiveProblem/DisplayWithFile/<n>`):
+  identity `algotester:<n>`, key `algotester-<n>`, site path
+  `problems/algotester/<n>` (flat `problems/algotester-<n>`). Natives match
+  `[1-9][0-9]{0,6}`. `DisplayWithEditor` and optional two-letter language
+  prefixes resolve to the same identity and one canonical `/en/` GET. The
+  UTF-8 page supplies title, limits and ordered table samples. Shared
+  challenge, cache/offline, budgets and 2 s/concurrency 1 rules apply.
+  Login redirects give `auth_required`; language-prefixed contest and
+  contest-problem forms remain `contest_no_parser` with zero requests.
+  Saved HTML is supported. Submit displays the canonical problem URL,
+  where the submit form lives. See sites §8.42.
 - a HUSC problem (`https://coder.husc.edu.vn/problem/<code>`): token `husc`,
   identity `husc:<code>`, key `husc-<code>`, site path `problems/husc/<code>`
   (flat `problems/husc-<code>`). Codes match `[a-z0-9]{1,20}` exactly.
@@ -1534,7 +1545,7 @@ samples with a warning; judging them refuses before admission (7).
 
 **Network.** Every request to a host goes through one per-user permit
 shared by all cpf processes: at most one request at a time, 2 s apart for
-AtCoder, Codeforces, Kattis, yukicoder, DMOJ, laptrinhonline.club, HUSC, Timus, POJ, Dotcpp, infoarena, EOJ, Acepta el Reto, acmp, USACO, Luogu, Szkopuł, Baekjoon, SPOJ, TIOJ, NTUCPC, NTHU OJ, NZOI Training, CodeChef, ZeroJudge, LibreOJ, QOJ, Universal Cup, UOJ, each Eolymp wire host, each oj.uz wire host, each AOJ wire host and each Library Checker wire host, 1 s for CSES and 5 s for Project Euler. `Retry-After`
+AtCoder, Codeforces, Kattis, yukicoder, DMOJ, laptrinhonline.club, HUSC, Timus, POJ, Algotester, Dotcpp, infoarena, EOJ, Acepta el Reto, acmp, USACO, Luogu, Szkopuł, Baekjoon, SPOJ, TIOJ, NTUCPC, NTHU OJ, NZOI Training, CodeChef, ZeroJudge, LibreOJ, QOJ, Universal Cup, UOJ, each Eolymp wire host, each oj.uz wire host, each AOJ wire host and each Library Checker wire host, 1 s for CSES and 5 s for Project Euler. `Retry-After`
 and cooldowns are persisted before the next request (sites contract §4, §5). One invocation sends at most 200
 requests within 15 minutes (§3.4). The permit lives in the user cache
 directory (`CPF_CACHE_DIR`, else `http.cache_dir` in the user

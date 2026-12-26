@@ -40,6 +40,7 @@ Early development. The following commands are implemented:
   EOJ (`acm.ecnu.edu.cn/problem/<n>/`, token `ecnu`; synthetic HTML fixtures),
   Acepta el Reto (`aceptaelreto.com/problem/statement.php?id=<n>`, Spanish one-page HTML; synthetic fixtures),
   Timus (`acm.timus.ru` archive problems), POJ (`poj.org`, plain HTTP; synthetic fixtures),
+  Algotester (`algotester.com` archive problems; English HTML and table samples; synthetic fixtures),
   acmp (`acmp.ru` numbered problems; strict Windows-1251 HTML and table samples),
   Baekjoon (`acmicpc.net/problem/<n>`, numbered problems and HTML samples),
   SPOJ (`www.spoj.com/problems/<CODE>/`, uppercase codes; synthetic HTML fixtures),
@@ -68,7 +69,7 @@ Early development. The following commands are implemented:
   Request spacing and cooldowns are shared across `cpf` processes.
 - Recognised (no parser yet): HackerRank, HackerEarth, CSAcademy,
   Hacker Cup, Code Jam, Kick Start, HDU, VNOJ,
-  Informatics, Algotester, LightOJ, UVa, Live Archive and Codeforces EDU.
+  Informatics, LightOJ, UVa, Live Archive and Codeforces EDU.
   Fetch creates a placeholder after flag or terminal approval, with zero requests.
 - Organisation: `ls`, `ls --contests`, `ls --archived`, workspace and
   archive `search` with `--root`, `tag`, `untag`, `mark`, `notes`, and
@@ -138,7 +139,7 @@ for workflow validation.
 The separate [live smoke workflow](.github/workflows/live-smoke.yml) runs
 weekly and by manual dispatch. It builds the release `cpf` without test hooks
 and fetches a deterministic subset of fixed, old problems selected by the UTC
-ISO week number. The corpus covers thirty-eight wire hosts, including oj.uz and its attachment host;
+ISO week number. The corpus covers thirty-nine wire hosts, including oj.uz and its attachment host;
 all adapters run within three ordinary weeks (at most five over a 53-week year
 boundary). `--adapters boj,aoj` or the workflow's `adapters` input selects a
 manual subset. Each run uses a temporary workspace with fresh permits and
