@@ -39,7 +39,9 @@ pub(crate) fn resolve(url: &Url) -> Result<Resolved, Failure> {
 }
 
 fn unique_id<'a>(doc: &'a Document, id: &str, tag: Option<&str>) -> Result<Element<'a>, Failure> {
-    let mut found = doc.elements().filter(|e| e.attr("id") == Some(id));
+    let mut found = doc
+        .elements()
+        .filter(|e| e.attr("id").as_deref() == Some(id));
     let element = found
         .next()
         .ok_or_else(|| fail("unrecognized", "markers"))?;
