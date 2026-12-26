@@ -63,6 +63,7 @@ Early development. The following commands are implemented:
   USACO (`usaco.org` contest problems, including file I/O),
   NTHU OJ (`acm.cs.nthu.edu.tw/problem/<n>/`, token `nthu`; one-page HTML, case-limit maxima and textarea samples),
   TIOJ (HTML limits and numbered sample panels),
+  Toph (`toph.co/p/<slug>`, KaTeX statements and labelled contest lists; synthetic edge fixtures, real pages private),
   NZOI Training (`train.nzoi.org.nz/problems/<n>`, header limits and highlighted sample lists; synthetic fixtures),
   CodeChef (public PRACTICE JSON API; HTML statements never requested),
   Informatics (`informatics.msk.ru` public JSON API; 10 s spacing; synthetic fixtures),
@@ -365,7 +366,7 @@ New workspaces use per-site folders, recorded in tool-owned
 `.cpforge/layout.toml`. Remote problems live in
 `problems/atcoder/abc086_a`, `problems/cses/1068`,
 `problems/codeforces/1950-a`, `problems/kattis/hello`,
-`problems/yukicoder/1`, `problems/dmoj/aplusb`, `problems/laptrinhonline/tichpxmst`, `problems/husc/free002`, `problems/timus/1000`, `problems/poj/1000`, `problems/hackerearth/toggle-string`, `problems/hackerrank/simple-array-sum`, `problems/infoarena/suma`, `problems/dotcpp/1000`, `problems/koistudy/1`, `problems/ecnu/1`, `problems/aceptaelreto/100`, `problems/jutge/P10047`, `problems/acmp/1`, `problems/usaco/1444`, `problems/projecteuler/1`, `problems/librarychecker/aplusb`, `problems/boj/1000`, `problems/spoj/TEST`, `problems/eolymp/1`, `problems/ojuz/APIO14_palindrome`, `problems/tioj/1001`, `problems/nzoi/1040`, `problems/codechef/FLOW001`, `problems/zerojudge/a001`, `problems/informatics/1`, `problems/luogu/P1001`, `problems/quera/368743`, `problems/loj/1`, `problems/ucup/28900`, `problems/szkopul/18l` and `problems/aoj/ITP1_2_A`; local problems live in
+`problems/yukicoder/1`, `problems/dmoj/aplusb`, `problems/laptrinhonline/tichpxmst`, `problems/husc/free002`, `problems/timus/1000`, `problems/poj/1000`, `problems/hackerearth/toggle-string`, `problems/hackerrank/simple-array-sum`, `problems/infoarena/suma`, `problems/dotcpp/1000`, `problems/koistudy/1`, `problems/ecnu/1`, `problems/aceptaelreto/100`, `problems/jutge/P10047`, `problems/acmp/1`, `problems/usaco/1444`, `problems/projecteuler/1`, `problems/librarychecker/aplusb`, `problems/boj/1000`, `problems/spoj/TEST`, `problems/eolymp/1`, `problems/ojuz/APIO14_palindrome`, `problems/tioj/1001`, `problems/nzoi/1040`, `problems/toph/<slug>`, `problems/codechef/FLOW001`, `problems/zerojudge/a001`, `problems/informatics/1`, `problems/luogu/P1001`, `problems/quera/368743`, `problems/loj/1`, `problems/ucup/28900`, `problems/szkopul/18l` and `problems/aoj/ITP1_2_A`; local problems live in
 `problems/local/sum`. Contests use the same grouping. Keys and references
 stay unchanged (`atcoder:abc086_a`, `atcoder-abc086_a`, `local:sum`,
 `contest/A`); there is no site/native reference syntax. Active links, fetch,

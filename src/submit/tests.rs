@@ -842,3 +842,13 @@ fn hackerrank_submit_is_canonical_practice_url() {
     );
     assert_eq!(submit_url("hackerrank:c.a-b", None), None);
 }
+#[test]
+fn toph_submit_displays_the_canonical_problem_url() {
+    assert_eq!(
+        submit_url("toph:synthetic-edge", None).as_deref(),
+        Some("https://toph.co/p/synthetic-edge")
+    );
+    for identity in ["toph:", "toph:A", "toph:a--b", "toph:a_b"] {
+        assert!(submit_url(identity, None).is_none());
+    }
+}

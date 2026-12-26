@@ -1,0 +1,4 @@
+adapter = "toph"
+input = "https://toph.co/contests/training"
+selection = "problem"
+expect = {failure = "unsupported", reason = "url"}

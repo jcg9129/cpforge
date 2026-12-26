@@ -31,6 +31,7 @@ const SUPPORTED: &[(&str, &str)] = &[
     ("tioj", "ordinary"),
     ("ntucpc", "ordinary"),
     ("nthu", "ordinary"),
+    ("toph", "limit-spellings"),
     ("nzoi", "ordinary"),
     ("acmp", "ordinary"),
 ];

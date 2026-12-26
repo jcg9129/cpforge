@@ -1,0 +1,12 @@
+adapter = "toph"
+input = "https://toph.co/c/synthetic-contest"
+selection = "contest"
+expect = {identity = "toph:synthetic-contest", url = "https://toph.co/problems/contests/synthetic-contest", title = "Synthetic Contest", availability = {title = true, kind = false, time_ms = false, memory_bytes = false}, warnings = [], members = [["A", "toph:one"], ["B", "toph:two"], ["C", "toph:three"]]}
+
+[[exchange]]
+url = "https://toph.co/problems/contests/synthetic-contest"
+conditional = false
+status = 200
+headers = [["Content-Type", "text/html; charset=utf-8"]]
+body = "body-0.html"
+body_encoding = "identity"

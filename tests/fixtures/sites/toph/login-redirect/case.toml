@@ -1,0 +1,12 @@
+adapter = "toph"
+input = "https://toph.co/p/synthetic-edge"
+selection = "problem"
+expect = {failure = "auth_required", reason = ""}
+
+[[exchange]]
+url = "https://toph.co/p/synthetic-edge"
+conditional = false
+status = 302
+headers = [["Content-Type", "text/html; charset=utf-8"], ["Location", "/login/?next=/p/synthetic-edge"]]
+body = "body-0.html"
+body_encoding = "identity"

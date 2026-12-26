@@ -546,6 +546,7 @@ fn saved_page_support_covers_every_registered_site() {
         "ntucpc",
         "nthu",
         "acmp",
+        "toph",
         "nzoi",
     ];
     let unsupported = [

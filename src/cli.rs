@@ -415,7 +415,7 @@ pub struct FetchArgs {
     /// Problem, contest or section URL of a supported judge, or an existing problem / contest reference.
     /// Supported sites: atcoder, cses, codeforces, kattis, yukicoder, dmoj, timus, poj, hackerrank (practice), hackerearth (practice), algotester, ecnu, infoarena, dotcpp, koistudy, aceptaelreto, jutge,
     /// laptrinhonline, husc, librarychecker, projecteuler, qoj, ucup, uoj, usaco, aoj, loj, luogu, quera,
-    /// szkopul, boj, spoj, eolymp, ojuz, tioj, ntucpc, nthu, nzoi, codechef, zerojudge, informatics.
+    /// szkopul, boj, spoj, eolymp, ojuz, tioj, ntucpc, nthu, nzoi, toph, codechef, zerojudge, informatics.
     /// Recognised without a parser: HackerRank contests, csacademy,
     /// hackercup, codejam, kickstart, hdu, vnoj, acmp,
     /// lightoj, uva, livearchive, HackerEarth challenges, and Codeforces EDU.
@@ -1290,6 +1290,12 @@ mod tests {
                 "https://oj.ntucpc.org/contests/12/problems/1001",
                 (false, false),
             ),
+            ("https://toph.co/c/synthetic-contest", (true, false)),
+            (
+                "https://toph.co/problems/contests/synthetic-contest",
+                (true, false),
+            ),
+            ("https://toph.co/p/synthetic-edge.html", (false, false)),
             ("https://contest.ucup.ac/contest/4937", (true, false)),
             (
                 "https://contest.ucup.ac/contest/4937/problem/28900",

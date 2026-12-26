@@ -40,6 +40,7 @@ The linked site contract lists aliases and id rules.
 | `eolymp` | `https://eolymp.com/problems/73` | No contest parser |
 | `ojuz` | `https://oj.uz/problem/view/APIO14_lamps` | No contest parser |
 | `nzoi` | `https://train.nzoi.org.nz/problems/1040` | No contest parser |
+| `toph` | `https://toph.co/p/synthetic-edge` (Toph; KaTeX, saved HTML supported) | `https://toph.co/problems/contests/synthetic-contest` |
 | `codechef` | `https://www.codechef.com/problems/SUMSTAR` | No contest parser |
 | `informatics` | `https://informatics.msk.ru/mod/statements/view.php?chapterid=1` (public JSON API; Moodle page is a shell) | No contest parser |
 | `tioj` | `https://tioj.ck.tp.edu.tw/problems/1001` | No contest parser |

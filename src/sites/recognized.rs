@@ -352,6 +352,7 @@ mod tests {
                         | "ntucpc"
                         | "nthu"
                         | "nzoi"
+                        | "toph"
                         | "codechef"
                         | "zerojudge"
                         | "informatics"
@@ -680,6 +681,12 @@ mod tests {
                 "/problems/1",
                 "tioj:1",
                 "https://tioj.ck.tp.edu.tw/problems/1",
+            ),
+            (
+                &["toph.co", "www.toph.co"],
+                "/p/synthetic-edge.html",
+                "toph:synthetic-edge",
+                "https://toph.co/p/synthetic-edge",
             ),
             (
                 &["train.nzoi.org.nz"],
@@ -1259,6 +1266,7 @@ mod tests {
                                 | "ntucpc"
                                 | "nthu"
                                 | "nzoi"
+                                | "toph"
                                 | "codechef"
                                 | "zerojudge"
                                 | "informatics"

@@ -179,7 +179,7 @@ native error, never treated as success.
   | `flat` | `problems/<key>/`, `contests/<key>/` | `problems/<key>/`, `contests/<key>/` |
   | `site` | `problems/local/<name>/`, `contests/local/<name>/` | `problems/<site>/<native>/`, `contests/<site>/<native>/` |
 
-  `<site>` is the exact known site token (`atcoder`, `cses`, `codeforces`, `kattis`, `yukicoder`, `dmoj`, `timus`, `poj`, `hackerrank`, `hackerearth`, `algotester`, `ecnu`, `infoarena`, `dotcpp`, `koistudy`, `aceptaelreto`, `jutge`, `laptrinhonline`, `husc`, `librarychecker`, `projecteuler`, `qoj`, `ucup`, `uoj`, `usaco`, `aoj`, `loj`, `luogu`, `quera`, `szkopul`, `boj`, `spoj`, `eolymp`, `ojuz`, `ntucpc`, `nthu`, `nzoi`, …); `local`
+  `<site>` is the exact known site token (`atcoder`, `cses`, `codeforces`, `kattis`, `yukicoder`, `dmoj`, `timus`, `poj`, `hackerrank`, `hackerearth`, `algotester`, `ecnu`, `infoarena`, `dotcpp`, `koistudy`, `aceptaelreto`, `jutge`, `laptrinhonline`, `husc`, `librarychecker`, `projecteuler`, `qoj`, `ucup`, `uoj`, `usaco`, `aoj`, `loj`, `luogu`, `quera`, `szkopul`, `boj`, `spoj`, `eolymp`, `ojuz`, `ntucpc`, `nthu`, `nzoi`, `toph`, …); `local`
   is reserved as a group folder name. The inverse mapping validates the
   site's native grammar. CSES problem native ids match
   `[1-9][0-9]{0,6}(-[a-z][a-z0-9]{0,3})?`: numeric problemset ids or
@@ -294,6 +294,11 @@ native error, never treated as success.
   `algotester-40500`, site location `problems/algotester/40500` and flat
   location `problems/algotester-40500`. No contest identity or bulk selection
   (sites §8.42).
+  Toph problem and contest natives match `[a-z0-9]+(-[a-z0-9]+)*`, at most
+  59 bytes; `toph:<slug>` has key `toph-<slug>` (at most 64 bytes), site
+  location `problems/toph/<slug>` and flat location `problems/toph-<slug>`.
+  Contests use the contest namespace and corresponding `contests/` paths
+  (sites §8.49).
   NZOI Training natives match `[1-9][0-9]{0,5}`; `nzoi:1040` has key
   `nzoi-1040`, site location `problems/nzoi/1040` and flat location
   `problems/nzoi-1040`. No contest identity or bulk selection (sites §8.35).

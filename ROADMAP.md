@@ -86,6 +86,7 @@ Also implemented:
   NTHU OJ (`acm.cs.nthu.edu.tw/problem/<n>/`, token `nthu`; one-page HTML, case-limit maxima and textarea samples),
   TIOJ (HTML subtask limits and numbered samples),
   NTUCPC (`oj.ntucpc.org`, shared TIOJ problem parser and public contest Tasks panels),
+  Toph (`toph.co` server-rendered KaTeX pages and labelled contest lists; synthetic edge fixtures, real pages private; excluded from unattended live smoke),
   NZOI Training (`train.nzoi.org.nz` header limits and highlighted sample lists; synthetic fixtures),
   CodeChef (public PRACTICE JSON API, preserving canonical problem URLs),
   Informatics (`informatics.msk.ru` public JSON API; 10 s spacing; synthetic fixtures),

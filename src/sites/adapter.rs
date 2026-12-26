@@ -2,7 +2,7 @@
 use super::{
     Document, ParseFailure, aceptaelreto, atcoder, boj, codeforces, cses, dmoj, dom::Element,
     dotcpp, ecnu, husc, infoarena, jutge, kattis, koistudy, luogu, nzoi, poj, projecteuler, qoj,
-    quera, spoj, szkopul, timus, ucup, uoj, usaco, yukicoder,
+    quera, spoj, szkopul, timus, toph, ucup, uoj, usaco, yukicoder,
 };
 /// Every parsed page supplies `io`: a missing side denotes standard I/O.
 /// The optional description is absent only when no page is available.
@@ -99,6 +99,9 @@ pub fn resolve(input: &str) -> Result<Resolved, Failure> {
     }
     if url.host_str() == Some("coder.husc.edu.vn") {
         return husc::resolve(&url);
+    }
+    if matches!(url.host_str(), Some("toph.co" | "www.toph.co")) {
+        return toph::resolve(&url);
     }
     if url.host_str() == Some("train.nzoi.org.nz") {
         return nzoi::resolve(&url);
@@ -496,6 +499,8 @@ impl Page<'_> {
             Self::Problem(p) if p.identity.site().as_str() == "ntucpc" => Host::Ntucpc,
             Self::Problem(p) if p.identity.site().as_str() == "nthu" => Host::Nthu,
             Self::Contest(c) if c.identity.starts_with("ntucpc:") => Host::Ntucpc,
+            Self::Problem(p) if p.identity.site().as_str() == "toph" => Host::Toph,
+            Self::Contest(c) if c.identity.starts_with("toph:") => Host::Toph,
             Self::Problem(p) if p.identity.site().as_str() == "nzoi" => Host::Nzoi,
             Self::Section => Host::Cses,
             _ => Host::AtCoder,
@@ -606,6 +611,13 @@ impl Page<'_> {
         }
         if self.host() == Host::Poj {
             return poj::recognize(doc);
+        }
+        if self.host() == Host::Toph {
+            return if matches!(self, Self::Contest(_)) {
+                toph::recognize_contest(doc)
+            } else {
+                toph::recognize(doc)
+            };
         }
         if self.host() == Host::Nzoi {
             return nzoi::recognize(doc);
@@ -730,6 +742,8 @@ impl Policy for Page<'_> {
             dotcpp::markers::LOGIN_PATH
         } else if self.host() == Host::Infoarena {
             infoarena::markers::LOGIN_PATH
+        } else if self.host() == Host::Toph {
+            "/login/"
         } else if self.host() == Host::Nzoi {
             nzoi::markers::LOGIN_PATH
         } else if self.host() == Host::Eolymp {
@@ -840,7 +854,7 @@ pub fn supports_from_html(reference: &ProblemRef) -> Result<(), Failure> {
         | "koistudy" | "husc" | "jutge" | "timus" | "poj" | "ecnu" | "dotcpp" | "infoarena"
         | "aceptaelreto" | "projecteuler" | "usaco" | "quera" | "luogu" | "boj" | "spoj"
         | "tioj" | "ntucpc" | "nthu" | "acmp" | "nzoi" | "algotester" | "hackerearth"
-        | "hackerrank" => Ok(()),
+        | "hackerrank" | "toph" => Ok(()),
         _ => Err(fail("unsupported", "from_html")),
     }
 }
@@ -981,6 +995,8 @@ pub async fn fetch_problem(
         timus::parse(&doc, reference)?
     } else if matches!(reference.identity.site().as_str(), "tioj" | "ntucpc") {
         super::tioj::parse(&doc, reference)?
+    } else if reference.identity.site().as_str() == "toph" {
+        toph::parse(&doc, reference)?
     } else if reference.identity.site().as_str() == "nzoi" {
         nzoi::parse(&doc, reference)?
     } else if reference.identity.site().as_str() == "spoj" {
@@ -1022,6 +1038,8 @@ pub async fn fetch_contest(
         codeforces::contest(&doc, reference)?
     } else if reference.identity.starts_with("ntucpc:") {
         super::ntucpc::contest(&doc, reference)?
+    } else if reference.identity.starts_with("toph:") {
+        toph::contest(&doc, reference)?
     } else if reference.identity.starts_with("ucup:") {
         ucup::contest(&doc, reference)?
     } else if reference.identity.starts_with("yukicoder:") {

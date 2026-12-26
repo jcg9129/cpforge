@@ -368,6 +368,7 @@ pub(crate) const SITES: &[&str] = &[
     "eolymp",
     "ojuz",
     "nzoi",
+    "toph",
     "codechef",
     "informatics",
     "csacademy",
@@ -593,6 +594,16 @@ impl RemoteIdentity {
                 "[1-9][0-9]{0,5}",
                 native.len() <= 6 && cses_contest_native(native),
             ),
+            "toph" => (
+                "[a-z0-9]+(-[a-z0-9]+)* (at most 59 bytes)",
+                (1..=59).contains(&native.len())
+                    && native.split('-').all(|part| {
+                        !part.is_empty()
+                            && part
+                                .bytes()
+                                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit())
+                    }),
+            ),
             "nzoi" => (
                 "[1-9][0-9]{0,5}",
                 native.len() <= 6 && cses_contest_native(native),
@@ -747,7 +758,7 @@ impl ContestIdentity {
         }
         if !matches!(
             remote.site().as_str(),
-            "atcoder" | "cses" | "codeforces" | "yukicoder" | "ucup" | "ntucpc"
+            "atcoder" | "cses" | "codeforces" | "yukicoder" | "ucup" | "ntucpc" | "toph"
         ) {
             return Err(IdentityError::UnsupportedContestSite(
                 remote.site().to_string(),

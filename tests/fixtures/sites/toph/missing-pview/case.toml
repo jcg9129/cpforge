@@ -1,0 +1,12 @@
+adapter = "toph"
+input = "https://toph.co/p/synthetic-edge"
+selection = "problem"
+expect = {failure = "unrecognized", reason = "markers"}
+
+[[exchange]]
+url = "https://toph.co/p/synthetic-edge"
+conditional = false
+status = 200
+headers = [["Content-Type", "text/html; charset=utf-8"]]
+body = "body-0.html"
+body_encoding = "identity"

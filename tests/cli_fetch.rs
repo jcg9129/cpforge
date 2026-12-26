@@ -62,6 +62,8 @@ mod switch;
 mod szkopul;
 #[path = "cli_fetch/tioj.rs"]
 mod tioj;
+#[path = "cli_fetch/toph.rs"]
+mod toph;
 #[path = "cli_fetch/ucup.rs"]
 mod ucup;
 #[path = "cli_fetch/uoj.rs"]

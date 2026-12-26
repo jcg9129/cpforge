@@ -602,6 +602,7 @@ fn c34_courtesy_uses_separate_two_second_hosts() {
         (Host::Ntucpc, "oj.ntucpc.org"),
         (Host::Nthu, "acm.cs.nthu.edu.tw"),
         (Host::Nzoi, "train.nzoi.org.nz"),
+        (Host::Toph, "toph.co"),
         (Host::CodeChef, "www.codechef.com"),
         (Host::ZeroJudge, "zerojudge.tw"),
     ] {

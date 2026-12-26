@@ -77,6 +77,11 @@ fn mapping_and_inverse_preserve_keys() {
         ("tioj:1001", "tioj-1001", ["tioj", "1001"]),
         ("ntucpc:1001", "ntucpc-1001", ["ntucpc", "1001"]),
         ("nthu:1001", "nthu-1001", ["nthu", "1001"]),
+        (
+            "toph:synthetic-edge",
+            "toph-synthetic-edge",
+            ["toph", "synthetic-edge"],
+        ),
         ("nzoi:1040", "nzoi-1040", ["nzoi", "1040"]),
         (
             "codechef:SUMSTAR",
@@ -295,6 +300,7 @@ fn binding_and_cwd_use_the_whole_location() {
             "tioj:1001",
             "ntucpc:1001",
             "nthu:1001",
+            "toph:synthetic-edge",
             "nzoi:1040",
             "codechef:SUMSTAR",
             "zerojudge:b321",
