@@ -5,17 +5,17 @@ from the [releases page](https://github.com/jcg9129/cpforge/releases), then
 verify and install them:
 
 ```sh
-sha256sum -c cpf-v0.5.0-x86_64-unknown-linux-gnu.tar.gz.sha256
-tar -xzf cpf-v0.5.0-x86_64-unknown-linux-gnu.tar.gz
+sha256sum -c cpf-v0.6.0-x86_64-unknown-linux-gnu.tar.gz.sha256
+tar -xzf cpf-v0.6.0-x86_64-unknown-linux-gnu.tar.gz
 mkdir -p "$HOME/.local/bin"
-cp cpf-v0.5.0-x86_64-unknown-linux-gnu/cpf "$HOME/.local/bin/"
+cp cpf-v0.6.0-x86_64-unknown-linux-gnu/cpf "$HOME/.local/bin/"
 export PATH="$HOME/.local/bin:$PATH"
 cpf --version
 ```
 
 ![cpf prints its version](images/generated/version.svg)
 
-These commands use version `v0.5.0` on x86-64 Linux as an example. Run them
+These commands use version `v0.6.0` on x86-64 Linux as an example. Run them
 in the download directory and change both file names to your release.
 If no release is published, build from source below.
 
