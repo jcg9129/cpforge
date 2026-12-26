@@ -1,0 +1,4 @@
+adapter = "hackerrank"
+input = "https://hackerrank.com/contests/week-1"
+selection = "contest"
+expect = {failure = "unsupported", reason = "contest_no_parser"}

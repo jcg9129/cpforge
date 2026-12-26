@@ -141,6 +141,7 @@ pub fn name(name: &str) -> String {
         "timus:",
         "poj:",
         "hackerearth:",
+        "hackerrank:",
         "algotester:",
         "informatics:",
         "infoarena:",

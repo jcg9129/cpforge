@@ -22,6 +22,8 @@ mod file_io;
 mod from_html;
 #[path = "cli_fetch/hackerearth.rs"]
 mod hackerearth;
+#[path = "cli_fetch/hackerrank.rs"]
+mod hackerrank;
 #[path = "cli_fetch/infoarena.rs"]
 mod infoarena;
 #[path = "cli_fetch/informatics.rs"]

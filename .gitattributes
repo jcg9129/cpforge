@@ -84,3 +84,6 @@ tests/fixtures/sites/hackerearth/** -text
 # Quera embedded Markdown and sample expectations preserve exact UTF-8 bytes.
 tests/fixtures/sites/quera/** -text
 tests/fixtures/sites/jutge/** -text
+
+# HackerRank embedded data and expected samples preserve exact UTF-8 bytes.
+tests/fixtures/sites/hackerrank/** -text

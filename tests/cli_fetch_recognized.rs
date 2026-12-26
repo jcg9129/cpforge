@@ -305,7 +305,7 @@ fn kattis_instances_fetch_from_the_public_namespace() {
 fn every_recognised_site_fails_before_http_even_offline() {
     for url in [
         URL,
-        "https://hackerrank.com/challenges/a",
+        "https://hackerrank.com/contests/week-1/challenges/a",
         "https://hackerearth.com/challenges/competitive/c/algorithm/a/",
         "https://csacademy.com/contest/archive/task/a",
         "https://facebook.com/codingcompetitions/hacker-cup/2025/round-1/problems/A",

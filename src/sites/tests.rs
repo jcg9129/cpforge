@@ -526,6 +526,7 @@ fn saved_page_support_covers_every_registered_site() {
         "timus",
         "poj",
         "hackerearth",
+        "hackerrank",
         "algotester",
         "infoarena",
         "dotcpp",
@@ -562,7 +563,6 @@ fn saved_page_support_covers_every_registered_site() {
         "informatics",
     ];
     let no_parser = [
-        "hackerrank",
         "csacademy",
         "hackercup",
         "codejam",

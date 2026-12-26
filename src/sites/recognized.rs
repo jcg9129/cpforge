@@ -10,8 +10,7 @@ use reqwest::Url;
 pub(crate) fn no_parser(identity: &RemoteIdentity) -> bool {
     matches!(
         identity.site().as_str(),
-        "hackerrank"
-            | "csacademy"
+        "csacademy"
             | "hackercup"
             | "codejam"
             | "kickstart"
@@ -20,7 +19,8 @@ pub(crate) fn no_parser(identity: &RemoteIdentity) -> bool {
             | "lightoj"
             | "uva"
             | "livearchive"
-    ) || (identity.site().as_str() == "hackerearth" && identity.native().contains('.'))
+    ) || (matches!(identity.site().as_str(), "hackerearth" | "hackerrank")
+        && identity.native().contains('.'))
         || (identity.site().as_str() == "codeforces" && identity.native().starts_with("edu"))
 }
 
@@ -344,7 +344,8 @@ mod tests {
         assert!(p.contest.is_none());
         assert_eq!(
             no_parser(&p.identity),
-            (p.identity.site().as_str() == "hackerearth" && p.identity.native().contains('.'))
+            (matches!(p.identity.site().as_str(), "hackerearth" | "hackerrank")
+                && p.identity.native().contains('.'))
                 || !matches!(
                     p.identity.site().as_str(),
                     "tioj"
@@ -356,6 +357,7 @@ mod tests {
                         | "informatics"
                         | "acmp"
                         | "poj"
+                        | "hackerrank"
                         | "hackerearth"
                         | "infoarena"
                         | "dotcpp"
@@ -1250,7 +1252,7 @@ mod tests {
                 let id = RemoteIdentity::parse(&format!("{site}:{native}")).unwrap();
                 assert_eq!(
                     no_parser(&id),
-                    (site == "hackerearth" && id.native().contains('.'))
+                    (matches!(site, "hackerearth" | "hackerrank") && id.native().contains('.'))
                         || !matches!(
                             site,
                             "tioj"
@@ -1262,6 +1264,7 @@ mod tests {
                                 | "informatics"
                                 | "acmp"
                                 | "poj"
+                                | "hackerrank"
                                 | "hackerearth"
                                 | "infoarena"
                                 | "dotcpp"

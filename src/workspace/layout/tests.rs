@@ -115,6 +115,12 @@ fn mapping_and_inverse_preserve_keys() {
             ["aceptaelreto", "100"],
         ),
         ("poj:1000", "poj-1000", ["poj", "1000"]),
+        ("hackerrank:a-b", "hackerrank-a-b", ["hackerrank", "a-b"]),
+        (
+            "hackerrank:c.a-b",
+            "hackerrank-c.a-b",
+            ["hackerrank", "c.a-b"],
+        ),
         (
             "hackerearth:synthetic-sum",
             "hackerearth-synthetic-sum",

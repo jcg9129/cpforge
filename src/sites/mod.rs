@@ -22,6 +22,7 @@ pub mod dotcpp;
 pub mod ecnu;
 pub mod eolymp;
 pub mod hackerearth;
+pub mod hackerrank;
 pub mod husc;
 pub mod infoarena;
 pub mod informatics;

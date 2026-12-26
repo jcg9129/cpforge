@@ -150,6 +150,13 @@ travel unencrypted and can be read or altered in transit. They are untrusted
 input like every response; no scraped value becomes a judging setting, so
 the exposure is the page content itself. Every other fetching adapter uses HTTPS.
 
+HackerRank practice challenges support fetching and saved HTML at
+`https://www.hackerrank.com/challenges/<slug>/problem`. Limits are unavailable.
+For annotated STDIN/Function samples, cpf extracts the STDIN column. Assignment
+samples such as `a = 2` publish without samples and warn `samples_unparsed`.
+Contest challenges retain `unsupported{no_parser}`. Fetch uses one canonical
+page GET; HackerRank is excluded from unattended live smoke.
+
 HackerEarth practice pages support both fetching and saved HTML. A legacy
 `/problem/<k>/<slug>/` URL may redirect to its current practice category;
 cpf keeps the canonical URL and records the final page URL in provenance.

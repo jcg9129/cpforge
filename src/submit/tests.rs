@@ -546,7 +546,7 @@ fn ojuz_submit_preserves_validated_case_sensitive_identity() {
 #[test]
 fn recognised_sites_and_edu_have_no_submit_url() {
     for identity in [
-        "hackerrank:a",
+        "hackerrank:c.a",
         "hackerearth:c.a",
         "csacademy:archive.a",
         "hackercup:2025.round-1.a",
@@ -832,4 +832,13 @@ fn jutge_submit_displays_the_recorded_translation() {
     ] {
         assert!(submit_url(id, None).is_none());
     }
+}
+
+#[test]
+fn hackerrank_submit_is_canonical_practice_url() {
+    assert_eq!(
+        submit_url("hackerrank:a-b", None).as_deref(),
+        Some("https://www.hackerrank.com/challenges/a-b/problem")
+    );
+    assert_eq!(submit_url("hackerrank:c.a-b", None), None);
 }

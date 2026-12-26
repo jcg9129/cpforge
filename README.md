@@ -42,6 +42,7 @@ Early development. The following commands are implemented:
   Acepta el Reto (`aceptaelreto.com/problem/statement.php?id=<n>`, Spanish one-page HTML; synthetic fixtures),
   Jutge (`jutge.org/problems/P10047_en`, token `jutge`; classic P problems, language-independent identities; synthetic pandoc fixtures),
   Timus (`acm.timus.ru` archive problems), POJ (`poj.org`, plain HTTP; synthetic fixtures),
+  HackerRank (`www.hackerrank.com` practice challenges; embedded JSON and HTML samples),
   HackerEarth (`www.hackerearth.com` practice problems; server-rendered HTML; synthetic fixtures),
   Algotester (`algotester.com` archive problems; English HTML and table samples; synthetic fixtures),
   acmp (`acmp.ru` numbered problems; strict Windows-1251 HTML and table samples),
@@ -72,7 +73,7 @@ Early development. The following commands are implemented:
   output and history. Library Checker also downloads `checker.cpp` and
   prints a `[check]` snippet to paste; supply `testlib.h` yourself.
   Request spacing and cooldowns are shared across `cpf` processes.
-- Recognised (no parser yet): HackerRank, HackerEarth challenge problems, CSAcademy,
+- Recognised (no parser yet): HackerRank contest challenges, HackerEarth challenge problems, CSAcademy,
   Hacker Cup, Code Jam, Kick Start, HDU, VNOJ,
   LightOJ, UVa, Live Archive and Codeforces EDU.
   Fetch creates a placeholder after flag or terminal approval, with zero requests.
@@ -364,7 +365,7 @@ New workspaces use per-site folders, recorded in tool-owned
 `.cpforge/layout.toml`. Remote problems live in
 `problems/atcoder/abc086_a`, `problems/cses/1068`,
 `problems/codeforces/1950-a`, `problems/kattis/hello`,
-`problems/yukicoder/1`, `problems/dmoj/aplusb`, `problems/laptrinhonline/tichpxmst`, `problems/husc/free002`, `problems/timus/1000`, `problems/poj/1000`, `problems/hackerearth/toggle-string`, `problems/infoarena/suma`, `problems/dotcpp/1000`, `problems/koistudy/1`, `problems/ecnu/1`, `problems/aceptaelreto/100`, `problems/jutge/P10047`, `problems/acmp/1`, `problems/usaco/1444`, `problems/projecteuler/1`, `problems/librarychecker/aplusb`, `problems/boj/1000`, `problems/spoj/TEST`, `problems/eolymp/1`, `problems/ojuz/APIO14_palindrome`, `problems/tioj/1001`, `problems/nzoi/1040`, `problems/codechef/FLOW001`, `problems/zerojudge/a001`, `problems/informatics/1`, `problems/luogu/P1001`, `problems/quera/368743`, `problems/loj/1`, `problems/ucup/28900`, `problems/szkopul/18l` and `problems/aoj/ITP1_2_A`; local problems live in
+`problems/yukicoder/1`, `problems/dmoj/aplusb`, `problems/laptrinhonline/tichpxmst`, `problems/husc/free002`, `problems/timus/1000`, `problems/poj/1000`, `problems/hackerearth/toggle-string`, `problems/hackerrank/simple-array-sum`, `problems/infoarena/suma`, `problems/dotcpp/1000`, `problems/koistudy/1`, `problems/ecnu/1`, `problems/aceptaelreto/100`, `problems/jutge/P10047`, `problems/acmp/1`, `problems/usaco/1444`, `problems/projecteuler/1`, `problems/librarychecker/aplusb`, `problems/boj/1000`, `problems/spoj/TEST`, `problems/eolymp/1`, `problems/ojuz/APIO14_palindrome`, `problems/tioj/1001`, `problems/nzoi/1040`, `problems/codechef/FLOW001`, `problems/zerojudge/a001`, `problems/informatics/1`, `problems/luogu/P1001`, `problems/quera/368743`, `problems/loj/1`, `problems/ucup/28900`, `problems/szkopul/18l` and `problems/aoj/ITP1_2_A`; local problems live in
 `problems/local/sum`. Contests use the same grouping. Keys and references
 stay unchanged (`atcoder:abc086_a`, `atcoder-abc086_a`, `local:sum`,
 `contest/A`); there is no site/native reference syntax. Active links, fetch,

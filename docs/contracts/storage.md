@@ -179,7 +179,7 @@ native error, never treated as success.
   | `flat` | `problems/<key>/`, `contests/<key>/` | `problems/<key>/`, `contests/<key>/` |
   | `site` | `problems/local/<name>/`, `contests/local/<name>/` | `problems/<site>/<native>/`, `contests/<site>/<native>/` |
 
-  `<site>` is the exact known site token (`atcoder`, `cses`, `codeforces`, `kattis`, `yukicoder`, `dmoj`, `timus`, `poj`, `hackerearth`, `algotester`, `ecnu`, `infoarena`, `dotcpp`, `koistudy`, `aceptaelreto`, `jutge`, `laptrinhonline`, `husc`, `librarychecker`, `projecteuler`, `qoj`, `ucup`, `uoj`, `usaco`, `aoj`, `loj`, `luogu`, `quera`, `szkopul`, `boj`, `spoj`, `eolymp`, `ojuz`, `ntucpc`, `nthu`, `nzoi`, …); `local`
+  `<site>` is the exact known site token (`atcoder`, `cses`, `codeforces`, `kattis`, `yukicoder`, `dmoj`, `timus`, `poj`, `hackerrank`, `hackerearth`, `algotester`, `ecnu`, `infoarena`, `dotcpp`, `koistudy`, `aceptaelreto`, `jutge`, `laptrinhonline`, `husc`, `librarychecker`, `projecteuler`, `qoj`, `ucup`, `uoj`, `usaco`, `aoj`, `loj`, `luogu`, `quera`, `szkopul`, `boj`, `spoj`, `eolymp`, `ojuz`, `ntucpc`, `nthu`, `nzoi`, …); `local`
   is reserved as a group folder name. The inverse mapping validates the
   site's native grammar. CSES problem native ids match
   `[1-9][0-9]{0,6}(-[a-z][a-z0-9]{0,3})?`: numeric problemset ids or
@@ -316,13 +316,19 @@ native error, never treated as success.
   natives retain the same layouts and `unsupported{no_parser}`. No contest
   identity or bulk selection; k (`algorithm`/`approximate`) remains in the URL.
 
+  HackerRank natives retain one or two `[a-z0-9][a-z0-9-]{0,52}` parts.
+  Practice slugs support fetching (sites §8.48), with key `hackerrank-<slug>`,
+  site path `problems/hackerrank/<slug>` and flat path `problems/hackerrank-<slug>`.
+  Two-part `<contest>.<slug>` natives keep `unsupported{no_parser}` and their
+  existing layouts. No contest identity or bulk selection is defined.
+
   Recognised sites without parsers (sites §8.26) have these additional
   problem native grammars; no contest identities are defined for them:
 
   | Site | Native grammar |
   |---|---|
   | `codechef` | `[A-Z0-9_]{1,30}` |
-  | `hackerrank` | one or two `[a-z0-9][a-z0-9-]{0,52}` parts |
+  | `hackerrank` (contest challenges only) | two `[a-z0-9][a-z0-9-]{0,52}` parts |
   | `hackerearth` (challenge only) | two `[a-z0-9][a-z0-9-]{0,51}` parts |
   | `csacademy` | two `[A-Za-z0-9][A-Za-z0-9_-]{0,40}` parts |
   | `hackercup` | `20[0-9]{2}\.[a-z0-9][a-z0-9-]{0,30}\.[a-z][a-z0-9]{0,3}` |

@@ -28,6 +28,7 @@ pub enum Host {
     Timus,
     Poj,
     HackerEarth,
+    HackerRank,
     Algotester,
     Infoarena,
     Dotcpp,
@@ -80,6 +81,7 @@ impl Host {
             Self::Yukicoder => "yukicoder.me",
             Self::Dmoj => "dmoj.ca",
             Self::Poj => "poj.org",
+            Self::HackerRank => "www.hackerrank.com",
             Self::HackerEarth => "www.hackerearth.com",
             Self::Algotester => "algotester.com",
             Self::Infoarena => "infoarena.ro",
@@ -154,6 +156,7 @@ impl Host {
             | Self::KoiStudy
             | Self::Dotcpp
             | Self::Infoarena
+            | Self::HackerRank
             | Self::HackerEarth
             | Self::Poj
             | Self::Algotester

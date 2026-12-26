@@ -573,6 +573,11 @@ fn submit_url(identity: &str, url: Option<&str>) -> Option<String> {
     {
         return None;
     }
+    if site == "hackerrank" {
+        return Some(format!(
+            "https://www.hackerrank.com/challenges/{task}/problem"
+        ));
+    }
     if site == "jutge" {
         crate::names::RemoteIdentity::parse(identity).ok()?;
         let fallback = format!("https://jutge.org/problems/{task}_en");

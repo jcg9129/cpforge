@@ -472,6 +472,7 @@ impl Page<'_> {
             Self::Problem(p) if p.identity.site().as_str() == "algotester" => Host::Algotester,
             Self::Problem(p) if p.identity.site().as_str() == "poj" => Host::Poj,
             Self::Problem(p) if p.identity.site().as_str() == "hackerearth" => Host::HackerEarth,
+            Self::Problem(p) if p.identity.site().as_str() == "hackerrank" => Host::HackerRank,
             Self::Problem(p) if p.identity.site().as_str() == "infoarena" => Host::Infoarena,
             Self::Problem(p) if p.identity.site().as_str() == "dotcpp" => Host::Dotcpp,
             Self::Problem(p) if p.identity.site().as_str() == "koistudy" => Host::KoiStudy,
@@ -529,6 +530,9 @@ impl Page<'_> {
             return yukicoder::recognize(doc, number);
         }
         if let Self::Problem(p) = self {
+            if self.host() == Host::HackerRank {
+                return super::hackerrank::recognize(doc, p.identity.native());
+            }
             if self.host() == Host::Dotcpp {
                 return dotcpp::recognize(doc, p);
             }
@@ -701,6 +705,17 @@ impl Policy for Page<'_> {
         {
             return Err(fail("auth_required", ""));
         }
+        if self.host() == Host::HackerRank
+            && super::hackerrank::markers::LOGIN_PATHS.iter().any(|path| {
+                target.path() == *path
+                    || target
+                        .path()
+                        .strip_prefix(*path)
+                        .is_some_and(|s| s.starts_with('/'))
+            })
+        {
+            return Err(fail("auth_required", ""));
+        }
         let login_path = if self.host() == Host::Algotester {
             super::algotester::markers::LOGIN_PATH
         } else if matches!(self.host(), Host::Tioj | Host::Ntucpc) {
@@ -736,7 +751,7 @@ impl Policy for Page<'_> {
         };
         if self.host() == Host::Codeforces {
             codeforces::redirect(self, target)?;
-        } else if target.path().starts_with(login_path) {
+        } else if self.host() != Host::HackerRank && target.path().starts_with(login_path) {
             return Err(fail("auth_required", ""));
         }
         if self.host() == Host::Dotcpp && target.query().is_some() {
@@ -824,7 +839,8 @@ pub fn supports_from_html(reference: &ProblemRef) -> Result<(), Failure> {
         "atcoder" | "cses" | "codeforces" | "kattis" | "yukicoder" | "dmoj" | "laptrinhonline"
         | "koistudy" | "husc" | "jutge" | "timus" | "poj" | "ecnu" | "dotcpp" | "infoarena"
         | "aceptaelreto" | "projecteuler" | "usaco" | "quera" | "luogu" | "boj" | "spoj"
-        | "tioj" | "ntucpc" | "nthu" | "acmp" | "nzoi" | "algotester" | "hackerearth" => Ok(()),
+        | "tioj" | "ntucpc" | "nthu" | "acmp" | "nzoi" | "algotester" | "hackerearth"
+        | "hackerrank" => Ok(()),
         _ => Err(fail("unsupported", "from_html")),
     }
 }
@@ -955,6 +971,8 @@ pub async fn fetch_problem(
         super::nthu::parse(&doc, reference)?
     } else if reference.identity.site().as_str() == "algotester" {
         super::algotester::parse(&doc, reference)?
+    } else if reference.identity.site().as_str() == "hackerrank" {
+        super::hackerrank::parse(&doc, reference)?
     } else if reference.identity.site().as_str() == "hackerearth" {
         super::hackerearth::parse(&doc, reference)?
     } else if reference.identity.site().as_str() == "poj" {

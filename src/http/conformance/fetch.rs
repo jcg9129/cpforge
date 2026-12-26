@@ -32,6 +32,7 @@ mod dotcpp;
 mod ecnu;
 mod eolymp;
 mod hackerearth;
+mod hackerrank;
 mod husc;
 mod infoarena;
 mod informatics;

@@ -1,0 +1,4 @@
+adapter = "hackerrank"
+input = "https://hackerrank.com/contests/week-1/challenges/synthetic-table/problem"
+selection = "problem"
+expect = {failure = "unsupported", reason = "no_parser"}

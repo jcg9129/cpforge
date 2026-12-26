@@ -64,6 +64,7 @@ Also implemented:
   Acepta el Reto (`aceptaelreto.com/problem/statement.php?id=<n>`, Spanish one-page HTML; synthetic fixtures),
   Jutge (`jutge.org/problems/P10047_en`, token `jutge`; classic P problems, language-independent identities; synthetic pandoc fixtures),
   Timus (`acm.timus.ru` archive problems), POJ (`poj.org`, plain HTTP; synthetic fixtures),
+  HackerRank (`www.hackerrank.com` practice challenges; embedded JSON and HTML samples),
   HackerEarth (`www.hackerearth.com` practice problems; server-rendered HTML; synthetic fixtures),
   Algotester (`algotester.com` archive problems; English HTML and table samples; synthetic fixtures),
   acmp (`acmp.ru` numbered problems; strict Windows-1251 HTML and table samples),

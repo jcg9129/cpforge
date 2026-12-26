@@ -322,6 +322,7 @@ async fn si_2_06_identity_redirect_policy() {
         Host::Jutge,
         Host::Spoj,
         Host::HackerEarth,
+        Host::HackerRank,
         Host::Tioj,
         Host::Ntucpc,
         Host::Nthu,
