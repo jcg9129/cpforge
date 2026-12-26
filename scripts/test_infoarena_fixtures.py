@@ -117,7 +117,7 @@ class InfoarenaFixtures(unittest.TestCase):
         self.assertIn('"infoarena",', (REPO / 'src/names.rs').read_text(encoding="utf-8"))
         for path in ['src/sites/fixtures.rs', 'src/sites/tests.rs', 'src/cli.rs', 'src/ui/format.rs',
                      'src/http/test_hooks.rs', 'tests/http_tls_fixtures.py', 'scripts/live_smoke.py']:
-            self.assertIn('infoarena', (REPO / path).read_text(), path)
+            self.assertIn('infoarena', (REPO / path).read_text(encoding="utf-8"), path)
 
 
 if __name__ == '__main__':
