@@ -285,12 +285,25 @@ def check_count(path, cases):
             doc = {}
         if set(doc) == {"executed"} and type(doc["executed"]) is int and doc["executed"] >= 0:
             count = doc["executed"]
-    require(count == cases, f'executed {count if count is not None else "missing"} of {cases} private cases')
+    if count != cases:
+        # The harness rewrites `<count>.passed` after every passed case: the
+        # number of cases that passed before a failure, never a private path.
+        passed = None
+        progress = path.with_name(path.name + '.passed')
+        if progress.exists():
+            try:
+                doc = parse_toml(read_bounded(progress, 1024))
+                passed = doc.get('executed') if type(doc.get('executed')) is int else None
+            except FixtureError:
+                passed = None
+        detail = f'; {passed} passed before the failing case' if passed is not None else ''
+        require(False, f'executed {count if count is not None else "missing"} of {cases} private cases{detail}')
     print(f"executed {count} of {cases} private cases")
 
 
 def run_harness(lock, root, count):
     count.unlink(missing_ok=True)
+    count.with_name(count.name + ".passed").unlink(missing_ok=True)
     env = {**os.environ, "CPF_PRIVATE_SITE_FIXTURES": str(root),
            "CPF_PRIVATE_SITE_COUNT": str(count), "RUST_BACKTRACE": "0"}
     # A second boundary: even a compiler or panic diagnostic must not expose a

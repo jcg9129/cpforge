@@ -2833,7 +2833,8 @@ contract text and fixtures are unchanged. Only the differences are listed.
   are `unrecognized{markers}`.
 - **Limits:** modal table case rows have `Case <k> | <decimal> sec | <int> MB`;
   the case label is a `th` or `td` cell (real rows use `th`), the values are
-  `td` cells. A row made only of `th` cells is a header row.
+  `td` cells. A row whose value cells are `th` is a header row (the real
+  header row is an empty `td` followed by `th` cells).
   Take independent maxima: seconds × 1000 must be whole positive ms;
   MB × 2^20 must be positive bytes (exact arithmetic, at most 2^53).
   Zero rows or any malformed cell makes that field unavailable with

@@ -88,7 +88,9 @@ fn maximum(modal: Element<'_>, column: usize) -> Option<i64> {
             .children()
             .filter(|e| e.is_tag("td") || e.is_tag("th"))
             .collect();
-        if cells.iter().all(|e| e.is_tag("th")) {
+        // The real header row is `<td></td><th>Time</th><th>Memory</th>`:
+        // a row whose value cells are th is a header row.
+        if cells.iter().skip(1).all(|e| e.is_tag("th")) {
             continue;
         }
         if cells.len() != 3 {

@@ -600,13 +600,16 @@ fn sites_private() {
         .enable_all()
         .build()
         .unwrap();
-    // The count is rewritten after every passed case, so a failure leaves the
-    // number of cases that passed: its index in sorted order names the failing
-    // case to whoever holds the corpus, without printing any private path.
+    // A separate progress file is rewritten after every passed case, so a
+    // failure leaves the number of cases that passed: its index in sorted order
+    // names the failing case to whoever holds the corpus, without printing any
+    // private path. The count file itself exists only after a full success.
+    let progress = PathBuf::from(format!("{}.passed", count.display()));
     let mut file = fs::OpenOptions::new()
         .write(true)
-        .create_new(true)
-        .open(&count)
+        .create(true)
+        .truncate(true)
+        .open(&progress)
         .unwrap();
     let mut record = |executed: usize| {
         use std::io::Seek;
@@ -630,6 +633,12 @@ fn sites_private() {
             record(executed);
         }
     });
+    let mut file = fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(count)
+        .unwrap();
+    writeln!(file, "executed = {executed}").unwrap();
 }
 
 #[tokio::test]
