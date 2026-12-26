@@ -70,7 +70,7 @@ class Problem:
 # oj.uz APIO 2014 Palindrome (PDF metadata, optional sample ZIP),
 # NTHUOJ 15115, NTUCPC 1001, TIOJ 1001, NZOI Training 1040, CodeChef FLOW001 (PRACTICE API), and ZeroJudge a001 (JSON API).
 # Algotester 40500 (English archive page), Informatics 1 (public JSON API).
-# Rotate over three UTC ISO weeks (forty-two wire hosts).
+# Rotate over three UTC ISO weeks (forty-three wire hosts).
 # Three groups keep every reservation within the 24-request ceiling.
 PROBLEMS = (
     Problem("atcoder:abc086_a", "https://atcoder.jp/contests/abc086/tasks/abc086_a", "atcoder.jp"),
@@ -81,6 +81,7 @@ PROBLEMS = (
     Problem("acmp:1", "https://acmp.ru/index.asp?main=task&id_task=1", "acmp.ru"),
     Problem("aceptaelreto:100", "https://aceptaelreto.com/problem/statement.php?id=100", "aceptaelreto.com"),
     Problem("ecnu:1", "https://acm.ecnu.edu.cn/problem/1/", "acm.ecnu.edu.cn"),
+    Problem("koistudy:1", "https://koistudy.net/prob_page?NO=1", "koistudy.net"),
     Problem("dotcpp:1000", "https://www.dotcpp.com/oj/problem1000.html", "www.dotcpp.com"),
     Problem("infoarena:adunare", "https://infoarena.ro/problema/adunare", "infoarena.ro"),
     Problem("algotester:40500", "https://algotester.com/en/ArchiveProblem/DisplayWithFile/40500", "algotester.com"),

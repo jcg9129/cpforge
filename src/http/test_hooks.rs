@@ -219,7 +219,7 @@ pub struct Transport {
 }
 /// Hosts the fixture server answers for (HTTPS hosts are certificate SANs of
 /// `tests/http_tls_fixtures.py`). Requests to any other host are refused.
-const FIXTURE_HOSTS: [&str; 43] = [
+const FIXTURE_HOSTS: [&str; 44] = [
     "cses.fi",
     "atcoder.jp",
     "codeforces.com",
@@ -232,6 +232,7 @@ const FIXTURE_HOSTS: [&str; 43] = [
     "algotester.com",
     "infoarena.ro",
     "www.dotcpp.com",
+    "koistudy.net",
     "acm.ecnu.edu.cn",
     "aceptaelreto.com",
     "laptrinhonline.club",

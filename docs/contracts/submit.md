@@ -1204,3 +1204,6 @@ sources, `[[solution]]` is empty. Staleness uses S §7.1's resolved mapping,
 not just the stage-produced package digest; status labels it
 `output files changed` when that fingerprint differs. Existing immutable
 manifest/schema caps, durability and publication exit rules still apply.
+
+KOI Study (`koistudy:<n>`) displays `https://koistudy.net/prob_page?NO=<n>`
+only; no submission is sent. Native ids follow sites §8.46.

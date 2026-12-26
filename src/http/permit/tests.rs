@@ -35,6 +35,9 @@ fn constants_and_host_spacing_are_unscaled() {
     assert_eq!(Host::Ecnu.name(), "acm.ecnu.edu.cn");
     assert_eq!(Host::Ecnu.scheme(), "https");
     assert_eq!(Host::Ecnu.spacing_ms(), 2000);
+    assert_eq!(Host::KoiStudy.name(), "koistudy.net");
+    assert_eq!(Host::KoiStudy.scheme(), "https");
+    assert_eq!(Host::KoiStudy.spacing_ms(), 2000);
     assert_eq!(Host::Dotcpp.name(), "www.dotcpp.com");
     assert_eq!(Host::Dotcpp.scheme(), "https");
     assert_eq!(Host::Dotcpp.spacing_ms(), 2000);
@@ -594,6 +597,7 @@ fn c34_courtesy_uses_separate_two_second_hosts() {
         (Host::Husc, "coder.husc.edu.vn"),
         (Host::Algotester, "algotester.com"),
         (Host::Tioj, "tioj.ck.tp.edu.tw"),
+        (Host::KoiStudy, "koistudy.net"),
         (Host::Ntucpc, "oj.ntucpc.org"),
         (Host::Nthu, "acm.cs.nthu.edu.tw"),
         (Host::Nzoi, "train.nzoi.org.nz"),

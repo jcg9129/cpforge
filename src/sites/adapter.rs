@@ -1,8 +1,8 @@
 //! Adapter results and the shared cached-dispatcher entry points.
 use super::{
     Document, ParseFailure, aceptaelreto, atcoder, boj, codeforces, cses, dmoj, dom::Element,
-    dotcpp, ecnu, husc, infoarena, kattis, luogu, nzoi, poj, projecteuler, qoj, quera, spoj,
-    szkopul, timus, ucup, uoj, usaco, yukicoder,
+    dotcpp, ecnu, husc, infoarena, kattis, koistudy, luogu, nzoi, poj, projecteuler, qoj, quera,
+    spoj, szkopul, timus, ucup, uoj, usaco, yukicoder,
 };
 /// Every parsed page supplies `io`: a missing side denotes standard I/O.
 /// The optional description is absent only when no page is available.
@@ -71,6 +71,9 @@ pub fn resolve(input: &str) -> Result<Resolved, Failure> {
     }
     if url.host_str() == Some("acm.ecnu.edu.cn") {
         return ecnu::resolve(&url);
+    }
+    if matches!(url.host_str(), Some("koistudy.net" | "www.koistudy.net")) {
+        return koistudy::resolve(&url);
     }
     if matches!(url.host_str(), Some("dotcpp.com" | "www.dotcpp.com")) {
         return dotcpp::resolve(&url);
@@ -463,6 +466,7 @@ impl Page<'_> {
             Self::Problem(p) if p.identity.site().as_str() == "hackerearth" => Host::HackerEarth,
             Self::Problem(p) if p.identity.site().as_str() == "infoarena" => Host::Infoarena,
             Self::Problem(p) if p.identity.site().as_str() == "dotcpp" => Host::Dotcpp,
+            Self::Problem(p) if p.identity.site().as_str() == "koistudy" => Host::KoiStudy,
             Self::Problem(p) if p.identity.site().as_str() == "ecnu" => Host::Ecnu,
             Self::Problem(p) if p.identity.site().as_str() == "aceptaelreto" => Host::Aceptaelreto,
             Self::Problem(p) if p.identity.site().as_str() == "acmp" => Host::Acmp,
@@ -503,6 +507,9 @@ impl Page<'_> {
         }
     }
     fn recognize(&self, doc: &Document) -> Result<(), Failure> {
+        if self.host() == Host::KoiStudy {
+            return koistudy::recognize(doc);
+        }
         if self.host() == Host::Codeforces {
             return codeforces::recognize(doc, matches!(self, Self::Contest(_)));
         }
@@ -617,6 +624,13 @@ impl Page<'_> {
 }
 impl Policy for Page<'_> {
     fn redirect(&self, target: &Url) -> Result<(), Failure> {
+        if self.host() == Host::KoiStudy
+            && target
+                .query_pairs()
+                .any(|(key, value)| key == "act" && value == "dispMemberLoginForm")
+        {
+            return Err(fail("auth_required", ""));
+        }
         if self.host() == Host::HackerEarth {
             if target.path().to_ascii_lowercase().contains("login")
                 || target
@@ -744,7 +758,11 @@ impl Policy for Page<'_> {
             Err(fail("unrecognized", "redirect"))
         }
     }
-    fn body(&self, _: u16, headers: &HeaderMap, bytes: &[u8]) -> Result<(), Failure> {
+    fn body(&self, status: u16, headers: &HeaderMap, bytes: &[u8]) -> Result<(), Failure> {
+        // Rhymix uses 403 for private problems; retain the shared cooldown.
+        if self.host() == Host::KoiStudy && status == 403 {
+            return Err(fail("auth_required", ""));
+        }
         let content_type = headers
             .get(reqwest::header::CONTENT_TYPE)
             .and_then(|v| v.to_str().ok());
@@ -793,9 +811,9 @@ pub fn supports_from_html(reference: &ProblemRef) -> Result<(), Failure> {
     }
     match reference.identity.site().as_str() {
         "atcoder" | "cses" | "codeforces" | "kattis" | "yukicoder" | "dmoj" | "laptrinhonline"
-        | "husc" | "timus" | "poj" | "ecnu" | "dotcpp" | "infoarena" | "aceptaelreto"
-        | "projecteuler" | "usaco" | "quera" | "luogu" | "boj" | "spoj" | "tioj" | "ntucpc"
-        | "nthu" | "acmp" | "nzoi" | "algotester" | "hackerearth" => Ok(()),
+        | "koistudy" | "husc" | "timus" | "poj" | "ecnu" | "dotcpp" | "infoarena"
+        | "aceptaelreto" | "projecteuler" | "usaco" | "quera" | "luogu" | "boj" | "spoj"
+        | "tioj" | "ntucpc" | "nthu" | "acmp" | "nzoi" | "algotester" | "hackerearth" => Ok(()),
         _ => Err(fail("unsupported", "from_html")),
     }
 }
@@ -914,6 +932,8 @@ pub async fn fetch_problem(
         aceptaelreto::parse(&doc, reference)?
     } else if reference.identity.site().as_str() == "ecnu" {
         ecnu::parse(&doc, reference)?
+    } else if reference.identity.site().as_str() == "koistudy" {
+        koistudy::parse(&doc, reference)?
     } else if reference.identity.site().as_str() == "dotcpp" {
         dotcpp::parse(&doc, reference)?
     } else if reference.identity.site().as_str() == "infoarena" {
