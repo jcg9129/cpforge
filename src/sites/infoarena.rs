@@ -67,15 +67,16 @@ fn metadata(wiki: Element<'_>) -> Result<[String; 3], Failure> {
         if cells.len() % 2 != 0 {
             return Err(fail("unrecognized", "markers"));
         }
-        for pair in cells.chunks_exact(2) {
-            let label = collapse(&pair[0].text())
+        for (label_cell, value_cell) in cells.iter().step_by(2).zip(cells.iter().skip(1).step_by(2))
+        {
+            let label = collapse(&label_cell.text())
                 .replace('ș', "ş")
                 .replace('ț', "ţ");
             if let Some(index) = [markers::IO, markers::TIME, markers::MEMORY]
                 .iter()
                 .position(|&required| required == label)
             {
-                if values[index].replace(pair[1].text()).is_some() {
+                if values[index].replace(value_cell.text()).is_some() {
                     return Err(fail("unrecognized", "markers"));
                 }
             }
