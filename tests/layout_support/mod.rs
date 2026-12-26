@@ -55,6 +55,7 @@ pub fn path(root: &Path, relative: impl AsRef<Path>) -> PathBuf {
                 "nthu",
                 "nzoi",
                 "toph",
+                "matcom",
                 "codechef",
                 "zerojudge",
                 "informatics",

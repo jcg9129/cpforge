@@ -1,8 +1,8 @@
 //! Adapter results and the shared cached-dispatcher entry points.
 use super::{
     Document, ParseFailure, aceptaelreto, atcoder, boj, codeforces, cses, dmoj, dom::Element,
-    dotcpp, ecnu, husc, infoarena, jutge, kattis, koistudy, luogu, nzoi, poj, projecteuler, qoj,
-    quera, spoj, szkopul, timus, toph, ucup, uoj, usaco, yukicoder,
+    dotcpp, ecnu, husc, infoarena, jutge, kattis, koistudy, luogu, matcom, nzoi, poj, projecteuler,
+    qoj, quera, spoj, szkopul, timus, toph, ucup, uoj, usaco, yukicoder,
 };
 /// Every parsed page supplies `io`: a missing side denotes standard I/O.
 /// The optional description is absent only when no page is available.
@@ -47,6 +47,12 @@ pub fn resolve(input: &str) -> Result<Resolved, Failure> {
     if let Some(native) = input.strip_prefix("jutge:") {
         RemoteIdentity::parse(input).map_err(|_| fail("unsupported", "url"))?;
         return resolve(&format!("https://jutge.org/problems/{native}_en"));
+    }
+    if let Some(native) = input.strip_prefix("matcom:") {
+        RemoteIdentity::parse(input).map_err(|_| fail("unsupported", "url"))?;
+        return resolve(&format!(
+            "https://matcomgrader.com/problem/{native}/problem/"
+        ));
     }
     let url = Url::parse(input).map_err(|_| fail("unsupported", "url"))?;
     // URL parsers erase empty userinfo, so inspect the authority as well.
@@ -105,6 +111,12 @@ pub fn resolve(input: &str) -> Result<Resolved, Failure> {
     }
     if matches!(url.host_str(), Some("toph.co" | "www.toph.co")) {
         return toph::resolve(&url);
+    }
+    if matches!(
+        url.host_str(),
+        Some("matcomgrader.com" | "www.matcomgrader.com")
+    ) {
+        return matcom::resolve(&url);
     }
     if url.host_str() == Some("train.nzoi.org.nz") {
         return nzoi::resolve(&url);
@@ -506,6 +518,8 @@ impl Page<'_> {
             Self::Problem(p) if p.identity.site().as_str() == "toph" => Host::Toph,
             Self::Contest(c) if c.identity.starts_with("toph:") => Host::Toph,
             Self::Problem(p) if p.identity.site().as_str() == "nzoi" => Host::Nzoi,
+            Self::Problem(p) if p.identity.site().as_str() == "matcom" => Host::Matcom,
+            Self::Contest(c) if c.identity.starts_with("matcom:") => Host::Matcom,
             Self::Section => Host::Cses,
             _ => Host::AtCoder,
         }
@@ -623,6 +637,13 @@ impl Page<'_> {
                 toph::recognize(doc)
             };
         }
+        if self.host() == Host::Matcom {
+            return if matches!(self, Self::Contest(_)) {
+                matcom::recognize_contest(doc)
+            } else {
+                matcom::recognize(doc)
+            };
+        }
         if self.host() == Host::Nzoi {
             return nzoi::recognize(doc);
         }
@@ -655,6 +676,13 @@ impl Page<'_> {
 }
 impl Policy for Page<'_> {
     fn redirect(&self, target: &Url) -> Result<(), Failure> {
+        if self.host() == Host::Matcom
+            && ["/accounts/login", "/login"]
+                .iter()
+                .any(|&path| target.path().starts_with(path))
+        {
+            return Err(fail("auth_required", ""));
+        }
         if self.host() == Host::KoiStudy
             && target
                 .query_pairs()
@@ -717,7 +745,7 @@ impl Policy for Page<'_> {
         if self.host() == Host::Poj
             && poj::markers::LOGIN_PATHS
                 .iter()
-                .any(|path| target.path().starts_with(path))
+                .any(|&path| target.path().starts_with(path))
         {
             return Err(fail("auth_required", ""));
         }
@@ -861,7 +889,7 @@ pub fn supports_from_html(reference: &ProblemRef) -> Result<(), Failure> {
         | "mcpt" | "koistudy" | "husc" | "jutge" | "timus" | "poj" | "ecnu" | "dotcpp"
         | "infoarena" | "aceptaelreto" | "projecteuler" | "usaco" | "quera" | "luogu" | "boj"
         | "spoj" | "tioj" | "ntucpc" | "nthu" | "acmp" | "nzoi" | "algotester" | "hackerearth"
-        | "hackerrank" | "toph" => Ok(()),
+        | "hackerrank" | "toph" | "matcom" => Ok(()),
         _ => Err(fail("unsupported", "from_html")),
     }
 }
@@ -1022,6 +1050,8 @@ pub async fn fetch_problem(
         super::tioj::parse(&doc, reference)?
     } else if reference.identity.site().as_str() == "toph" {
         toph::parse(&doc, reference)?
+    } else if reference.identity.site().as_str() == "matcom" {
+        matcom::parse(&doc, reference)?
     } else if reference.identity.site().as_str() == "nzoi" {
         nzoi::parse(&doc, reference)?
     } else if reference.identity.site().as_str() == "spoj" {
@@ -1065,6 +1095,8 @@ pub async fn fetch_contest(
         super::ntucpc::contest(&doc, reference)?
     } else if reference.identity.starts_with("toph:") {
         toph::contest(&doc, reference)?
+    } else if reference.identity.starts_with("matcom:") {
+        matcom::contest(&doc, reference)?
     } else if reference.identity.starts_with("ucup:") {
         ucup::contest(&doc, reference)?
     } else if reference.identity.starts_with("yukicoder:") {

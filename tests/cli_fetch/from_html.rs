@@ -33,6 +33,7 @@ const SUPPORTED: &[(&str, &str)] = &[
     ("ntucpc", "ordinary"),
     ("nthu", "ordinary"),
     ("toph", "limit-spellings"),
+    ("matcom", "no-gpp"),
     ("nzoi", "ordinary"),
     ("acmp", "ordinary"),
 ];

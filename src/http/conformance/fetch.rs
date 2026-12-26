@@ -42,6 +42,7 @@ mod laptrinhonline;
 mod librarychecker;
 mod loj;
 mod luogu;
+mod matcom;
 mod mcpt;
 mod nthu;
 mod ntucpc;

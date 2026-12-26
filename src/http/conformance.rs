@@ -328,6 +328,7 @@ async fn si_2_06_identity_redirect_policy() {
         Host::Ntucpc,
         Host::Nthu,
         Host::Toph,
+        Host::Matcom,
         Host::Nzoi,
         Host::CodeChef,
         Host::ZeroJudge,

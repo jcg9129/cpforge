@@ -32,6 +32,7 @@ pub mod koistudy;
 pub mod librarychecker;
 pub mod loj;
 pub mod luogu;
+pub mod matcom;
 pub mod nthu;
 pub mod ntucpc;
 pub mod nzoi;

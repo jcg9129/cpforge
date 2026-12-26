@@ -82,6 +82,7 @@ fn mapping_and_inverse_preserve_keys() {
             "toph-synthetic-edge",
             ["toph", "synthetic-edge"],
         ),
+        ("matcom:17", "matcom-17", ["matcom", "17"]),
         ("nzoi:1040", "nzoi-1040", ["nzoi", "1040"]),
         (
             "codechef:SUMSTAR",
@@ -307,6 +308,7 @@ fn binding_and_cwd_use_the_whole_location() {
             "ntucpc:1001",
             "nthu:1001",
             "toph:synthetic-edge",
+            "matcom:17",
             "nzoi:1040",
             "codechef:SUMSTAR",
             "zerojudge:b321",

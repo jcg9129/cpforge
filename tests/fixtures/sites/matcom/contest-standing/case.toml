@@ -1,0 +1,12 @@
+adapter = "matcom"
+input = "https://matcomgrader.com/contest/standing/31/"
+selection = "contest"
+expect = {identity = "matcom:31", url = "https://matcomgrader.com/contest/problems/31", title = "Synthetic Contest λ", availability = {title = true, kind = false, time_ms = false, memory_bytes = false}, warnings = [], members = [["B", "matcom:90"], ["A", "matcom:17"]]}
+
+[[exchange]]
+url = "https://matcomgrader.com/contest/problems/31"
+conditional = false
+status = 200
+headers = [["Content-Type", "text/html; charset=utf-8"]]
+body = "body-0.html"
+body_encoding = "identity"

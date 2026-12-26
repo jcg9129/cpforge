@@ -370,6 +370,7 @@ pub(crate) const SITES: &[&str] = &[
     "ojuz",
     "nzoi",
     "toph",
+    "matcom",
     "codechef",
     "informatics",
     "csacademy",
@@ -442,7 +443,7 @@ impl RemoteIdentity {
                     },
                 ),
             ),
-            "yukicoder" | "qoj" | "uoj" | "loj" | "ucup" | "eolymp" => {
+            "yukicoder" | "qoj" | "uoj" | "loj" | "ucup" | "eolymp" | "matcom" => {
                 ("[1-9][0-9]{0,6}", cses_contest_native(native))
             }
             "ojuz" => (
@@ -739,7 +740,7 @@ pub(crate) fn codeforces_contest_native(native: &str) -> bool {
         && number.bytes().all(|b| b.is_ascii_digit())
 }
 
-/// A remote AtCoder, CSES, Codeforces, yukicoder, Universal Cup or NTUCPC contest identity.
+/// A remote contest identity for a site with labelled bulk fetching.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct ContestIdentity(RemoteIdentity);
 
@@ -766,7 +767,7 @@ impl ContestIdentity {
         }
         if !matches!(
             remote.site().as_str(),
-            "atcoder" | "cses" | "codeforces" | "yukicoder" | "ucup" | "ntucpc" | "toph"
+            "atcoder" | "cses" | "codeforces" | "yukicoder" | "ucup" | "ntucpc" | "toph" | "matcom"
         ) {
             return Err(IdentityError::UnsupportedContestSite(
                 remote.site().to_string(),

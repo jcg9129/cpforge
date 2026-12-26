@@ -548,6 +548,7 @@ fn saved_page_support_covers_every_registered_site() {
         "nthu",
         "acmp",
         "toph",
+        "matcom",
         "nzoi",
     ];
     let unsupported = [

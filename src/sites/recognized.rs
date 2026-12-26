@@ -353,6 +353,7 @@ mod tests {
                         | "nthu"
                         | "nzoi"
                         | "toph"
+                        | "matcom"
                         | "codechef"
                         | "zerojudge"
                         | "informatics"
@@ -687,6 +688,12 @@ mod tests {
                 "/p/synthetic-edge.html",
                 "toph:synthetic-edge",
                 "https://toph.co/p/synthetic-edge",
+            ),
+            (
+                &["matcomgrader.com", "www.matcomgrader.com"],
+                "/problem/17/synthetic-edge",
+                "matcom:17",
+                "https://matcomgrader.com/problem/17/synthetic-edge/",
             ),
             (
                 &["train.nzoi.org.nz"],
@@ -1212,6 +1219,12 @@ mod tests {
                 vec!["0".into(), "01".into(), "1000000".into()],
             ),
             (
+                "matcom",
+                "1".into(),
+                "9999999".into(),
+                vec!["0".into(), "01".into(), "10000000".into(), "1a".into()],
+            ),
+            (
                 "nzoi",
                 "1".into(),
                 "999999".into(),
@@ -1273,6 +1286,7 @@ mod tests {
                                 | "nthu"
                                 | "nzoi"
                                 | "toph"
+                                | "matcom"
                                 | "codechef"
                                 | "zerojudge"
                                 | "informatics"

@@ -1048,7 +1048,7 @@ call; it conflicts with `--switch`. Neither flag is accepted with `--history`.
 With `--json`, the fetch document remains the only stdout document.
 
 `cpf fetch` creates or updates problems from AtCoder, CSES, Codeforces,
-Kattis, yukicoder, DMOJ, laptrinhonline.club, MCPT, HUSC, Timus, POJ, HackerRank practice, HackerEarth practice, Algotester, KOI Study, Dotcpp, infoarena, EOJ, Acepta el Reto, acmp, USACO, QOJ, Universal Cup, UOJ, AOJ, LibreOJ, Luogu, Quera, Szkopuł, Baekjoon, SPOJ, Eolymp, oj.uz, TIOJ, NTUCPC, NTHU OJ, NZOI Training, Toph, CodeChef, ZeroJudge, Library Checker and Project Euler: their metadata (title, limits, kind, URL) and their
+Kattis, yukicoder, DMOJ, laptrinhonline.club, MCPT, HUSC, Timus, POJ, HackerRank practice, HackerEarth practice, Algotester, KOI Study, Dotcpp, infoarena, EOJ, Acepta el Reto, acmp, USACO, QOJ, Universal Cup, UOJ, AOJ, LibreOJ, Luogu, Quera, Szkopuł, Baekjoon, SPOJ, Eolymp, oj.uz, TIOJ, NTUCPC, NTHU OJ, NZOI Training, Toph, MatCom Online Grader, CodeChef, ZeroJudge, Library Checker and Project Euler: their metadata (title, limits, kind, URL) and their
 sample tests. Project Euler is answer-only, stored as `output_only`, with
 zero samples and `no_samples`; it publishes no time or memory limits. It sends no
 login or cookies and uses HTTPS `GET`, except POJ’s plain HTTP `GET` and LibreOJ’s read-only public
@@ -1065,10 +1065,11 @@ cpf fetch . --from-html saved.html
 cat saved.html | cpf fetch cses:1068 --from-html -
 ```
 
-The reference / `.` forms require an existing problem with a recorded URL;
+The reference / `.` forms use an existing problem with a recorded URL.
+New bare Jutge and MatCom identities use their default language or slug;
 a URL can create a new problem. This manual path works for AtCoder, CSES,
 Codeforces public/gym, Kattis, yukicoder, DMOJ, laptrinhonline.club, MCPT, HUSC, Timus, POJ, HackerRank practice, HackerEarth practice, Algotester, KOI Study, Dotcpp, infoarena, EOJ, Acepta el Reto, acmp, Project Euler,
-USACO, Luogu, Quera, Baekjoon, SPOJ, TIOJ, NTUCPC, NTHU OJ, NZOI Training and Toph. Other parsers refuse with
+USACO, Luogu, Quera, Baekjoon, SPOJ, TIOJ, NTUCPC, NTHU OJ, NZOI Training, Toph and MatCom Online Grader. Other parsers refuse with
 `unsupported{from_html}`; recognised sites without a parser still report
 `unsupported{no_parser}`. See [the adapter table](contracts/sites.md#831-saved-pages---from-html).
 No HTTP cache, permit, cooldown or network is used, even without `--offline`.
@@ -1388,6 +1389,22 @@ Kattis contest lists give `contest_no_parser`; a task not public on open fails
   is supported; submit displays the canonical problem URL. Toph is excluded
   from unattended live smoke because its robots.txt asks AI crawlers not to
   fetch. See sites §8.49.
+- a MatCom Online Grader problem
+  (`https://matcomgrader.com/problem/<id>/<slug>/`): identity `matcom:<id>`,
+  key `matcom-<id>`, `problems/matcom/<id>` (flat `problems/matcom-<id>`).
+  IDs match `[1-9][0-9]{0,6}`; slugs match `[a-z0-9]+(-[a-z0-9]+)*`.
+  HTTP and input `www.matcomgrader.com` normalize to apex HTTPS. The slug
+  remains in the canonical URL and GET, stored for identity/key refetches;
+  changing it updates metadata for the same problem. `/problem/<id>/` and
+  a new bare `matcom:<id>` use the slug `problem`. Contest problems,
+  overview and standing URLs (`/contest/<view>/<cid>`) select the single
+  `/contest/problems/<cid>` GET, with labels in table order and the shared
+  `--only`/50-member rules. Limits prefer g++; empty old tooltips leave
+  both limits unavailable without warnings. MathJax TeX supplies hint text;
+  sample `span.text` preserves exact bytes. Saved HTML is supported. Submit
+  displays `https://matcomgrader.com/submit/<id>/`. Other paths send nothing.
+  MatCom is excluded from unattended live smoke because robots.txt asks AI
+  crawlers not to fetch. See sites §8.51.
 - an NZOI Training problem (`https://train.nzoi.org.nz/problems/<n>`): identity
   `nzoi:<n>`, key `nzoi-<n>`, `problems/nzoi/<n>`, numbers `[1-9][0-9]{0,5}`.
   The title comes from the page heading; time (`<decimal> seconds`) and memory
@@ -1636,7 +1653,7 @@ samples with a warning; judging them refuses before admission (7).
 
 **Network.** Every request to a host goes through one per-user permit
 shared by all cpf processes: at most one request at a time, 2 s apart for
-AtCoder, Codeforces, Kattis, yukicoder, DMOJ, laptrinhonline.club, MCPT, HUSC, Timus, POJ, HackerRank practice, HackerEarth practice, Algotester, KOI Study, Dotcpp, infoarena, EOJ, Acepta el Reto, acmp, USACO, Luogu, Quera, Szkopuł, Baekjoon, SPOJ, TIOJ, NTUCPC, NTHU OJ, NZOI Training, Toph, CodeChef, ZeroJudge, LibreOJ, QOJ, Universal Cup, UOJ, each Eolymp wire host, each oj.uz wire host, each AOJ wire host and each Library Checker wire host, 1 s for CSES and 5 s for Project Euler. `Retry-After`
+AtCoder, Codeforces, Kattis, yukicoder, DMOJ, laptrinhonline.club, MCPT, HUSC, Timus, POJ, HackerRank practice, HackerEarth practice, Algotester, KOI Study, Dotcpp, infoarena, EOJ, Acepta el Reto, acmp, USACO, Luogu, Quera, Szkopuł, Baekjoon, SPOJ, TIOJ, NTUCPC, NTHU OJ, NZOI Training, Toph, MatCom Online Grader, CodeChef, ZeroJudge, LibreOJ, QOJ, Universal Cup, UOJ, each Eolymp wire host, each oj.uz wire host, each AOJ wire host and each Library Checker wire host, 1 s for CSES and 5 s for Project Euler. `Retry-After`
 and cooldowns are persisted before the next request (sites contract §4, §5). One invocation sends at most 200
 requests within 15 minutes (§3.4). The permit lives in the user cache
 directory (`CPF_CACHE_DIR`, else `http.cache_dir` in the user
@@ -1986,7 +2003,7 @@ Filters are the same for `ls`, `status` and `search`:
 |---|---|
 | `--status <s>` | with that workflow status (repeat for any of several) |
 | `--tag <t>` | with that tag (repeat: all of them) |
-| `--site <s>` | from that site (`local`, `atcoder`, `cses`, `codeforces`, `kattis`, `yukicoder`, `dmoj`, `timus`, `poj`, `hackerrank`, `hackerearth`, `algotester`, `ecnu`, `infoarena`, `dotcpp`, `koistudy`, `aceptaelreto`, `jutge`, `laptrinhonline`, `mcpt`, `husc`, `librarychecker`, `projecteuler`, `qoj`, `ucup`, `uoj`, `usaco`, `aoj`, `loj`, `luogu`, `quera`, `szkopul`, `boj`, `spoj`, `eolymp`, `ojuz`, `tioj`, `ntucpc`, `nthu`, `nzoi`, `toph`, `codechef`, `zerojudge`, `informatics`; repeat for any) |
+| `--site <s>` | from that site (`local`, `atcoder`, `cses`, `codeforces`, `kattis`, `yukicoder`, `dmoj`, `timus`, `poj`, `hackerrank`, `hackerearth`, `algotester`, `ecnu`, `infoarena`, `dotcpp`, `koistudy`, `aceptaelreto`, `jutge`, `laptrinhonline`, `mcpt`, `husc`, `librarychecker`, `projecteuler`, `qoj`, `ucup`, `uoj`, `usaco`, `aoj`, `loj`, `luogu`, `quera`, `szkopul`, `boj`, `spoj`, `eolymp`, `ojuz`, `tioj`, `ntucpc`, `nthu`, `nzoi`, `toph`, `matcom`, `codechef`, `zerojudge`, `informatics`; repeat for any) |
 | `--contest <c>` | listed in that contest (repeat for any) |
 | `--created <range>`, `--updated <range>`, `--solved <range>` | with that date in the range |
 | `--archived-in <range>` | archived in the range (active problems restored from a snapshot, and snapshots with `--archived` or in `search`) |

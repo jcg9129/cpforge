@@ -1,0 +1,12 @@
+adapter = "matcom"
+input = "matcom:17"
+selection = "problem"
+expect = {identity = "matcom:17", url = "https://matcomgrader.com/problem/17/problem/", title = "Synthetic Edge λ", kind = "batch", limits = {time_ms = 2500, memory_bytes = 134217728}, availability = {title = true, kind = true, time_ms = true, memory_bytes = true}, warnings = [], samples = [{input = " 7 & λ\n\t8  \n", answer = "<ok>  \n"}]}
+
+[[exchange]]
+url = "https://matcomgrader.com/problem/17/problem/"
+conditional = false
+status = 200
+headers = [["Content-Type", "text/html; charset=utf-8"]]
+body = "body-0.html"
+body_encoding = "identity"

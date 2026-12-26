@@ -1,0 +1,4 @@
+adapter = "matcom"
+input = "https://matcomgrader.com/problem/01/x/"
+selection = "problem"
+expect = {failure = "unsupported", reason = "url"}

@@ -872,3 +872,16 @@ fn mcpt_submit_urls_validate_exact_code_grammar() {
         assert_eq!(submit_url(&format!("mcpt:{native}"), None), None);
     }
 }
+
+#[test]
+fn matcom_submit_uses_only_the_validated_id() {
+    for id in ["1", "9999999"] {
+        assert_eq!(
+            submit_url(&format!("matcom:{id}"), None),
+            Some(format!("https://matcomgrader.com/submit/{id}/"))
+        );
+    }
+    for id in ["", "0", "01", "10000000", "1a"] {
+        assert_eq!(submit_url(&format!("matcom:{id}"), None), None);
+    }
+}

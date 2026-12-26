@@ -402,9 +402,9 @@ fn resolve(root: &Path, cwd: &Path, operand: &str) -> Result<Resolved, Error> {
     if operand.contains("://") {
         return sites::resolve(operand).map_err(|e| e.into_error());
     }
-    // A new Jutge reference defaults to English; an existing problem keeps
-    // its recorded translation through the normal metadata path below.
-    if operand.starts_with("jutge:")
+    // New Jutge and MatCom references use defaults; existing problems keep
+    // their recorded translation/slug through the metadata path below.
+    if (operand.starts_with("jutge:") || operand.starts_with("matcom:"))
         && matches!(
             selection::lookup(root, operand),
             Err(selection::SelectionError::NotFound { .. })
@@ -437,7 +437,9 @@ fn resolve(root: &Path, cwd: &Path, operand: &str) -> Result<Resolved, Error> {
         .and_then(Item::as_str);
     let stored_url = document.get(table).and_then(|t| t.get("url"));
     if stored_url.is_none() && table == "problem" {
-        if let Some(identity) = identity.filter(|id| id.starts_with("jutge:")) {
+        if let Some(identity) =
+            identity.filter(|id| id.starts_with("jutge:") || id.starts_with("matcom:"))
+        {
             return sites::resolve(identity).map_err(|e| e.into_error());
         }
     }
