@@ -1,7 +1,7 @@
 //! Algotester's English, single-page archive statements.
 use super::{
     Document,
-    adapter::{Marker, Problem, ProblemRef, classify, collapse, fail, hints, quantity, unique},
+    adapter::{Marker, Problem, ProblemRef, classify, collapse, fail, hints, quantity},
     api, canonical_sample,
     dom::Element,
 };

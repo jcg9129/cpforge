@@ -144,7 +144,6 @@ fn mapping_and_inverse_preserve_keys() {
         ("husc:sum1", "husc-sum1", ["husc", "sum1"]),
         (
             "laptrinhonline:sum1",
-            "mcpt:sum1",
             "laptrinhonline-sum1",
             ["laptrinhonline", "sum1"],
         ),
