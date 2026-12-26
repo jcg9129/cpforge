@@ -62,6 +62,7 @@ Also implemented:
   EOJ (`acm.ecnu.edu.cn/problem/<n>/`, token `ecnu`; synthetic HTML fixtures),
   Acepta el Reto (`aceptaelreto.com/problem/statement.php?id=<n>`, Spanish one-page HTML; synthetic fixtures),
   Timus (`acm.timus.ru` archive problems), POJ (`poj.org`, plain HTTP; synthetic fixtures),
+  HackerEarth (`www.hackerearth.com` practice problems; server-rendered HTML; synthetic fixtures),
   Algotester (`algotester.com` archive problems; English HTML and table samples; synthetic fixtures),
   acmp (`acmp.ru` numbered problems; strict Windows-1251 HTML and table samples),
   Baekjoon (`acmicpc.net/problem/<n>`, numbered problems and HTML samples),
@@ -131,6 +132,7 @@ No release date is set.
 - QOJ contests require login and remain unsupported; Universal Cup public
   dashboards use the shared contest selection path. UOJ contests and multi-file
   submissions remain future work.
+- HackerEarth challenge problems still require a contest context and report `no_parser`; practice problems support fetching and saved HTML.
 - More site adapters as parser fixtures allow (next: judges from the 2026-12-24
   reference survey with server-rendered statements).
 - oj.uz real-page fixtures (synthetic page metadata and attachment ZIP coverage is in place).

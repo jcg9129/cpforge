@@ -13,6 +13,7 @@ const SUPPORTED: &[(&str, &str)] = &[
     ("husc", "ordinary"),
     ("timus", "ordinary"),
     ("poj", "ordinary"),
+    ("hackerearth", "input-short-colon-inside"),
     ("algotester", "ordinary"),
     ("infoarena", "ordinary"),
     ("dotcpp", "ordinary"),

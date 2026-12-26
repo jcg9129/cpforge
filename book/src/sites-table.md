@@ -13,6 +13,7 @@ The linked site contract lists aliases and id rules.
 | `dmoj` | `https://dmoj.ca/problem/sum1` | No contest parser |
 | `timus` | `https://acm.timus.ru/problem.aspx?space=1&num=1000` | No contest parser |
 | `poj` | `http://poj.org/problem?id=1000` (fetched over plain HTTP) | No contest parser |
+| `hackerearth` | `https://www.hackerearth.com/problem/algorithm/synthetic-sum/` (practice only; challenge problems have no parser) | No contest parser |
 | `algotester` | `https://algotester.com/en/ArchiveProblem/DisplayWithFile/40500` (English archive page) | No contest parser |
 | `infoarena` | `https://infoarena.ro/problema/suma` | No contest parser |
 | `dotcpp` | `https://www.dotcpp.com/oj/problem1000.html` (C语言网) | No contest parser |
@@ -43,5 +44,5 @@ The linked site contract lists aliases and id rules.
 | `zerojudge` | `https://zerojudge.tw/ShowProblem?problemid=b321` | No contest parser |
 | `acmp` | `https://acmp.ru/index.asp?main=task&id_task=42` | No contest parser |
 
-Recognised identities without a page parser: `hackerrank`, `hackerearth`, `csacademy`, `hackercup`, `codejam`, `kickstart`, `hdu`, `vnoj`, `lightoj`, `uva`, `livearchive`.
-Codeforces EDU also has no page parser. These problem URLs can create approved placeholders.
+Recognised identities without a page parser: `hackerrank`, `csacademy`, `hackercup`, `codejam`, `kickstart`, `hdu`, `vnoj`, `lightoj`, `uva`, `livearchive`.
+Codeforces EDU and HackerEarth challenge problems also have no page parser. These problem URLs can create approved placeholders.

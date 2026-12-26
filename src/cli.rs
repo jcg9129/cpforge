@@ -413,12 +413,12 @@ pub enum ConfigCommand {
 #[derive(Debug, Args)]
 pub struct FetchArgs {
     /// Problem, contest or section URL of a supported judge, or an existing problem / contest reference.
-    /// Supported sites: atcoder, cses, codeforces, kattis, yukicoder, dmoj, timus, poj, algotester, ecnu, infoarena, dotcpp, aceptaelreto,
+    /// Supported sites: atcoder, cses, codeforces, kattis, yukicoder, dmoj, timus, poj, hackerearth (practice), algotester, ecnu, infoarena, dotcpp, aceptaelreto,
     /// laptrinhonline, husc, librarychecker, projecteuler, qoj, ucup, uoj, usaco, aoj, loj, luogu,
     /// szkopul, boj, spoj, eolymp, ojuz, tioj, ntucpc, nthu, nzoi, codechef, zerojudge, informatics.
-    /// Recognised without a parser: hackerrank, hackerearth, csacademy,
+    /// Recognised without a parser: hackerrank, csacademy,
     /// hackercup, codejam, kickstart, hdu, vnoj, acmp,
-    /// lightoj, uva, livearchive, and Codeforces EDU.
+    /// lightoj, uva, livearchive, HackerEarth challenges, and Codeforces EDU.
     #[arg(required_unless_present = "history")]
     pub reference: Option<String>,
     #[arg(hide = true, value_name = "EXTRA-TARGET")]
@@ -1248,6 +1248,10 @@ mod tests {
             ("https://coder.husc.edu.vn/problem/sum1", (false, false)),
             ("https://acm.timus.ru/problem.aspx?num=1000", (false, false)),
             ("http://www.poj.org/problem?id=1000", (false, false)),
+            (
+                "https://www.hackerearth.com/problem/algorithm/synthetic-sum/",
+                (false, false),
+            ),
             (
                 "https://algotester.com/uk/ArchiveProblem/DisplayWithEditor/40500",
                 (false, false),

@@ -179,7 +179,7 @@ native error, never treated as success.
   | `flat` | `problems/<key>/`, `contests/<key>/` | `problems/<key>/`, `contests/<key>/` |
   | `site` | `problems/local/<name>/`, `contests/local/<name>/` | `problems/<site>/<native>/`, `contests/<site>/<native>/` |
 
-  `<site>` is the exact known site token (`atcoder`, `cses`, `codeforces`, `kattis`, `yukicoder`, `dmoj`, `timus`, `poj`, `algotester`, `ecnu`, `infoarena`, `dotcpp`, `aceptaelreto`, `laptrinhonline`, `husc`, `librarychecker`, `projecteuler`, `qoj`, `ucup`, `uoj`, `usaco`, `aoj`, `loj`, `luogu`, `szkopul`, `boj`, `spoj`, `eolymp`, `ojuz`, `ntucpc`, `nthu`, `nzoi`, …); `local`
+  `<site>` is the exact known site token (`atcoder`, `cses`, `codeforces`, `kattis`, `yukicoder`, `dmoj`, `timus`, `poj`, `hackerearth`, `algotester`, `ecnu`, `infoarena`, `dotcpp`, `aceptaelreto`, `laptrinhonline`, `husc`, `librarychecker`, `projecteuler`, `qoj`, `ucup`, `uoj`, `usaco`, `aoj`, `loj`, `luogu`, `szkopul`, `boj`, `spoj`, `eolymp`, `ojuz`, `ntucpc`, `nthu`, `nzoi`, …); `local`
   is reserved as a group folder name. The inverse mapping validates the
   site's native grammar. CSES problem native ids match
   `[1-9][0-9]{0,6}(-[a-z][a-z0-9]{0,3})?`: numeric problemset ids or
@@ -298,6 +298,13 @@ native error, never treated as success.
   `informatics-1`, site location `problems/informatics/1` and flat location
   `problems/informatics-1`. No contest identity or bulk selection (sites §8.43).
 
+  HackerEarth natives retain one or two `[a-z0-9][a-z0-9-]{0,51}` parts.
+  A practice slug has key `hackerearth-<slug>`, site path
+  `problems/hackerearth/<slug>` and flat path `problems/hackerearth-<slug>`;
+  it supports fetching (sites §8.44). Two-part `<contest>.<slug>` challenge
+  natives retain the same layouts and `unsupported{no_parser}`. No contest
+  identity or bulk selection; k (`algorithm`/`approximate`) remains in the URL.
+
   Recognised sites without parsers (sites §8.26) have these additional
   problem native grammars; no contest identities are defined for them:
 
@@ -305,7 +312,7 @@ native error, never treated as success.
   |---|---|
   | `codechef` | `[A-Z0-9_]{1,30}` |
   | `hackerrank` | one or two `[a-z0-9][a-z0-9-]{0,52}` parts |
-  | `hackerearth` | one or two `[a-z0-9][a-z0-9-]{0,51}` parts |
+  | `hackerearth` (challenge only) | two `[a-z0-9][a-z0-9-]{0,51}` parts |
   | `csacademy` | two `[A-Za-z0-9][A-Za-z0-9_-]{0,40}` parts |
   | `hackercup` | `20[0-9]{2}\.[a-z0-9][a-z0-9-]{0,30}\.[a-z][a-z0-9]{0,3}` |
   | `codejam`, `kickstart` | `[0-9a-f]{16}\.[0-9a-f]{16}` |

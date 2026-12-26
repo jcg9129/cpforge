@@ -11,7 +11,6 @@ pub(crate) fn no_parser(identity: &RemoteIdentity) -> bool {
     matches!(
         identity.site().as_str(),
         "hackerrank"
-            | "hackerearth"
             | "csacademy"
             | "hackercup"
             | "codejam"
@@ -21,7 +20,8 @@ pub(crate) fn no_parser(identity: &RemoteIdentity) -> bool {
             | "lightoj"
             | "uva"
             | "livearchive"
-    ) || (identity.site().as_str() == "codeforces" && identity.native().starts_with("edu"))
+    ) || (identity.site().as_str() == "hackerearth" && identity.native().contains('.'))
+        || (identity.site().as_str() == "codeforces" && identity.native().starts_with("edu"))
 }
 
 fn problem(site: &str, native: &str, url: String) -> Result<Resolved, Failure> {
@@ -344,24 +344,26 @@ mod tests {
         assert!(p.contest.is_none());
         assert_eq!(
             no_parser(&p.identity),
-            !matches!(
-                p.identity.site().as_str(),
-                "tioj"
-                    | "ntucpc"
-                    | "nthu"
-                    | "nzoi"
-                    | "codechef"
-                    | "zerojudge"
-                    | "informatics"
-                    | "acmp"
-                    | "poj"
-                    | "infoarena"
-                    | "dotcpp"
-                    | "ecnu"
-                    | "aceptaelreto"
-                    | "husc"
-                    | "algotester"
-            )
+            (p.identity.site().as_str() == "hackerearth" && p.identity.native().contains('.'))
+                || !matches!(
+                    p.identity.site().as_str(),
+                    "tioj"
+                        | "ntucpc"
+                        | "nthu"
+                        | "nzoi"
+                        | "codechef"
+                        | "zerojudge"
+                        | "informatics"
+                        | "acmp"
+                        | "poj"
+                        | "hackerearth"
+                        | "infoarena"
+                        | "dotcpp"
+                        | "ecnu"
+                        | "aceptaelreto"
+                        | "husc"
+                        | "algotester"
+                )
         );
     }
     fn refused(input: &str, reason: &str) {
@@ -1149,24 +1151,26 @@ mod tests {
                 let id = RemoteIdentity::parse(&format!("{site}:{native}")).unwrap();
                 assert_eq!(
                     no_parser(&id),
-                    !matches!(
-                        site,
-                        "tioj"
-                            | "ntucpc"
-                            | "nthu"
-                            | "nzoi"
-                            | "codechef"
-                            | "zerojudge"
-                            | "informatics"
-                            | "acmp"
-                            | "poj"
-                            | "infoarena"
-                            | "dotcpp"
-                            | "ecnu"
-                            | "aceptaelreto"
-                            | "laptrinhonline"
-                            | "husc"
-                    )
+                    (site == "hackerearth" && id.native().contains('.'))
+                        || !matches!(
+                            site,
+                            "tioj"
+                                | "ntucpc"
+                                | "nthu"
+                                | "nzoi"
+                                | "codechef"
+                                | "zerojudge"
+                                | "informatics"
+                                | "acmp"
+                                | "poj"
+                                | "hackerearth"
+                                | "infoarena"
+                                | "dotcpp"
+                                | "ecnu"
+                                | "aceptaelreto"
+                                | "laptrinhonline"
+                                | "husc"
+                        )
                 );
                 let inverse =
                     crate::workspace::layout::key_identity(id.directory().as_str()).unwrap();

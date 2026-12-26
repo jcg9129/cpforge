@@ -30,7 +30,7 @@ class Problem:
         # checker + two raw assets per pair. The dispatcher also enforces
         # the remaining global ceiling if live metadata or retries add work.
         return {"librarychecker": 3 + 2 * 2, "qoj": 3, "uoj": 3,
-                "ucup": 3, "aoj": 2, "szkopul": 2, "eolymp": 3, "ojuz": 2}.get(self.adapter, 1)
+                "ucup": 3, "aoj": 2, "szkopul": 2, "eolymp": 3, "ojuz": 2, "hackerearth": 2}.get(self.adapter, 1)
 
     @property
     def wire_hosts(self):
@@ -70,7 +70,7 @@ class Problem:
 # oj.uz APIO 2014 Palindrome (PDF metadata, optional sample ZIP),
 # NTHUOJ 15115, NTUCPC 1001, TIOJ 1001, NZOI Training 1040, CodeChef FLOW001 (PRACTICE API), and ZeroJudge a001 (JSON API).
 # Algotester 40500 (English archive page), Informatics 1 (public JSON API).
-# Rotate over three UTC ISO weeks (forty wire hosts).
+# Rotate over three UTC ISO weeks (forty-one wire hosts).
 # Three groups keep every reservation within the 24-request ceiling.
 PROBLEMS = (
     Problem("atcoder:abc086_a", "https://atcoder.jp/contests/abc086/tasks/abc086_a", "atcoder.jp"),
@@ -84,6 +84,7 @@ PROBLEMS = (
     Problem("dotcpp:1000", "https://www.dotcpp.com/oj/problem1000.html", "www.dotcpp.com"),
     Problem("infoarena:adunare", "https://infoarena.ro/problema/adunare", "infoarena.ro"),
     Problem("algotester:40500", "https://algotester.com/en/ArchiveProblem/DisplayWithFile/40500", "algotester.com"),
+    Problem("hackerearth:toggle-string", "https://www.hackerearth.com/problem/algorithm/toggle-string/", "www.hackerearth.com"),
     Problem("poj:1000", "http://poj.org/problem?id=1000", "poj.org"),
     Problem("nzoi:1040", "https://train.nzoi.org.nz/problems/1040", "train.nzoi.org.nz"),
     Problem("timus:1000", "https://acm.timus.ru/problem.aspx?space=1&num=1000", "acm.timus.ru"),

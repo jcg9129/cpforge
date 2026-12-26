@@ -547,7 +547,7 @@ fn ojuz_submit_preserves_validated_case_sensitive_identity() {
 fn recognised_sites_and_edu_have_no_submit_url() {
     for identity in [
         "hackerrank:a",
-        "hackerearth:a",
+        "hackerearth:c.a",
         "csacademy:archive.a",
         "hackercup:2025.round-1.a",
         "codejam:0000000000000000.0000000000000000",
@@ -753,4 +753,32 @@ fn algotester_submit_url_is_the_canonical_problem_page() {
     for native in ["", "0", "01", "10000000", "1a"] {
         assert_eq!(submit_url(&format!("algotester:{native}"), None), None);
     }
+}
+
+#[test]
+fn hackerearth_submit_displays_the_validated_canonical_url() {
+    for k in ["algorithm", "approximate"] {
+        let url = format!("https://www.hackerearth.com/problem/{k}/a/");
+        assert_eq!(submit_url("hackerearth:a", Some(&url)), Some(url));
+        let practice =
+            format!("https://hackerearth.com/practice/category/topic/practice-problems/{k}/a/");
+        assert_eq!(
+            submit_url("hackerearth:a", Some(&practice)),
+            Some(format!("https://www.hackerearth.com/problem/{k}/a/"))
+        );
+    }
+    for url in [
+        None,
+        Some("https://other.host/problem/algorithm/a/"),
+        Some("https://www.hackerearth.com/problem/algorithm/b/"),
+    ] {
+        assert_eq!(submit_url("hackerearth:a", url), None);
+    }
+    assert_eq!(
+        submit_url(
+            "hackerearth:c.a",
+            Some("https://www.hackerearth.com/challenges/competitive/c/algorithm/a/")
+        ),
+        None
+    );
 }

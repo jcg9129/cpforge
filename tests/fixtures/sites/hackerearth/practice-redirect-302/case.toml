@@ -1,0 +1,12 @@
+adapter = "hackerearth"
+input = "https://www.hackerearth.com/problem/algorithm/synthetic-sum/"
+selection = "problem"
+expect = {failure = "not_found", reason = ""}
+
+[[exchange]]
+url = "https://www.hackerearth.com/problem/algorithm/synthetic-sum/"
+conditional = false
+status = 302
+headers = [["Content-Type", "text/html; charset=utf-8"], ["Location", "/practice/"]]
+body = "body-0.html"
+body_encoding = "identity"
