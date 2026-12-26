@@ -1,0 +1,12 @@
+adapter = "algotester"
+input = "https://algotester.com/en/ArchiveProblem/DisplayWithFile/40500"
+selection = "problem"
+expect = {identity = "algotester:40500", url = "https://algotester.com/en/ArchiveProblem/DisplayWithFile/40500", kind = "batch", limits = {time_ms = 2000, memory_bytes = 268435456}, availability = {title = true, kind = true, time_ms = true, memory_bytes = true}, warnings = ["multiple_answers_hint"], samples = [{input = "2\n3 5\n", answer = "8\n"}, {input = "3\n2 4 9\n", answer = "15\n"}], title = "Lantern totals"}
+
+[[exchange]]
+url = "https://algotester.com/en/ArchiveProblem/DisplayWithFile/40500"
+conditional = false
+status = 200
+headers = [["Content-Type", "text/html; charset=utf-8"]]
+body = "body-0.html"
+body_encoding = "identity"

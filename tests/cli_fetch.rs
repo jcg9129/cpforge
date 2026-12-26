@@ -2943,3 +2943,60 @@ fn poj_statement_fetch_uses_cache_status_fsck_and_both_layouts() {
         }
     }
 }
+
+#[test]
+fn algotester_statement_fetch_uses_cache_status_fsck_and_both_layouts() {
+    let html = fs::read_to_string(
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests")
+            .join("fixtures")
+            .join("sites")
+            .join("algotester")
+            .join("ordinary")
+            .join("body-0.html"),
+    )
+    .unwrap();
+    // HTTP input is upgraded before the one canonical HTTPS request.
+    let input = "http://algotester.com/uk/ArchiveProblem/DisplayWithEditor/40500/";
+    let url = "https://algotester.com/en/ArchiveProblem/DisplayWithFile/40500";
+    for layout in ["flat", "site"] {
+        let f = Fixture::new();
+        f.write(
+            ".cpforge/layout.toml",
+            format!("schema=1\nlayout='{layout}'\n"),
+        );
+        f.replay(&[exchange(url, 200, &html)]);
+        let fetched = f.json(&["fetch", input, "--json"], 0);
+        assert_eq!(fetched["selection"]["identity"], "algotester:40500");
+        assert_eq!(fetched["network"]["wire_requests"], 1);
+        assert_eq!(fetched["problems"][0]["outcome"], "committed");
+        let problem = if layout == "flat" {
+            "problems/algotester-40500"
+        } else {
+            "problems/algotester/40500"
+        };
+        let tests = f.path(problem).join("tests");
+        assert_eq!(fs::read(tests.join("sample-1.in")).unwrap(), b"2\n3 5\n");
+        assert_eq!(fs::read(tests.join("sample-1.ans")).unwrap(), b"8\n");
+        assert_eq!(fs::read(tests.join("sample-2.in")).unwrap(), b"3\n2 4 9\n");
+        assert_eq!(fs::read(tests.join("sample-2.ans")).unwrap(), b"15\n");
+        let metadata = fs::read_to_string(f.path(problem).join("problem.toml")).unwrap();
+        assert!(metadata.contains("time_ms = 2000"));
+        let status = f.json(&["status", "algotester-40500", "--json"], 0);
+        assert_eq!(status["problems"][0]["problem"], "algotester:40500");
+        f.run(&["fsck"], 0);
+        f.replay(&[]);
+        let cached = f.json(&["fetch", "algotester-40500", "--offline", "--json"], 0);
+        assert_eq!(cached["network"]["wire_requests"], 0);
+        assert_eq!(cached["problems"][0]["outcome"], "unchanged");
+        let other = if layout == "flat" { "site" } else { "flat" };
+        f.run(&["layout", other, "--apply"], 0);
+        let cached = f.json(&["fetch", "algotester:40500", "--offline", "--json"], 0);
+        assert_eq!(cached["network"]["wire_requests"], 0);
+        assert_eq!(cached["problems"][0]["outcome"], "unchanged");
+        f.run(&["fsck"], 0);
+        if other == "flat" {
+            assert!(!f.path("problems").join("algotester").exists());
+        }
+    }
+}

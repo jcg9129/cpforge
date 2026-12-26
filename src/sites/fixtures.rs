@@ -408,6 +408,7 @@ async fn case(path: &Path, scratch: &Path) {
             "dmoj" => Host::Dmoj,
             "timus" => Host::Timus,
             "poj" => Host::Poj,
+            "algotester" => Host::Algotester,
             "infoarena" => Host::Infoarena,
             "dotcpp" => Host::Dotcpp,
             "ecnu" => Host::Ecnu,
@@ -556,6 +557,7 @@ fn sites_private() {
         "dmoj",
         "timus",
         "poj",
+        "algotester",
         "infoarena",
         "dotcpp",
         "ecnu",
@@ -657,6 +659,7 @@ async fn synthetic_replay_cases() {
         "dmoj",
         "timus",
         "poj",
+        "algotester",
         "infoarena",
         "dotcpp",
         "ecnu",
@@ -718,6 +721,7 @@ fn private_harness_with_synthetic_cases() {
         ("dmoj", "ordinary"),
         ("timus", "ordinary"),
         ("poj", "ordinary"),
+        ("algotester", "ordinary"),
         ("infoarena", "ordinary"),
         ("dotcpp", "ordinary"),
         ("ecnu", "ordinary"),
@@ -791,7 +795,7 @@ fn private_harness_with_synthetic_cases() {
         "synthetic private corpus failed: {}",
         String::from_utf8_lossy(&success.stderr)
     );
-    assert_eq!(fs::read_to_string(&count).unwrap(), "executed = 35\n");
+    assert_eq!(fs::read_to_string(&count).unwrap(), "executed = 36\n");
 
     // An invalid TOML diagnostic normally contains its source. The private
     // process must suppress it and leave no stale success count behind.

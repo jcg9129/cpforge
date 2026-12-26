@@ -1,0 +1,4 @@
+adapter = "algotester"
+input = "https://algotester.com/uk/ContestProblem/456"
+selection = "problem"
+expect = {failure = "unsupported", reason = "contest_no_parser"}
