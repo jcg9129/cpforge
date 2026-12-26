@@ -27,6 +27,7 @@ mod aoj;
 mod boj;
 mod c34;
 mod connections;
+mod dotcpp;
 mod ecnu;
 mod eolymp;
 mod infoarena;
@@ -407,6 +408,11 @@ fn replay_first_fetch_and_offline_refetch() {
                 ("ecnu", "leading-newline"),
                 ("ecnu", "bad-time"),
                 ("ecnu", "bad-memory"),
+                ("dotcpp", "ordinary"),
+                ("dotcpp", "two-pairs"),
+                ("dotcpp", "placeholder"),
+                ("dotcpp", "no-samples"),
+                ("dotcpp", "malformed-limits"),
                 ("infoarena", "ordinary"),
                 ("infoarena", "stdio"),
                 ("infoarena", "input-file-only"),

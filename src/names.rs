@@ -342,6 +342,7 @@ pub(crate) const SITES: &[&str] = &[
     "timus",
     "poj",
     "infoarena",
+    "dotcpp",
     "ecnu",
     "aceptaelreto",
     "laptrinhonline",
@@ -545,7 +546,7 @@ impl RemoteIdentity {
             }),
             "codejam" => ("[0-9a-f]{16}.[0-9a-f]{16}", google_native(native)),
             "kickstart" => ("[0-9a-f]{16}.[0-9a-f]{16}", google_native(native)),
-            "hdu" => (
+            "hdu" | "dotcpp" => (
                 "[1-9][0-9]{3,5}",
                 (4..=6).contains(&native.len()) && cses_contest_native(native),
             ),

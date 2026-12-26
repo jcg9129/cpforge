@@ -357,6 +357,7 @@ mod tests {
                     | "acmp"
                     | "poj"
                     | "infoarena"
+                    | "dotcpp"
                     | "ecnu"
                     | "aceptaelreto"
             )
@@ -507,6 +508,12 @@ mod tests {
                 "/pub/problems/v001/00/st/statements/Spanish/index.html",
                 "aceptaelreto:100",
                 "https://aceptaelreto.com/problem/statement.php?id=100",
+            ),
+            (
+                &["www.dotcpp.com", "dotcpp.com"],
+                "/oj/problem1000.html",
+                "dotcpp:1000",
+                "https://www.dotcpp.com/oj/problem1000.html",
             ),
             (
                 &["infoarena.ro", "www.infoarena.ro"],
@@ -720,6 +727,8 @@ mod tests {
             "https://aceptaelreto.com/problem/categories.php?cat=1",
             "https://acm.ecnu.edu.cn/contest/1/",
             "https://acm.ecnu.edu.cn/contest/1/problem/A/",
+            "https://www.dotcpp.com/contest/42",
+            "https://www.dotcpp.com/oj/contest42.html",
             "https://infoarena.ro/concursuri",
             "https://infoarena.ro/runda/olimpiada",
             "https://poj.org/showcontest?contest_id=1",
@@ -779,6 +788,9 @@ mod tests {
             "https://acm.ecnu.edu.cn/problem/01/",
             "https://acm.ecnu.edu.cn/problem/1000000/",
             "https://www.acm.ecnu.edu.cn/problem/1/",
+            "https://www.dotcpp.com/oj/status.html",
+            "https://www.dotcpp.com/oj/problem0999.html",
+            "https://www.dotcpp.com/oj/problem1000.html/",
             "https://infoarena.ro/arhiva",
             "https://infoarena.ro/problema/_suma",
             "https://infoarena.ro/problema/Suma",
@@ -990,6 +1002,12 @@ mod tests {
                 vec!["99".into(), "1000000".into(), "0100".into(), "0".into()],
             ),
             (
+                "dotcpp",
+                "1000".into(),
+                "999999".into(),
+                vec!["999".into(), "1000000".into(), "01000".into(), "0".into()],
+            ),
+            (
                 "infoarena",
                 "0".into(),
                 "z".repeat(54),
@@ -1096,6 +1114,7 @@ mod tests {
                             | "acmp"
                             | "poj"
                             | "infoarena"
+                            | "dotcpp"
                             | "ecnu"
                             | "aceptaelreto"
                             | "laptrinhonline"

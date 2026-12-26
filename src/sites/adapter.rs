@@ -1,8 +1,8 @@
 //! Adapter results and the shared cached-dispatcher entry points.
 use super::{
-    Document, ParseFailure, aceptaelreto, atcoder, boj, codeforces, cses, dmoj, dom::Element, ecnu,
-    infoarena, kattis, luogu, nzoi, poj, projecteuler, qoj, spoj, szkopul, timus, ucup, uoj, usaco,
-    yukicoder,
+    Document, ParseFailure, aceptaelreto, atcoder, boj, codeforces, cses, dmoj, dom::Element,
+    dotcpp, ecnu, infoarena, kattis, luogu, nzoi, poj, projecteuler, qoj, spoj, szkopul, timus,
+    ucup, uoj, usaco, yukicoder,
 };
 /// Every parsed page supplies `io`: a missing side denotes standard I/O.
 /// The optional description is absent only when no page is available.
@@ -71,6 +71,9 @@ pub fn resolve(input: &str) -> Result<Resolved, Failure> {
     }
     if url.host_str() == Some("acm.ecnu.edu.cn") {
         return ecnu::resolve(&url);
+    }
+    if matches!(url.host_str(), Some("dotcpp.com" | "www.dotcpp.com")) {
+        return dotcpp::resolve(&url);
     }
     if matches!(url.host_str(), Some("infoarena.ro" | "www.infoarena.ro")) {
         return infoarena::resolve(&url);
@@ -442,6 +445,7 @@ impl Page<'_> {
             Self::Problem(p) if p.identity.site().as_str() == "timus" => Host::Timus,
             Self::Problem(p) if p.identity.site().as_str() == "poj" => Host::Poj,
             Self::Problem(p) if p.identity.site().as_str() == "infoarena" => Host::Infoarena,
+            Self::Problem(p) if p.identity.site().as_str() == "dotcpp" => Host::Dotcpp,
             Self::Problem(p) if p.identity.site().as_str() == "ecnu" => Host::Ecnu,
             Self::Problem(p) if p.identity.site().as_str() == "aceptaelreto" => Host::Aceptaelreto,
             Self::Problem(p) if p.identity.site().as_str() == "acmp" => Host::Acmp,
@@ -492,6 +496,9 @@ impl Page<'_> {
             return yukicoder::recognize(doc, number);
         }
         if let Self::Problem(p) = self {
+            if self.host() == Host::Dotcpp {
+                return dotcpp::recognize(doc, p);
+            }
             if self.host() == Host::Nthu {
                 return super::nthu::recognize(doc, p.identity.native());
             }
@@ -605,6 +612,8 @@ impl Policy for Page<'_> {
             super::nthu::markers::LOGIN_PATH
         } else if self.host() == Host::Ecnu {
             "/login/"
+        } else if self.host() == Host::Dotcpp {
+            dotcpp::markers::LOGIN_PATH
         } else if self.host() == Host::Infoarena {
             infoarena::markers::LOGIN_PATH
         } else if self.host() == Host::Nzoi {
@@ -628,6 +637,9 @@ impl Policy for Page<'_> {
             codeforces::redirect(self, target)?;
         } else if target.path().starts_with(login_path) {
             return Err(fail("auth_required", ""));
+        }
+        if self.host() == Host::Dotcpp && target.query().is_some() {
+            return Err(fail("unrecognized", "redirect"));
         }
         let resolved = resolve(target.as_str());
         let same = match (self, resolved) {
@@ -705,8 +717,10 @@ pub fn supports_from_html(reference: &ProblemRef) -> Result<(), Failure> {
     }
     match reference.identity.site().as_str() {
         "atcoder" | "cses" | "codeforces" | "kattis" | "yukicoder" | "dmoj" | "laptrinhonline"
-        | "timus" | "poj" | "ecnu" | "infoarena" | "aceptaelreto" | "projecteuler" | "usaco"
-        | "luogu" | "boj" | "spoj" | "tioj" | "ntucpc" | "nthu" | "acmp" | "nzoi" => Ok(()),
+        | "timus" | "poj" | "ecnu" | "dotcpp" | "infoarena" | "aceptaelreto" | "projecteuler"
+        | "usaco" | "luogu" | "boj" | "spoj" | "tioj" | "ntucpc" | "nthu" | "acmp" | "nzoi" => {
+            Ok(())
+        }
         _ => Err(fail("unsupported", "from_html")),
     }
 }
@@ -820,6 +834,8 @@ pub async fn fetch_problem(
         aceptaelreto::parse(&doc, reference)?
     } else if reference.identity.site().as_str() == "ecnu" {
         ecnu::parse(&doc, reference)?
+    } else if reference.identity.site().as_str() == "dotcpp" {
+        dotcpp::parse(&doc, reference)?
     } else if reference.identity.site().as_str() == "infoarena" {
         infoarena::parse(&doc, reference)?
     } else if reference.identity.site().as_str() == "nthu" {

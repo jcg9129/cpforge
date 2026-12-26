@@ -102,6 +102,7 @@ fn mapping_and_inverse_preserve_keys() {
         ("uoj:9999999", "uoj-9999999", ["uoj", "9999999"]),
         ("loj:9999999", "loj-9999999", ["loj", "9999999"]),
         ("infoarena:suma", "infoarena-suma", ["infoarena", "suma"]),
+        ("dotcpp:1000", "dotcpp-1000", ["dotcpp", "1000"]),
         ("ecnu:1", "ecnu-1", ["ecnu", "1"]),
         (
             "aceptaelreto:100",

@@ -28,6 +28,7 @@ pub enum Host {
     Timus,
     Poj,
     Infoarena,
+    Dotcpp,
     Ecnu,
     Aceptaelreto,
     Laptrinhonline,
@@ -73,6 +74,7 @@ impl Host {
             Self::Dmoj => "dmoj.ca",
             Self::Poj => "poj.org",
             Self::Infoarena => "infoarena.ro",
+            Self::Dotcpp => "www.dotcpp.com",
             Self::Ecnu => "acm.ecnu.edu.cn",
             Self::Aceptaelreto => "aceptaelreto.com",
             Self::Laptrinhonline => "laptrinhonline.club",
@@ -133,6 +135,7 @@ impl Host {
             | Self::Acmp
             | Self::Aceptaelreto
             | Self::Ecnu
+            | Self::Dotcpp
             | Self::Infoarena
             | Self::Poj
             | Self::Laptrinhonline

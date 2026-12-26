@@ -706,3 +706,15 @@ fn nthu_submit_is_display_only_and_validates_sparse_numbers() {
         assert!(submit_url(&format!("nthu:{number}"), None).is_none());
     }
 }
+
+#[test]
+fn dotcpp_has_no_established_submit_form() {
+    assert!(submit_url("dotcpp:1000", None).is_none());
+    assert!(
+        submit_url(
+            "dotcpp:1000",
+            Some("https://www.dotcpp.com/oj/problem1000.html")
+        )
+        .is_none()
+    );
+}

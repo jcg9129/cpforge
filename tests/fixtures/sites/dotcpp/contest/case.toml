@@ -1,0 +1,4 @@
+adapter = "dotcpp"
+input = "https://www.dotcpp.com/contest/42"
+selection = "problem"
+expect = {failure = "unsupported", reason = "contest_no_parser"}

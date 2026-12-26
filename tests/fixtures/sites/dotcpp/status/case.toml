@@ -1,0 +1,4 @@
+adapter = "dotcpp"
+input = "https://www.dotcpp.com/oj/status.html"
+selection = "problem"
+expect = {failure = "unsupported", reason = "url"}

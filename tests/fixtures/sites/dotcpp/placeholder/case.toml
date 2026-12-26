@@ -1,0 +1,12 @@
+adapter = "dotcpp"
+input = "https://www.dotcpp.com/oj/problem1000.html"
+selection = "problem"
+expect = {identity = "dotcpp:1000", url = "https://www.dotcpp.com/oj/problem1000.html", kind = "batch", limits = {time_ms = 1250, memory_bytes = 134217728}, availability = {title = true, kind = true, time_ms = true, memory_bytes = true}, warnings = [], samples = [{input = "无\n", answer = "42\n"}], title = "合计"}
+
+[[exchange]]
+url = "https://www.dotcpp.com/oj/problem1000.html"
+conditional = false
+status = 200
+headers = [["Content-Type", "text/html; charset=utf-8"]]
+body = "body-0.html"
+body_encoding = "identity"

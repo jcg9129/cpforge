@@ -790,6 +790,7 @@ Informative; cpf never requests it.
 | `cses:<n>` | `https://cses.fi/problemset/submit/<n>/` |
 | `aceptaelreto:<n>` (validated native, sites §8.37) | `https://aceptaelreto.com/problem/send.php?id=<n>` |
 | `ecnu:<n>` (validated native, sites §8.38) | `https://acm.ecnu.edu.cn/problem/<n>/submit/` |
+| `dotcpp:<n>` (sites §8.40) | unavailable: no established submit form |
 | `infoarena:<slug>` (validated native, sites §8.36) | `https://infoarena.ro/problema/<slug>` (form on problem page) |
 | `local:…`, or an AtCoder `url` not in canonical form | none (`null`) |
 

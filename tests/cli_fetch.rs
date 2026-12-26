@@ -10,6 +10,8 @@ mod aoj;
 mod boj;
 #[path = "cli_fetch/codechef.rs"]
 mod codechef;
+#[path = "cli_fetch/dotcpp.rs"]
+mod dotcpp;
 #[path = "cli_fetch/ecnu.rs"]
 mod ecnu;
 #[path = "cli_fetch/eolymp.rs"]
