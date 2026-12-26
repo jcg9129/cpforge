@@ -64,6 +64,7 @@ Early development. The following commands are implemented:
   USACO (`usaco.org` contest problems, including file I/O),
   NTHU OJ (`acm.cs.nthu.edu.tw/problem/<n>/`, token `nthu`; one-page HTML, case-limit maxima and textarea samples),
   TIOJ (HTML limits and numbered sample panels),
+  NTUCPC (`oj.ntucpc.org` problems through the TIOJ parser and labelled contest task lists),
   Toph (`toph.co/p/<slug>`, KaTeX statements and labelled contest lists; synthetic edge fixtures, real pages private),
   MatCom Online Grader (`matcomgrader.com` problems and labelled contest lists; synthetic edge fixtures, real pages private; excluded from unattended live smoke),
   NZOI Training (`train.nzoi.org.nz/problems/<n>`, header limits and highlighted sample lists; synthetic fixtures),

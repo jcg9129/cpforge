@@ -128,8 +128,12 @@ uses no HTTP cache, permit or cooldown. Supply one problem and one page.
 A saved challenge or login page still fails. Browser saving can change
 markup; `unrecognized` means required structure is missing.
 
-Saved pages work for KOI Study, AtCoder, CSES, Codeforces public/gym, Kattis, yukicoder,
-DMOJ, laptrinhonline.club, MCPT, HUSC, Timus, POJ, Dotcpp, infoarena, EOJ, Acepta el Reto, acmp, Project Euler, USACO, Luogu, Quera, Baekjoon, SPOJ, TIOJ, NTUCPC, NTHU OJ and NZOI Training.
+Saved pages work for Acepta el Reto, acmp, Algotester, AtCoder, Baekjoon,
+Codeforces public/gym, CSES, DMOJ, Dotcpp, EOJ, HackerEarth practice problems,
+HackerRank practice challenges, HUSC, infoarena, Jutge, Kattis, KOI Study,
+laptrinhonline.club, Luogu, MatCom Grader, MCPT, NTHU OJ, NTUCPC, NZOI
+Training, POJ, Project Euler, Quera, SPOJ, Timus, TIOJ, Toph, USACO and
+yukicoder.
 Other adapters refuse `--from-html`.
 
 Next, [test the samples](testing.md). The
