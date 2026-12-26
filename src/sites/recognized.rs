@@ -1290,6 +1290,7 @@ mod tests {
                                 | "codechef"
                                 | "zerojudge"
                                 | "informatics"
+                                | "algotester"
                                 | "acmp"
                                 | "poj"
                                 | "hackerrank"

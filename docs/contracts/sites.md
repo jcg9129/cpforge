@@ -3185,7 +3185,9 @@ the DMOJ and laptrinhonline parsers and their behaviour are unchanged.
   `this is an interactive problem` selects interactive, skips sample parsing
   and adds `interactive_samples_skipped`. Standard I/O, no checker/attachment.
 - **Samples (SI-48.06):** after the statement, find the heading with exact
-  collapsed text `Examples` or `Example`. Following `pre` elements whose
+  collapsed text `Examples` or `Example`; a heading is `h1`–`h6` or a `div`
+  without element children whose class list contains `font-semibold` (real
+  pages use such a `div`). Following `pre` elements whose
   class list contains `whitespace-pre-wrap` each require a preceding exact
   `Input` or `Output` label; pair in document order, input then output.
   Use §7 bytes (entities decoded, CRLF/CR → LF, final LF where needed).

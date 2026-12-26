@@ -54,10 +54,13 @@ fn inside(mut e: Element<'_>, ancestor: Element<'_>) -> bool {
     false
 }
 
+/// A section heading: h1–h6, or (as on real pages, e.g. `Examples`) a leaf
+/// `div` whose class list contains `font-semibold`.
 fn heading(e: Element<'_>) -> bool {
     ["h1", "h2", "h3", "h4", "h5", "h6"]
         .iter()
         .any(|tag| e.is_tag(tag))
+        || (e.is_tag("div") && e.has_class("font-semibold") && e.children().next().is_none())
 }
 
 pub(crate) fn parse(
