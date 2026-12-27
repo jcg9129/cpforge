@@ -30,9 +30,12 @@ def unique(pairs):
     return value
 
 
+def schema_version(kind):
+    return 4 if kind == "fetch" else 3 if kind in ["status", "ls"] else 2 if kind in ["job_report", "search"] else 1
+
+
 def document(kind, **fields):
-    version = 4 if kind == "fetch" else 2 if kind in ["job_report", "status", "ls"] else 1
-    return dict(schema=version, document=kind, platform="unix", **fields)
+    return dict(schema=schema_version(kind), document=kind, platform="unix", **fields)
 
 
 def summary(text):

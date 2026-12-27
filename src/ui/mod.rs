@@ -4,7 +4,6 @@ mod action_tests;
 pub(crate) mod actions;
 #[cfg(test)]
 mod binding_tests;
-use crate::config::key_actions as action_config;
 mod bindings;
 mod compare;
 pub(crate) mod contests;

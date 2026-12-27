@@ -233,7 +233,12 @@ x = "filter"
     ] {
         let (keys, diagnostics) = configured(text, platform);
         assert!(diagnostics.is_empty(), "{diagnostics:?}");
-        assert_eq!(keys.bindings[0].target, expected);
+        let binding = keys
+            .bindings
+            .iter()
+            .find(|binding| binding.scope == "workspace" && binding.keys == ["x"])
+            .unwrap();
+        assert_eq!(binding.target, expected);
     }
     let user = layer(
         "[ui.keys.workspace]\nx={command='check'}",

@@ -9,6 +9,7 @@ import hashlib
 import re
 import unicodedata
 from pathlib import Path
+from schema_oracle import schema_version
 
 ROOT = Path(__file__).parent
 TOKEN = "x" * 32
@@ -818,7 +819,7 @@ def validate_placeholder_schema(value):
     if not isinstance(value, dict) or value.get("document") not in ["fetch", "status", "ls"]:
         return
     version = value["schema"]
-    assert version in [1, 2] or version in [3, 4] and value["document"] == "fetch"
+    assert version in ([1, 2, 3, 4] if value["document"] == "fetch" else [1, 2, 3])
     for p in value["problems"]:
         if value["document"] == "fetch" and "io" in p:
             assert version >= 4 and p["outcome"] in ["committed", "unchanged"] and p["placeholder"] is None
@@ -844,7 +845,7 @@ def validate_placeholder_schema(value):
         else:
             tokens = ["created", "existing", "declined", "not_requested", "failed"] if key == "placeholder" else ["fetched", "not_fetched", "unknown"]
             assert key in row and (row[key] in tokens or row[key] is None and key != "state")
-        if version == 2 and value["document"] == "ls":
+        if version >= 2 and value["document"] == "ls":
             assert (p["fetch"] is None) == (p["problem"].startswith("local:") or p["origin"] == "snapshot")
         for note in p.get("warnings", []) + p.get("findings", []):
             if note.get("kind") in ["placeholder_not_found", "placeholder_failed"]:
@@ -933,10 +934,71 @@ def verify_fetch_io():
     print("fetch schema 4: file names, nullable sides, warning details and invalid declarations")
 
 
+def validate_query_schema(value):
+    if not isinstance(value, dict):
+        return
+    kind = value.get("document")
+    if kind not in ["ls", "status", "search"] or value["schema"] != schema_version(kind):
+        return
+    assert "query" in value and (value["query"] is None or isinstance(value["query"], str))
+    for key in (["hits"] if kind == "search" else ["problems", "contests"] if kind == "ls" else ["problems"]):
+        for row in value[key]:
+            if "score" in row:
+                assert type(row["score"]) is int and 0 <= row["score"] <= 2**63 - 1
+            if kind == "ls" and key == "problems":
+                dates = ["created_at", "updated_at", "solved_at", "archived_at"]
+                fields = row["date_only"]
+                assert isinstance(fields, list) and fields == [field for field in dates if field in fields]
+                for field in fields:
+                    assert isinstance(row[field], str) and re.fullmatch(r"\d{4}-\d{2}-\d{2}T00:00:00\.000Z", row[field])
+
+
+def verify_query_versions():
+    import copy
+    for name in ["ls.json", "status.json", "search.json"]:
+        value = json.loads((ROOT / name).read_bytes())
+        validate_query_schema(value)
+        rows = "hits" if value["document"] == "search" else "problems"
+        scored = copy.deepcopy(value)
+        scored["query"] = "title:sample"
+        scored[rows][0]["score"] = 2**63 - 1
+        validate_query_schema(scored)
+        invalid = []
+        missing = copy.deepcopy(value)
+        del missing["query"]
+        invalid.append(missing)
+        wrong_query = copy.deepcopy(value)
+        wrong_query["query"] = 1
+        invalid.append(wrong_query)
+        for score in [-1, True, "1", 2**63]:
+            doc = copy.deepcopy(scored)
+            doc[rows][0]["score"] = score
+            invalid.append(doc)
+        if value["document"] == "ls":
+            for fields in [None, ["title"], ["created_at", "created_at"], ["archived_at"]]:
+                doc = copy.deepcopy(value)
+                doc[rows][0]["date_only"] = fields
+                invalid.append(doc)
+        for doc in invalid:
+            try:
+                validate_query_schema(doc)
+            except (AssertionError, KeyError):
+                pass
+            else:
+                raise AssertionError("accepted invalid query extension")
+    archived = json.loads((ROOT / "ls_archived.json").read_bytes())
+    # Archive summaries retain normalized instants, without date-only provenance.
+    summary = json.loads((ROOT.parents[2] / "archive/fixtures/summary.json").read_bytes())
+    assert archived["problems"][0]["created_at"] == summary["created_at"]
+    assert archived["problems"][0]["date_only"] == []
+    print("query schemas: ls/status 3, search 2; typed query/score and date-only provenance")
+
+
 def verify():
     verify_fetch_io()
     verify_placeholder_versions()
     verify_saved_page_versions()
+    verify_query_versions()
     files = sorted(ROOT.glob("*.json"))
     for path in files:
         raw = path.read_bytes()
@@ -948,11 +1010,12 @@ def verify():
             assert raw.startswith(b'{"schema":1,"platform":"unix",'), path
             assert value["execution"] == {"kind": "transferred"}, path
         elif "schema" in value:
-            version = 4 if value.get("document") == "fetch" else 2 if value.get("document") in ["job_report", "status", "ls"] and path.name != "schema1_passing.json" else 1
+            version = 1 if path.name == "schema1_passing.json" else schema_version(value.get("document"))
             assert raw.startswith(f'{{"schema":{version},"document":'.encode()), path
         vectors = value if isinstance(value, list) else [value]
         for vector in vectors:
             validate_placeholder_schema(vector)
+            validate_query_schema(vector)
             if not isinstance(vector, dict) or vector.get("document") != "fetch":
                 continue
             assert list(vector) == ["schema", "document", "platform", "selection", "problems", "network", "cancelled"], path
@@ -1007,7 +1070,8 @@ def verify():
                     assert list(target) == ["target", "fact_state", "comparison", "last_verdict", "finished_at", "capture_check", "judge"]
                     assert target["judge"] in ["none", "unchanged", "changed", "unknown"]
         if isinstance(value, dict) and value.get("document") == "ls":
-            assert list(value) == ["schema", "document", "platform", "kind", "problems", "contests", "invalid"], path
+            ls_header = ["query", "platform"] if value["kind"].startswith("archived") else ["platform", "query"]
+            assert list(value) == ["schema", "document"] + ls_header + ["kind", "problems", "contests", "invalid"], path
             assert value["kind"] in ["problems", "contests", "archived", "archived_contests"], path
             assert not value["contests" if value["kind"] in ["problems", "archived"] else "problems"], path
             for source in value["invalid"]:
@@ -1015,14 +1079,14 @@ def verify():
                 assert list(source["path"]) in [["utf8"], ["bytes_b64"]], path
                 assert (source["field"] is not None) == (source["kind"] == "invalid_field"), path
             for problem in value["problems"]:
-                assert list(problem) == ["problem", "origin", "title", "fetch", "tags", "user_status", "effective_status", "created_at", "updated_at", "solved_at", "archived_at", "contests", "findings", "snapshot"], path
+                assert list(problem) == ["problem", "origin", "title", "fetch", "tags", "user_status", "effective_status", "created_at", "updated_at", "solved_at", "archived_at", "date_only", "contests", "findings", "snapshot"] + (["score"] if "score" in problem else []), path
                 assert problem["origin"] in ["active", "snapshot"], path
                 verify_snapshot(problem["snapshot"], problem["origin"] == "snapshot")
                 invalid_status = any(finding["field"] == "status" for finding in problem["findings"])
                 assert problem["effective_status"] == (None if invalid_status else problem["user_status"] or "new"), path
                 assert problem["contests"] == sorted(problem["contests"]), path
             for contest in value["contests"]:
-                assert list(contest) == ["contest", "identity", "tags", "members", "counts", "unresolved", "invalid", "findings", "snapshot"], path
+                assert list(contest) == ["contest", "identity", "tags", "members", "counts", "unresolved", "invalid", "findings", "snapshot"] + (["score"] if "score" in contest else []), path
                 counts = contest["counts"]
                 builtins = ["new", "in-progress", "solved", "skipped"]
                 expected = sorted(counts, key=lambda row: (0, builtins.index(row["status"])) if row["status"] in builtins else (1, row["status"]))
@@ -1034,7 +1098,7 @@ def verify():
                 else:
                     assert counts == [], path
         if isinstance(value, dict) and value.get("document") == "search":
-            assert list(value) == ["schema", "document", "platform", "terms", "notes", "archives", "hits", "findings", "incomplete", "incomplete_reasons", "entries", "bytes_read"], path
+            assert list(value) == ["schema", "document", "query", "platform", "terms", "notes", "archives", "hits", "findings", "incomplete", "incomplete_reasons", "entries", "bytes_read"], path
             assert 1 <= len(value["terms"]) <= 16, path
             assert all(0 < len(term.encode()) <= 256 for term in value["terms"]), path
             reasons = ["entry_limit", "byte_limit", "notes_truncated", "unreadable_source", "cancelled"]
@@ -1043,7 +1107,7 @@ def verify():
             assert 0 <= value["entries"] <= 100000, path
             assert isinstance(value["bytes_read"], str) and 0 <= int(value["bytes_read"]) <= 67108864, path
             for hit in value["hits"]:
-                assert list(hit) == ["problem", "origin", "fields", "notes_lines", "notes_lines_dropped", "notes_truncated", "snapshot"], path
+                assert list(hit) == ["problem", "origin", "fields", "notes_lines", "notes_lines_dropped", "notes_truncated", "snapshot"] + (["score"] if "score" in hit else []), path
                 assert hit["origin"] in ["active", "snapshot"], path
                 verify_snapshot(hit["snapshot"], hit["origin"] == "snapshot")
                 fields = ["identity", "title", "url", "tags", "status", "notes"]

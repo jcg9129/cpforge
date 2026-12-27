@@ -120,9 +120,8 @@ impl std::error::Error for ParseKeyError {}
 impl FromStr for Key {
     type Err = ParseKeyError;
     fn from_str(mut text: &str) -> Result<Self, Self::Err> {
-        if !crate::config::keys::valid_key(text) {
-            return Err(ParseKeyError);
-        }
+        // Accept modifier permutations and normalize them when displaying.
+        // Configuration spelling is checked separately by valid_key.
         let mut modifiers = KeyModifiers::NONE;
         while let Some((prefix, modifier)) = [
             ("ctrl-", KeyModifiers::CONTROL),

@@ -222,11 +222,14 @@ fn esc_preserves_contest_search_selection_and_ignores_late_enumeration() {
 }
 #[test]
 fn no_hits_search_older_continues_to_hit_or_archive_end() {
-    let mut p = picker(&["-q", "needle"]);
+    // A bare word can fuzzy-match across the title and identity together.
+    let mut p = picker(&["-q", "title:needle"]);
+    assert!(p.visible().is_empty());
     assert_eq!(key(&mut p, "enter"), Effect::Older);
     p.request(Effect::Older);
     let index = p.session.index.clone();
     p.response(Response::Index(index));
+    assert!(p.visible().is_empty());
     assert!(p.background());
     let mut index = p.session.index.clone();
     index.merge(vec![entry("needle", Phase::Ended)]);

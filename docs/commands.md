@@ -638,7 +638,8 @@ exactly the listed parameters; aliases accept no parameters. Boolean parameters
 use TOML booleans, `columns` is a signed 32-bit integer, and playback `mode`
 is one of `current`, `preserved`, `eager`. Actions retain their screen semantics;
 binding a screen-specific action elsewhere does not create that screen's state.
-The `?` overlay includes this vocabulary and the effective keys for its screen.
+The `?` overlay shows the effective keys for its screen; the full action
+vocabulary is listed below.
 The table is checked against the Rust catalogue by unit tests and
 `python3 scripts/check-ui-actions.py`.
 

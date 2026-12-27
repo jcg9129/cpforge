@@ -59,20 +59,24 @@ fn fixture(screen: Screen) -> State {
         })
         .collect();
     state.problems = (0..40)
-        .map(|index| documents::Problem {
-            id: if index == 0 {
-                report.problem.clone()
-            } else {
-                format!("local:p{index}")
-            },
-            name: if index == 0 {
+        .map(|index| {
+            let name = if index == 0 {
                 "user界e\u{301}".into()
             } else {
                 format!("problem-{index}")
-            },
-            verdict: "passed".into(),
-            workflow: "trying".into(),
-            ..Default::default()
+            };
+            documents::Problem {
+                id: if index == 0 {
+                    report.problem.clone()
+                } else {
+                    format!("local:p{index}")
+                },
+                title: Some(name.clone()),
+                name,
+                verdict: "passed".into(),
+                workflow: "trying".into(),
+                ..Default::default()
+            }
         })
         .collect();
     state.selected = 1;

@@ -286,22 +286,10 @@ fn effective_footer(state: &State, width: u16, theme: Theme) -> Line<'static> {
     Line::from(spans)
 }
 fn help(state: &State, frame: &mut Frame<'_>, area: Rect, theme: Theme) {
-    let mut entries: Vec<_> = super::keys::entries_for(state)
+    let entries: Vec<_> = super::keys::entries_for(state)
         .into_iter()
         .map(|(key, _, description)| (key, description))
         .collect();
-    entries.extend(super::action_config::ACTIONS.iter().map(|spec| {
-        (
-            spec.action.name().into(),
-            format!("{} ({})", spec.action.description(), spec.parameters()),
-        )
-    }));
-    entries.extend(super::action_config::ALIASES.iter().map(|(name, action)| {
-        (
-            (*name).into(),
-            format!("{} (alias of {})", action.description(), action.name()),
-        )
-    }));
     let key_width = entries
         .iter()
         .map(|(k, _)| Span::raw(k.as_str()).width())
