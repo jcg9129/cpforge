@@ -429,10 +429,12 @@ fn status_listing_and_fsck_accept_placeholder() {
             f.write(&format!("{FLAT}/tests.toml"), catalog);
         }
         let doc = f.json(&["status", ID, "--json"], 0);
-        assert_eq!(doc["schema"], 2);
+        assert_eq!(doc["schema"], 3);
+        assert_eq!(doc["query"], Value::Null);
         assert_eq!(doc["problems"][0]["fetch"]["state"], state);
         let doc = f.json(&["ls", "--json"], 0);
-        assert_eq!(doc["schema"], 2);
+        assert_eq!(doc["schema"], 3);
+        assert_eq!(doc["query"], Value::Null);
         assert_eq!(doc["problems"][0]["fetch"], state);
         if state == "not_fetched" {
             let out = f.run(&["status", ID], 0);

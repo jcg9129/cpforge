@@ -14,6 +14,10 @@ const FIXED_ID: &str = "20260101000000000-0123456789abcdef";
 
 #[cfg(target_os = "linux")]
 const GOLDEN_FACT: &[u8] = include_bytes!("fixtures/judge_facts/linux.toml");
+// Status vectors follow wire::document's schema-3 header, encode_status's
+// query:null before problems, and Delivery::document's final LF. With no
+// query, score is None and with_score leaves each existing problem row intact.
+// Linux/macOS use platform:unix; Windows uses platform:windows.
 #[cfg(target_os = "linux")]
 const GOLDEN_STATUS: &[u8] = include_bytes!("fixtures/judge_facts/linux.status.json");
 #[cfg(target_os = "macos")]

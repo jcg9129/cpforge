@@ -90,6 +90,14 @@ fn configured_command_key_executes_for_the_selected_problem_in_a_terminal() {
         child: None,
     };
     fs::create_dir_all(fixture.root.join("problems/A")).unwrap();
+    // Configured commands use normal job admission, which requires an
+    // initialized workspace sequence even when the UI itself is read-only.
+    fs::create_dir_all(fixture.root.join(".cpforge")).unwrap();
+    fs::write(
+        fixture.root.join(".cpforge/job-seq"),
+        "schema=1\nepoch='0123456789abcdef0123456789abcdef'\nnext='0'\n",
+    )
+    .unwrap();
     fs::write(
         fixture.root.join("cpforge.toml"),
         r#"

@@ -299,13 +299,15 @@ fn reference_action_table_cannot_drift() {
             "| `{name}` | — (alias) | `{shorthand}` | {description} |\n"
         ));
     }
-    let reference = include_str!("../../docs/commands.md");
+    // include_str! resolves the source-relative path on every platform;
+    // Git may check the Markdown out with CRLF on Windows.
+    let reference = include_str!("../../docs/commands.md").replace("\r\n", "\n");
     let actual = reference
-        .split("<!-- ui-actions:start -->\n")
-        .nth(1)
-        .unwrap()
-        .split("<!-- ui-actions:end -->")
-        .next()
-        .unwrap();
+        .split_once("<!-- ui-actions:start -->\n")
+        .expect("UI action reference start marker")
+        .1
+        .split_once("<!-- ui-actions:end -->")
+        .expect("UI action reference end marker")
+        .0;
     assert_eq!(actual, table);
 }
