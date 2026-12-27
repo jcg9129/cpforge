@@ -1013,20 +1013,31 @@ pub struct TabsArgs {
 pub enum TabsCommand {
     /// Add problems or workspace contests (defaults to the current problem)
     Add {
+        /// Problem or contest references, resolved like cpf switch
         #[arg(value_name = "REF")]
         references: Vec<String>,
+        /// Treat the references as workspace contests
         #[arg(long)]
         contest: bool,
     },
     /// Remove tabs by number or problem/contest reference
     Rm {
+        /// Tab numbers or problem/contest references
         #[arg(required = true, num_args = 1.., value_name = "N|REF")]
         targets: Vec<String>,
     },
     /// Move tab n to position m
-    Move { n: usize, m: usize },
+    Move {
+        /// Tab number to move
+        n: usize,
+        /// New position (1-9)
+        m: usize,
+    },
     /// Select a tab and switch to its problem or show its contest
-    Go { n: usize },
+    Go {
+        /// Tab number (1-9)
+        n: usize,
+    },
     /// Replace the record with an empty tab list
     Clear,
 }

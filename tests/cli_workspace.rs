@@ -410,6 +410,7 @@ fn gitignore_matches_storage_contract() {
         ".cpforge/submit/\n",
         ".cpforge/archive/\n",
         ".cpforge/quarantine/\n",
+        ".cpforge/tabs.toml\n",
         "# optional: .cpforge/facts/\n",
         "# optional: .cpforge/fetch/\n",
         "# optional: problems/*/stress/failures/\n"
