@@ -528,13 +528,14 @@ impl Shell {
             return;
         };
         self.effects.retain(|(owner, _)| *owner != id);
+        // Built while a source tab still exists: copied_state reads the current one.
+        let replacement = (self.tabs.len() == 1).then(|| self.copied_state());
         self.tabs.remove(index); // Drop kills/reaps an already cancelled child.
-        if self.tabs.is_empty() {
+        if let Some(state) = replacement {
             // Closing the last tab returns to the implicit workspace view;
             // only quit leaves the UI (and stops jobs).
             let implicit = TabId(self.next_id);
             self.next_id += 1;
-            let state = self.copied_state();
             self.tabs.push(Tab::new(implicit, None, state));
             self.current = implicit;
             self.effects.push_back((implicit, Effect::LoadWorkspace));
@@ -876,6 +877,9 @@ impl Shell {
                             Effect::Suspend(super::runner::Foreground::Console(request)),
                         ));
                     }
+                    // A console run suspends the whole UI. Admit nothing behind
+                    // it until it has run, so the queue stays first in, first out.
+                    break;
                 }
             }
         }
@@ -1038,7 +1042,9 @@ impl Shell {
     }
     pub fn flush_publications(&mut self, publisher: &Publisher) {
         for publication in self.publications.drain(..) {
-            let _ = publisher.commands.send(publication);
+            if let Some(commands) = &publisher.commands {
+                let _ = commands.send(publication);
+            }
         }
     }
 }
@@ -1047,14 +1053,36 @@ impl Shell {
 /// already requested selection. The serial queue preserves the latest switch.
 #[derive(Debug)]
 pub(super) struct Publisher {
-    commands: Sender<Publication>,
-    _workers: Workers,
+    commands: Option<Sender<Publication>>,
+    stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    worker: Option<std::thread::JoinHandle<()>>,
+}
+/// Seconds a normal exit waits for queued switches and their hooks before
+/// stopping the one still running.
+const PUBLISH_DRAIN: std::time::Duration = std::time::Duration::from_secs(5);
+impl Drop for Publisher {
+    fn drop(&mut self) {
+        // Disconnecting lets the worker finish every queued publication,
+        // including its switch and on_switch hook, then leave on its own.
+        self.commands.take();
+        let Some(worker) = self.worker.take() else {
+            return;
+        };
+        let deadline = std::time::Instant::now() + PUBLISH_DRAIN;
+        while !worker.is_finished() && std::time::Instant::now() < deadline {
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        self.stop.store(true, std::sync::atomic::Ordering::Release);
+        let _ = worker.join();
+    }
 }
 impl Publisher {
     pub fn start(runner: ProcessRunner, root: Option<PathBuf>, messages: Sender<Delivery>) -> Self {
         let (commands, inbox) = mpsc::channel::<Publication>();
-        let mut workers = Workers::new();
-        workers.start(move |stop| {
+        let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let stopped = std::sync::Arc::clone(&stop);
+        let worker = std::thread::spawn(move || {
+            let stop = stopped;
             loop {
                 let publication = match inbox.recv_timeout(std::time::Duration::from_millis(20)) {
                     Ok(work) => work,
@@ -1107,8 +1135,9 @@ impl Publisher {
             }
         });
         Self {
-            commands,
-            _workers: workers,
+            commands: Some(commands),
+            stop,
+            worker: Some(worker),
         }
     }
 }
