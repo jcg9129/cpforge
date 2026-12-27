@@ -622,8 +622,9 @@ Put `[ui.keys]` in the user config (`cpf config paths` lists its location),
 or the user file selected with `--config`. Workspace `cpforge.toml` files
 cannot set it. See [the configuration contract](contracts/config.md#98-ui-key-bindings)
 for the value forms, overlays, modes and validation rules. `cpf config check`
-and `cpf config show ui.keys` display effective bindings with default/user
-origins; `cpf config show ui.keys --json` includes origin metadata.
+validates the bindings and lists only your own, with their origin;
+`cpf config show ui.keys` displays every effective binding with default/user
+origins, and `cpf config show ui.keys --json` includes origin metadata.
 
 Lookup uses active mode, screen, user global, default screen, then default
 global. `"none"` removes a binding from its own scope. Text fields receive

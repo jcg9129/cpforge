@@ -2122,8 +2122,10 @@ parameter validity, and expanded references and sequence ambiguity are checked
 on the composed active map. Overlay binding values replace as a unit. To
 extend a default key into a sequence in that scope, first remove its single-key binding with `"none"`.
 
-`cpf config check` and `cpf config show ui.keys` use the same validation and
-show effective bindings with `default`/`user` origins. The scoped JSON show
+`cpf config check` and `cpf config show ui.keys` use the same validation.
+`config check` lists only the user's own bindings (nothing when there are
+none); `config show ui.keys` shows every effective binding with
+`default`/`user` origins. The scoped JSON show
 uses the normal config-show envelope and origin metadata. Help and footer keys
 come from the effective map, so remapped keys and sequences are visible.
 

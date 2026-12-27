@@ -806,7 +806,21 @@ j = "move_down"
     );
     let check = text(&f.run(&["config", "check"], 0));
     let show = text(&f.run(&["config", "show", "ui.keys"], 0));
-    assert_eq!(check, show);
+    // `config check` lists only the user's own bindings; every line it prints
+    // appears in `config show ui.keys`, which adds the defaults.
+    assert!(!check.contains("# default"), "{check}");
+    for line in check.lines().filter(|line| !line.is_empty()) {
+        assert!(show.contains(line), "{line}\n{show}");
+    }
+    for value in [
+        "ctrl-a f",
+        "# user:",
+        "[ui.keys.workspace]",
+        "[ui.keys.mode.review]",
+        "my-check",
+    ] {
+        assert!(check.contains(value), "{check}");
+    }
     for value in [
         "ctrl-a f",
         "# user:",
