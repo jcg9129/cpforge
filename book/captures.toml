@@ -640,22 +640,7 @@ wait = "Tests"
 contains = ["abc086_a", "1068", "contest:"]
 absent = ["Loading"]
 [[capture.steps]]
-keys = "S"
-wait = "Saved failures"
-absent = ["Loading"]
-[[capture.steps]]
-keys = "n"
-wait = "New stress search"
-[[capture.steps]]
-keys = "20\t60s\t5\r"
-wait = "stress 1"
-[[capture.steps]]
-keys = "\u001b2"
-wait = "Tests"
-contains = ["stress 1", "✓", "Weird Algorithm"]
-absent = ["Loading"]
-[[capture.steps]]
 keys = "\u001b3"
 wait = "Problems"
-contains = ["stress 1", "1068 ✓", "1/1 ✓", "Product"]
+contains = ["1068 ✓", "1/1 ✓", "Product"]
 absent = ["Loading"]

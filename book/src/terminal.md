@@ -30,7 +30,7 @@ its screen, selection, filter, scroll and detail pane, and can own one job.
 For example, leave a stress search running while you inspect a passed test
 in another tab.
 
-![Three work tabs with a running stress search, a passed problem and a contest](images/generated/ui-work-tabs.svg)
+![Three work tabs: a problem, a passed problem and a contest with its solved count](images/generated/ui-work-tabs.svg)
 
 The bar shows running progress and completed results. Contest tabs show
 solved members out of total members (`3/7 ✓`), using the workspace workflow
