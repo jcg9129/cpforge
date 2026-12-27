@@ -962,16 +962,24 @@ pub(crate) fn switch_locked(
             crate::stderrln!("cpf: warning: {warning}");
         }
     }
+    // The selection is already published: a failed tab record update must not
+    // stop the active link and on_switch hook from following it.
     if tabs.current() != previous_tab {
-        let published = storage::tabs::save(&guard, &tabs)?;
-        let mut report = Report::default();
-        publication_warnings(
-            &mut report,
-            &guard.root().join(storage::tabs::PATH),
-            &published,
-        );
-        for warning in report.warnings {
-            crate::stderrln!("cpf: warning: {warning}");
+        match storage::tabs::save(&guard, &tabs) {
+            Ok(published) => {
+                let mut report = Report::default();
+                publication_warnings(
+                    &mut report,
+                    &guard.root().join(storage::tabs::PATH),
+                    &published,
+                );
+                for warning in report.warnings {
+                    crate::stderrln!("cpf: warning: {warning}");
+                }
+            }
+            Err(error) => {
+                crate::stderrln!("cpf: warning: current tab not updated: {error}");
+            }
         }
     }
     crate::active_link::switch(&guard, &selected.identity);
