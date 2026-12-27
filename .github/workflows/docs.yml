@@ -45,6 +45,8 @@ jobs:
         run: python3 -B -m unittest discover -s scripts -p 'test_docs*.py'
       - name: Check generated site table
         run: python3 -B scripts/docs_sites.py --check
+      - name: Check the UI key action reference
+        run: python3 -B scripts/check-ui-actions.py
       - name: Build cpf with UI and offline HTTP guard
         run: cargo build --release --locked --bin cpf --features http-test-hooks
       - name: Inspect clap help

@@ -20,12 +20,29 @@ def action_text(variant, fields, names):
     return f'{{ action = "{name}", {parameter.strip()} = {value} }}'
 
 
+def norm(fields):
+    return " ".join((fields or "").strip().rstrip(",").split())
+
+
+def describe(descriptions, variant, fields):
+    """A description arm may name parameter values (`{ failed: true }`)."""
+    key = (variant, norm(fields))
+    if key in descriptions:
+        return descriptions[key]
+    return descriptions[(variant, "..")] if (variant, "..") in descriptions else descriptions[(variant, "")]
+
+
 def table():
     vocabulary = (ROOT / "src/config/key_action.rs").read_text()
     names_part, descriptions_part = vocabulary.split("pub const fn description", 1)
     pattern = r'Self::(\w+)(?:\s*\{[^}]*\})?\s*=>\s*"([^"]*)"'
     names = dict(re.findall(pattern, names_part))
-    descriptions = dict(re.findall(pattern, descriptions_part))
+    descriptions = {
+        (variant, norm(fields)): text
+        for variant, fields, text in re.findall(
+            r'Self::(\w+)(?:\s*\{([^}]*)\})?\s*=>\s*"([^"]*)"', descriptions_part
+        )
+    }
     source = (ROOT / "src/config/key_actions.rs").read_text()
     catalogue, aliases_part = source.split("pub const ALIASES", 1)
     rows = ["| Action | Parameters | String shorthand | Description |", "|---|---|---|---|"]
@@ -34,12 +51,12 @@ def table():
     for variant, fields, parameter in specs:
         params = re.findall(r'"([^"]*)"', parameter)
         params = ": ".join(params).replace(" | ", " \\| ") if params else "—"
-        rows.append(f'| `{names[variant]}` | {params} | `{action_text(variant, fields, names)}` | {descriptions[variant]} |')
+        rows.append(f'| `{names[variant]}` | {params} | `{action_text(variant, fields, names)}` | {describe(descriptions, variant, fields)} |')
     aliases_part = aliases_part.split("/// Errors", 1)[0]
     aliases = re.findall(r'\(\s*"([^"]+)",\s*Action::(\w+)(?:\s*\{([^}]*)\})?,?\s*\)', aliases_part)
     assert len(aliases) == 17
     for name, variant, fields in aliases:
-        rows.append(f'| `{name}` | — (alias) | `{action_text(variant, fields, names)}` | {descriptions[variant]} |')
+        rows.append(f'| `{name}` | — (alias) | `{action_text(variant, fields, names)}` | {describe(descriptions, variant, fields)} |')
     return "\n".join(rows) + "\n"
 
 
