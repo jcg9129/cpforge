@@ -689,3 +689,165 @@ fn foreground_return_keeps_its_owner_and_marks_console_completion() {
     assert_ne!(shell.current_state().note, "console failed");
     assert_eq!(shell.notice.as_deref(), Some("tab 1 a: failed"));
 }
+
+fn contest_shell() -> (Workspace, Shell) {
+    let workspace = Workspace::new();
+    let mut contest = "schema=1\n".to_owned();
+    for name in ["a", "b", "c", "d", "e", "f", "g"] {
+        contest.push_str(&format!("[[problem]]\nid='local:{name}'\nlabel='{name}'\n"));
+    }
+    workspace.write("contests/round/contest.toml", &contest);
+    let mut record = Tabs::default();
+    record.add(entry("c")).unwrap();
+    record
+        .add(Entry {
+            kind: Kind::Contest,
+            reference: "round".into(),
+        })
+        .unwrap();
+    record.set_current(2).unwrap();
+    let mut shell = Shell::new(State::new(true), Some(workspace.0.clone()), record, true);
+    let problems = ["a", "b", "c", "d", "e", "f", "g", "outside"]
+        .into_iter()
+        .map(|name| documents::Problem {
+            id: format!("local:{name}"),
+            name: name.into(),
+            contests: vec!["round".into()],
+            workflow: if matches!(name, "a" | "c" | "e" | "outside") {
+                "solved"
+            } else {
+                "new"
+            }
+            .into(),
+            ..Default::default()
+        })
+        .collect();
+    shell.deliver(
+        None,
+        Msg::DocumentLoaded(Box::new(Loaded::Workspace(Ok(problems)))),
+    );
+    shell.effects.clear();
+    (workspace, shell)
+}
+
+#[test]
+fn contest_member_back_preserves_filtered_selection_across_tab_switches() {
+    let (_workspace, mut shell) = contest_shell();
+    let contest = shell.current;
+    press(&mut shell, KeyCode::Char('/'));
+    for ch in "name:b".chars() {
+        press(&mut shell, KeyCode::Char(ch));
+    }
+    press(&mut shell, KeyCode::Enter);
+    let selected = shell.current_state().selected;
+    assert_eq!(
+        shell.current_state().selected_problem().unwrap().id,
+        "local:b"
+    );
+    press(&mut shell, KeyCode::Enter);
+    assert_eq!(shell.current_state().screen, Screen::Problem);
+    assert_eq!(shell.current_state().problem.as_deref(), Some("local:b"));
+    shell.action(Action::TabPrev);
+    shell.action(Action::TabNext);
+    assert_eq!(shell.current, contest);
+    press(&mut shell, KeyCode::Esc);
+    let state = shell.current_state();
+    assert_eq!(state.screen, Screen::Workspace);
+    assert_eq!(state.selected, selected);
+    assert_eq!(state.filter, "name:b");
+    assert_eq!(state.selected_problem().unwrap().id, "local:b");
+    assert_eq!(shell.record().unwrap().entries()[1].kind, Kind::Contest);
+}
+
+#[test]
+fn contest_badges_count_members_and_keep_the_running_member_when_navigating() {
+    let (_workspace, mut shell) = contest_shell();
+    let contest = shell.current;
+    assert_eq!(shell.tab(contest).unwrap().badge(), "3/7 ✓");
+    let runner = fake::Runner::default();
+    let effects = shell
+        .current_state()
+        .start_tests(Request::tests("local:b".into(), &[]), &[]);
+    for effect in effects {
+        if let Effect::Start(request) = effect {
+            shell.request(contest, request, &runner);
+        }
+    }
+    press(&mut shell, KeyCode::Esc);
+    // Opening another member must not relabel the running member's job.
+    press(&mut shell, KeyCode::Enter);
+    assert_eq!(shell.current_state().problem.as_deref(), Some("local:a"));
+    assert_eq!(shell.tab(contest).unwrap().badge(), "3/7 ✓ · b ● running");
+    press(&mut shell, KeyCode::Esc);
+    let mut terminal = Terminal::new(TestBackend::new(120, 32)).unwrap();
+    terminal.draw(|frame| shell.draw(frame)).unwrap();
+    let text = super::super::test_support::buffer_text(terminal.backend().buffer());
+    assert!(text.contains("contest:round 3/7 ✓ · b ● running"), "{text}");
+    assert!(text.contains("7 problems | 3 solved"), "{text}");
+    let tab = shell.tab(contest).unwrap();
+    tab.state.ascii = true;
+    assert_eq!(tab.badge(), "3/7 OK | b * running");
+    tab.state.stress.running = true;
+    tab.state.stress.live.budget = Some((100, 1_000_000));
+    tab.state.stress.live.retired = 41;
+    assert_eq!(tab.badge(), "3/7 OK | b stress 41%");
+    tab.queued = true;
+    assert_eq!(tab.badge(), "3/7 OK | b queued");
+    tab.queued = false;
+    tab.state.stress.running = false;
+    finish(&runner, 0, 0);
+    shell.drain_events();
+    assert_eq!(shell.tab(contest).unwrap().badge(), "3/7 OK");
+    shell.tab(contest).unwrap().state.contest_members = Some(Default::default());
+    assert_eq!(shell.tab(contest).unwrap().badge(), "0/0 OK");
+}
+
+#[test]
+fn workspace_contest_row_adds_a_durable_member_scoped_tab_without_duplicates() {
+    for implicit in [false, true] {
+        let (_workspace, mut shell) = contest_shell();
+        let contest = shell.current;
+        shell.close(contest);
+        if implicit {
+            shell.tabs[0].target = None;
+            shell.recorded = false;
+        }
+        shell.current_state().screen = Screen::Workspace;
+        shell.current_state().selected = 0;
+        assert!(matches!(
+            shell.current_state().rows()[0],
+            state::WorkspaceRow::Contest(_)
+        ));
+        shell.action(Action::TabAdd);
+        let tab = &shell.tabs[shell.current_index()];
+        assert_eq!(tab.target.as_ref().unwrap().kind, Kind::Contest);
+        assert_eq!(tab.target.as_ref().unwrap().reference, "round");
+        assert_eq!(tab.state.screen, Screen::Workspace);
+        assert_eq!(tab.state.contest_members.as_ref().unwrap().len(), 7);
+        assert!(tab.state.rows().iter().all(|row| match row {
+            state::WorkspaceRow::Problem(i) => tab.state.problems[*i].id != "local:outside",
+            _ => true,
+        }));
+        assert_eq!(tab.state.selected_problem().unwrap().id, "local:a");
+        let record = shell.record().unwrap();
+        assert_eq!(record.entries().len(), if implicit { 1 } else { 2 });
+        assert_eq!(record.current(), Some(record.entries().len()));
+        shell.current_state().selected = 0;
+        shell.action(Action::TabAdd);
+        assert_eq!(shell.record().unwrap(), record);
+        assert!(shell.recorded);
+    }
+}
+
+#[test]
+fn synthetic_local_group_cannot_create_a_missing_contest_tab() {
+    let mut shell = shell(&[]);
+    shell.current_state().problems.push(documents::Problem {
+        id: "local:a".into(),
+        ..Default::default()
+    });
+    shell.current_state().selected = 0;
+    shell.action(Action::TabAdd);
+    assert!(shell.tabs[0].target.is_none());
+    assert!(shell.notice.as_ref().unwrap().contains("saved contest"));
+}

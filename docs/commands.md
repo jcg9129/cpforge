@@ -618,7 +618,7 @@ the entire interface while background children continue.
 | Alt-1..9 | Select work tab 1–9 (`tab_go { n }`) |
 | Alt-Left/Right | Previous / next work tab (`tab_prev`, `tab_next`) |
 | `z T` / `z t` | Previous / next work tab sequences |
-| Ctrl-N | Add selected workspace problem, or shown problem (`tab_add`) |
+| Ctrl-N | Add selected workspace problem or contest, or shown problem (`tab_add`) |
 | Ctrl-W | Close current work tab (`tab_close`) |
 | Alt-Shift-Left / Alt-Shift-Right | Move current work tab left / right |
 
@@ -760,7 +760,7 @@ The table is checked against the Rust catalogue by unit tests and
 | `tab_next` | — | `"tab_next"` | Next work tab |
 | `tab_prev` | — | `"tab_prev"` | Previous work tab |
 | `tab_go` | n: 1..9 | `{ action = "tab_go", n = 1 }` | Select work tab (1-9) |
-| `tab_add` | — | `"tab_add"` | Add selected problem as a work tab |
+| `tab_add` | — | `"tab_add"` | Add selected problem or contest as a work tab |
 | `tab_close` | — | `"tab_close"` | Close work tab |
 | `tab_move_left` | — | `"tab_move_left"` | Move work tab left |
 | `tab_move_right` | — | `"tab_move_right"` | Move work tab right |

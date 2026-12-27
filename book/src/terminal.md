@@ -23,6 +23,65 @@ least 80 columns; panes sit side by side at 100 columns.
 | `?` | Show keys for the current screen. |
 | `q` | Quit. |
 
+## Work tabs
+
+Keep up to nine problems or contests open while you work. Each tab remembers
+its screen, selection, filter, scroll and detail pane, and can own one job.
+For example, leave a stress search running while you inspect a passed test
+in another tab.
+
+![Three work tabs with a running stress search, a passed problem and a contest](images/generated/ui-work-tabs.svg)
+
+The bar shows running progress and completed results. Contest tabs show
+solved members out of total members (`3/7 ✓`), using the workspace workflow
+status, plus the member and job status while a job runs in that tab. Enter
+opens a member inside the contest tab; Esc returns to its member list with
+the selection and filter preserved.
+
+| Key | Action |
+|---|---|
+| Alt-Left / Alt-Right, `z T` / `z t` | Previous / next work tab. |
+| Alt-1 … Alt-9 | Select a numbered tab. |
+| Ctrl-N | Add the selected problem or workspace contest row as a tab. |
+| Ctrl-W | Close the current tab. |
+| Alt-Shift-Left / Alt-Shift-Right | Move the current tab left / right. |
+
+These actions are rebindable as `tab_prev`, `tab_next`, `tab_go`, `tab_add`,
+`tab_close` and `tab_move_left` / `tab_move_right`. Tab switches to problems
+update the workspace active link and run `on_switch`, like `cpf switch`.
+
+The same workspace tab record is available from the command line:
+
+```sh
+cpf tabs
+cpf tabs add cses:1068
+cpf tabs add --contest abc086
+cpf tabs go 2
+cpf tabs move 2 1
+cpf tabs rm 1
+cpf tabs clear
+```
+
+Use your saved contest's name in place of `abc086`; `cpf tabs --json` lists
+machine-readable entries. Tabs persist between UI sessions, but jobs stop
+with the UI. Closing a busy tab or quitting with jobs running asks for
+confirmation, then cancels those jobs.
+
+Set these options in your user configuration:
+
+```toml
+[ui]
+bell = false
+
+[ui.tabs]
+max_running = 2
+```
+
+`ui.bell` defaults to false. Completed background jobs always post a one-line
+notice; enabling it also rings the terminal bell. `ui.tabs.max_running`
+defaults to 2 and accepts 1–9. Additional jobs wait in their tabs as `queued`;
+each running job keeps its own `--jobs` setting.
+
 ## Choose your keys
 
 Use `cpf config paths` to locate your user config, then add:

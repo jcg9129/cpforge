@@ -1122,9 +1122,12 @@ pub(super) fn apply(state: &mut State, action: Action) -> Vec<Effect> {
             state.filtering = true;
         }
         Action::Back | Action::Workspace => {
+            let keep_members = state.screen == Screen::Problem && state.contest_members.is_some();
             state.screen = Screen::Workspace;
-            state.filter.clear();
-            state.accept_filter();
+            if !keep_members {
+                state.filter.clear();
+                state.accept_filter();
+            }
         }
         Action::Move { down } | Action::SelectTest { down } => {
             if state.screen == Screen::Problem && state.detail_focused {

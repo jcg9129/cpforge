@@ -311,7 +311,7 @@ class SubstitutionTests(unittest.TestCase):
 class DeterminismTests(unittest.TestCase):
     def test_two_generations_for_all_ids_then_committed_check(self):
         items = images.captures()
-        self.assertEqual(len(items), 56)
+        self.assertEqual(len(items), 57)
         with tempfile.TemporaryDirectory(dir=images.ROOT) as temp:
             committed = Path(temp)
             calls = []
@@ -429,7 +429,7 @@ class BookTests(unittest.TestCase):
                    'interactive', 'interactive-good', 'interactive-register', 'stress',
                    'interactive-adaptive-good', 'interactive-adaptive-bad',
                    'stress-samples', 'stress-config', 'stress-details', 'stress-promote',
-                   'stress-fixed', 'stress-clean', 'ui', 'ui-live', 'ui-stress', 'ui-transcript'}
+                   'stress-fixed', 'stress-clean', 'ui', 'ui-live', 'ui-stress', 'ui-transcript', 'ui-work-tabs'}
         for item in images.captures():
             self.assertIn(item['setup'], recipes)
             self.assertGreaterEqual(item['columns'], 80)
@@ -591,6 +591,43 @@ class BookTests(unittest.TestCase):
                 records.append({str(path.relative_to(work)): path.read_bytes()
                                 for path in work.rglob('*') if path.is_file()})
         self.assertEqual(records[0], records[1])
+
+    def test_work_tabs_uses_replays_real_jobs_and_cli_tab_record(self):
+        item = next(item for item in images.captures() if item['id'] == 'ui-work-tabs')
+        self.assertEqual(images.REPLAY_CASES[item['replay']], ('abc086', 'product', 'cses'))
+        with tempfile.TemporaryDirectory(dir=images.ROOT) as temp:
+            root = Path(temp)
+
+            fetch_replays = []
+
+            def init_config(cpf, env, cwd, *args, **kwargs):
+                if args == ('init',):
+                    images.write(cwd, 'cpforge.toml', 'schema = 1\n')
+                if args[0] == 'fetch':
+                    fetch_replays.append(json.loads((root / 'replay.json').read_text()))
+
+            with patch.object(images, 'run', side_effect=init_config) as run:
+                work = images.setup(item['setup'], root, Path('cpf'),
+                                    {'XDG_CONFIG_HOME': str(root / 'config')})
+            self.assertEqual(fetch_replays, [images.replay_exchanges('contest'),
+                                             images.replay_exchanges('problem')])
+            self.assertEqual(json.loads((root / 'replay.json').read_text()), [])
+            commands = [call.args[3:] for call in run.call_args_list]
+            self.assertIn(('tabs', 'add', 'atcoder:abc086_a', 'cses:1068'), commands)
+            self.assertIn(('tabs', 'add', '--contest', 'https://atcoder.jp/contests/abc086'), commands)
+            self.assertIn(('--problem', 'cses:1068', 'test'), commands)
+            self.assertIn(('--problem', 'atcoder:abc086_a', 'stress',
+                           '--seed', '5', '--iterations', '1'), commands)
+            self.assertFalse((work / '.cpforge/tabs.toml').exists())
+            self.assertFalse((work / '.cpforge/runs').exists())
+            generator = (work / 'problems/atcoder/abc086_a/gen.cpp').read_text()
+            self.assertIn('std::stoull(argv[2]) != 5', generator)
+            self.assertIn('std::chrono::seconds(30)', generator)
+            stress = tomllib.loads((work / 'problems/atcoder/abc086_a/problem.toml').read_text())['stress']
+            self.assertEqual(stress['generator']['deadline_s'], 60)
+        self.assertEqual(item['steps'][-1]['keys'], '\x1b3')
+        self.assertIn('stress 1', item['steps'][-1]['contains'])
+        self.assertIn('1/1 ✓', item['steps'][-1]['contains'])
 
     def test_quick_start_preserves_workspace_and_fetched_metadata(self):
         chapter = (images.ROOT / 'book/src/quick-start.md').read_text()

@@ -157,7 +157,7 @@ impl Action {
             Self::TabNext => "Next work tab",
             Self::TabPrev => "Previous work tab",
             Self::TabGo { .. } => "Select work tab (1-9)",
-            Self::TabAdd => "Add selected problem as a work tab",
+            Self::TabAdd => "Add selected problem or contest as a work tab",
             Self::TabClose => "Close work tab",
             Self::TabMoveLeft => "Move work tab left",
             Self::TabMoveRight => "Move work tab right",

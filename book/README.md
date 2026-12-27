@@ -25,9 +25,10 @@ Capture failures also fail the run; neither pass accepts missing images.
 `--only quick-wrong ui-problem` selects capture ids.
 Regeneration does not read your HOME or configuration. Demo files use a short
 anonymous directory under `/tmp`; check output uses a temporary directory
-under the repo. Demo directories are removed after each capture; check output
-is removed after the run, including failures. No browser, external font, image
-library or network access is needed by the generator.
+under the repo. Set `CPF_DOCS_TEMP_DIR` to the checkout to keep demo files there
+as well. Rendered paths still use `/tmp/cpf-demo`. Demo directories are removed
+after each capture; check output is removed after the run, including failures.
+No browser, external font, image library or network access is needed by the generator.
 
 `book/captures.toml` declares the id, terminal size, cwd, setup recipe, command,
 expected exit or ordered key/wait steps. The Python recipes create each fresh
@@ -59,7 +60,21 @@ Recipes mirror the quick start's user `default_language = "cpp"` setting;
 local examples also use `add --language cpp`. Recipes preserve the workspace
 config created by `init`; stress recipes append a C++ generator run profile
 with `{size}`. This uses C46's size-guided configuration fix. The Live capture
-snapshots a slow C++ solution during execution.
+snapshots a slow C++ solution during execution. The `ui-work-tabs` recipe replays
+the existing ABC086/A and CSES fixtures, adds two problem tabs and a contest tab
+through `cpf tabs`, then starts a real stress search. Its generator completes
+seed 5 and pauses the next iteration for 30 seconds (within a 60-second role
+deadline), leaving the observed `stress 1` count stable while the UI switches
+to the passed problem and then the contest. Teardown confirms quitting so the
+background job is cancelled through the UI. Its chapter image reference stays
+commented until rendered from a runnable W5-capable binary; `cargo check` and
+`cargo test --lib` do not produce that binary. Generate and verify it through
+the capture machinery, then enable the reference:
+
+```sh
+CPF_DOCS_TEMP_DIR="$PWD" .venv-docs/bin/python -B scripts/docs_images.py --cpf target/release/cpf --only ui-work-tabs
+CPF_DOCS_TEMP_DIR="$PWD" .venv-docs/bin/python -B scripts/docs_images.py --cpf target/release/cpf --only ui-work-tabs --check-determinism --check
+```
 
 Fetch captures use the `http-test-hooks` build and `CPF_HTTP_REPLAY`.
 The replay files come from these public synthetic `case.toml` files and their

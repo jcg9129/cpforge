@@ -599,6 +599,12 @@ fn workspace(state: &State, frame: &mut Frame<'_>, area: Rect, theme: Theme) {
                     .problems
                     .iter()
                     .filter(|p| {
+                        state
+                            .contest_members
+                            .as_ref()
+                            .is_none_or(|members| members.contains(&p.id))
+                    })
+                    .filter(|p| {
                         if name == "Local" {
                             p.contests.is_empty()
                         } else {

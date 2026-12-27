@@ -47,6 +47,7 @@ REPLAY_CASES = {
     "problem": (PROBLEM_CASE,),
     "product": ("product",),
     "contest": ("abc086", "product"),
+    "work-tabs": ("abc086", "product", PROBLEM_CASE),
     "contests-picker": ("contests-picker",),
     "contests-tasks": ("contests-picker", "abc086"),
 }
@@ -339,6 +340,9 @@ class Terminal:
                     self.send("\x1b")
                     self.read(0.2)
                     self.send("q")
+                    self.read(0.2)
+                    if self.status is None and "Enter confirms" in "\n".join(self.screen.display):
+                        self.send("\r")
             deadline = time.monotonic() + 5
             while self.status is None and time.monotonic() < deadline:
                 self.read()
@@ -411,6 +415,39 @@ def setup(recipe, root, cpf, env):
     # Match the quick start's one-time setting, preserving init's workspace config.
     config = Path(env["XDG_CONFIG_HOME"]) / "cpforge"
     write(config, "config.toml", 'schema = 1\ndefault_language = "cpp"\n')
+    if recipe == "ui-work-tabs":
+        # Replay cursors are per process; each fetch must consume its own exact
+        # exchanges. Later commands and the UI get an empty, network-denying replay.
+        write(root, "replay.json", json.dumps(replay_exchanges("contest")))
+        run(cpf, env, work, "fetch", "https://atcoder.jp/contests/abc086", "--only", "A")
+        write(root, "replay.json", json.dumps(replay_exchanges("problem")))
+        run(cpf, env, work, "fetch", "https://cses.fi/problemset/task/1068")
+        write(root, "replay.json", "[]")
+        product = work / "problems/atcoder/abc086_a"
+        write(product, "main.cpp", PRODUCT_GOOD)
+        write(product, "brute.cpp", PRODUCT_GOOD)
+        # Seed 5 completes normally. The next iteration pauses so that the
+        # capture can observe genuine, stable progress with a live child.
+        generator = '#include <chrono>\n#include <thread>\n' + GENERATOR.replace(
+            '    unsigned size =',
+            '    if (std::stoull(argv[2]) != 5)\n'
+            '        std::this_thread::sleep_for(std::chrono::seconds(30));\n'
+            '    unsigned size =')
+        write(product, "gen.cpp", generator)
+        with (work / "cpforge.toml").open("a") as file:
+            file.write("\n" + GENERATOR_CONFIG)
+        with (product / "problem.toml").open("a") as file:
+            file.write("\n" + STRESS_CONFIG.replace(
+                'language = "cpp-gen"', 'language = "cpp-gen", deadline_s = 60'))
+        write(work, "problems/cses/1068/main.cpp", CPP_GOOD)
+        run(cpf, env, work, "--problem", "cses:1068", "test")
+        # Warm the real stress builds without reaching the paused iteration.
+        run(cpf, env, work, "--problem", "atcoder:abc086_a", "stress",
+            "--seed", "5", "--iterations", "1")
+        run(cpf, env, work, "mark", "atcoder:abc086_a", "solved")
+        run(cpf, env, work, "tabs", "add", "atcoder:abc086_a", "cses:1068")
+        run(cpf, env, work, "tabs", "add", "--contest", "https://atcoder.jp/contests/abc086")
+        return work
     if recipe == "active-link":
         with (work / "cpforge.toml").open("a") as file:
             file.write('\n[workspace]\nactive = "active"\n')
@@ -536,9 +573,9 @@ def invocation(item, work):
 
 
 def generate(item, cpf, destination):
-    # /tmp is an explicitly permitted temporary demo path. Its short prefix
-    # contains no checkout/user name and fits on the captured UI's path lines.
-    with tempfile.TemporaryDirectory(prefix="cpf-docs-", dir="/tmp") as temp:
+    # A caller may keep all demo files inside its checkout. The default short
+    # path avoids clipping path lines in the standard guide captures.
+    with tempfile.TemporaryDirectory(prefix="cpf-docs-", dir=os.environ.get("CPF_DOCS_TEMP_DIR", "/tmp")) as temp:
         root = Path(temp)
         home = root / "home"
         home.mkdir()

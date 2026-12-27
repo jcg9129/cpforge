@@ -47,6 +47,7 @@ pub(super) struct Tab {
     console_return: bool,
     last_console: bool,
     finished: Option<String>,
+    job_problem: Option<String>,
     last_stress: bool,
     missing: bool,
 }
@@ -67,6 +68,7 @@ impl Tab {
             console_return: false,
             last_console: false,
             finished: None,
+            job_problem: None,
             last_stress: false,
             missing: false,
         }
@@ -97,6 +99,35 @@ impl Tab {
         if self.missing {
             return "missing".into();
         }
+        if self
+            .target
+            .as_ref()
+            .is_some_and(|entry| entry.kind == Kind::Contest)
+            && let Some(members) = &self.state.contest_members
+        {
+            let solved = self
+                .state
+                .problems
+                .iter()
+                .filter(|problem| members.contains(&problem.id) && problem.workflow == "solved")
+                .count();
+            let mark = if self.state.ascii { "OK" } else { "✓" };
+            let mut summary = format!("{solved}/{} {mark}", members.len());
+            if self.occupied()
+                && let Some(problem) = self.job_problem.as_ref().filter(|id| members.contains(*id))
+            {
+                let separator = if self.state.ascii { " | " } else { " · " };
+                summary.push_str(&format!(
+                    "{separator}{} {}",
+                    super::format::name(problem),
+                    self.job_badge()
+                ));
+            }
+            return summary;
+        }
+        self.job_badge()
+    }
+    fn job_badge(&self) -> String {
         if self.queued {
             return "queued".into();
         }
@@ -263,26 +294,41 @@ impl Shell {
     fn insert(&mut self, entry: Entry, resolved: Option<Target>) -> TabId {
         let id = TabId(self.next_id);
         self.next_id += 1;
-        let mut state = self.copied_state();
+        let state = self.copied_state();
+        self.tabs.push(Tab::new(id, Some(entry.clone()), state));
+        self.open_target(id, entry, resolved);
+        id
+    }
+    fn open_target(&mut self, id: TabId, entry: Entry, resolved: Option<Target>) {
+        let Some(tab) = self.tab(id) else { return };
         match resolved {
             Some(Target::Contest { members, .. }) => {
-                state.contest_members = Some(members.into_iter().collect());
+                tab.state.contest_members = Some(members.into_iter().collect());
+                tab.state.problem = None;
+                tab.state.screen = Screen::Workspace;
+                tab.state.selected = tab
+                    .state
+                    .rows()
+                    .iter()
+                    .position(|row| matches!(row, state::WorkspaceRow::Problem(_)))
+                    .unwrap_or(0);
+                let effects = tab.state.preview();
+                self.effects
+                    .extend(effects.into_iter().map(|effect| (id, effect)));
             }
             _ if entry.kind == Kind::Problem => {
-                state.problem = Some(entry.reference.clone());
-                state.screen = Screen::Problem;
+                tab.state.problem = Some(entry.reference.clone());
+                tab.state.screen = Screen::Problem;
                 self.effects.push_back((
                     id,
                     Effect::LoadReport {
-                        problem: entry.reference.clone(),
+                        problem: entry.reference,
                         job: None,
                     },
                 ));
             }
             _ => {}
         }
-        self.tabs.push(Tab::new(id, Some(entry), state));
-        id
     }
     /// Initial explicit selection is resolved canonically before duplicate checks.
     pub fn open_initial(&mut self, entry: Entry) {
@@ -415,19 +461,33 @@ impl Shell {
             }
             Action::TabAdd => {
                 let state = &self.tabs[index].state;
-                let reference = if state.screen == Screen::Workspace {
-                    state.selected_problem().map(|p| p.id.clone())
+                let entry = if state.screen == Screen::Workspace {
+                    state.rows().get(state.selected).map(|row| match row {
+                        state::WorkspaceRow::Contest(name) => Entry {
+                            kind: Kind::Contest,
+                            reference: name.clone(),
+                        },
+                        state::WorkspaceRow::Problem(i) => Entry {
+                            kind: Kind::Problem,
+                            reference: state.problems[*i].id.clone(),
+                        },
+                    })
                 } else {
-                    state.problem.clone()
+                    state.problem.clone().map(|reference| Entry {
+                        kind: Kind::Problem,
+                        reference,
+                    })
                 };
-                let Some(reference) = reference else {
-                    self.notice = Some("Select a problem to add a tab".into());
+                let Some(entry) = entry else {
+                    self.notice = Some("Select a problem or contest to add a tab".into());
                     return;
                 };
-                let entry = Entry {
-                    kind: Kind::Problem,
-                    reference,
-                };
+                let resolved = self.root.as_ref().map(|root| tabs::resolve(root, &entry));
+                if entry.kind == Kind::Contest && !matches!(resolved, Some(Target::Contest { .. }))
+                {
+                    self.notice = Some("Select a saved contest or a problem to add a tab".into());
+                    return;
+                }
                 if let Some(tab) = self
                     .tabs
                     .iter()
@@ -444,15 +504,7 @@ impl Shell {
                 {
                     if self.tabs[0].target.is_none() {
                         self.tabs[0].target = Some(entry.clone());
-                        self.tabs[0].state.problem = Some(entry.reference.clone());
-                        self.tabs[0].state.screen = Screen::Problem;
-                        self.effects.push_back((
-                            self.current,
-                            Effect::LoadReport {
-                                problem: entry.reference,
-                                job: None,
-                            },
-                        ));
+                        self.open_target(self.current, entry, resolved);
                     }
                     self.recorded = true;
                     self.publish(true);
@@ -465,7 +517,6 @@ impl Shell {
                     self.publish(true);
                 } else if self.tabs.len() < tabs::LIMIT {
                     self.recorded = true;
-                    let resolved = self.root.as_ref().map(|root| tabs::resolve(root, &entry));
                     let id = self.insert(entry, resolved);
                     self.select(id);
                 } else {
@@ -792,14 +843,19 @@ impl Shell {
             return;
         }
         let console = matches!(&work, PendingJob::Console(_));
-        self.queue.push_back((id, work));
         if let Some(tab) = self.tab(id) {
+            tab.job_problem = match &work {
+                PendingJob::Process(request) | PendingJob::Console(request) => {
+                    request.problem.clone()
+                }
+            };
             tab.queued = true;
             tab.finished = None;
             tab.state.active |= console; // normal Ctrl-C/x also cancels queued console runs
             tab.state.note = "queued".into();
             tab.state.dirty = true;
         }
+        self.queue.push_back((id, work));
     }
     pub fn request(&mut self, id: TabId, request: Request, runner: &impl JobRunner) {
         let Some(tab) = self.tab(id) else {
@@ -832,6 +888,7 @@ impl Shell {
             false
         } else {
             if let Some(tab) = self.tab(id) {
+                tab.job_problem.clone_from(&request.problem);
                 tab.foreground_ready = true;
             }
             true
@@ -856,6 +913,7 @@ impl Shell {
         if tab.job.is_some() {
             return;
         }
+        tab.job_problem.clone_from(&request.problem);
         tab.queued = false;
         tab.finished = None;
         tab.last_stress = tab.state.stress.running;
