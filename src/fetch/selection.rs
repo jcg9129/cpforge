@@ -197,6 +197,7 @@ pub async fn selection(
             out.identity = Some(problem.identity.to_string());
             out.url.clone_from(&problem.url);
             vec![Member {
+                title: None,
                 label: String::new(),
                 problem: problem.clone(),
             }]

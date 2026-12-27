@@ -30,7 +30,7 @@ def table():
     catalogue, aliases_part = source.split("pub const ALIASES", 1)
     rows = ["| Action | Parameters | String shorthand | Description |", "|---|---|---|---|"]
     specs = re.findall(r'Spec\s*\{\s*action:\s*Action::(\w+)(?:\s*\{([^}]*)\})?,\s*parameter:\s*(None|Some\(\("[^"]*",\s*"[^"]*"\)\)),?\s*\}', catalogue)
-    assert len(specs) == len(names) == 53
+    assert len(specs) == len(names) == 55
     for variant, fields, parameter in specs:
         params = re.findall(r'"([^"]*)"', parameter)
         params = ": ".join(params).replace(" | ", " \\| ") if params else "—"
@@ -56,7 +56,7 @@ def main():
         path.write_text(before + START + expected + END + after)
     else:
         assert actual == expected, "UI action reference drifted; run scripts/check-ui-actions.py --write"
-        print("UI action reference matches all 53 actions and 17 aliases")
+        print("UI action reference matches all 55 actions and 17 aliases")
 
 
 if __name__ == "__main__":

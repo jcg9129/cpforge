@@ -1,5 +1,7 @@
 //! Public contest data, independent of site parsing and workspace records.
 mod command;
+#[cfg(feature = "ui")]
+pub(crate) mod interactive;
 pub(crate) use command::run;
 
 use crate::{

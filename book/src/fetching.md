@@ -34,7 +34,7 @@ the Moodle page is a shell; refetch online or from the offline API cache.
 
 ## Find a contest
 
-List contests before fetching one:
+Open the contest picker in your terminal:
 
 ```sh
 cpf contests codeforces --upcoming
@@ -43,9 +43,34 @@ cpf contests atcoder --past -q 'title:beginner start:2026-01-01..2026-12-31'
 cpf contests codeforces --gym
 ```
 
-The table shows local start times and durations, with running contests first.
-Use its contest URL from `--json` with `cpf fetch`, or open the contest on the
-judge. AtCoder upcoming contests have no fetchable tasks yet.
+The full-screen picker shows phases, local start times and durations, with
+running contests first. Type a query to filter; arrows, PageUp/PageDown and
+Home/End move the cursor. Invalid queries show a column and keep the previous
+rows. Enter opens a contest's tasks; upcoming contests without tasks show a
+message. Esc quits without fetching.
+
+All tasks start selected. Press Tab for list focus, then Space to toggle a
+task, `a` to select all, or `n` to select none. Tab returns to query focus;
+plain words search labels and titles. In query focus, printable keys always
+type (including `j`/`k` and Space); arrows navigate in either focus. Enter
+fetches selected tasks and displays the usual progress/results. Press any key
+after completion to exit. Esc returns to the contest list with your query and
+cursor preserved. Use `--switch` to select the first fetched problem, or
+`--no-switch` to override `fetch.switch`.
+
+AtCoder loads older contests in the background as you reach the last ended
+row. With no matches, Enter on `search older contests` searches successive
+archive pages until a match or the end. In contest list focus, `r` refreshes
+and `q` quits; Ctrl-R refreshes from either focus. Rebind actions in user
+`[ui.keys.contests]` / `[ui.keys.tasks]` tables.
+
+Piping output keeps the plain table; `--json` includes canonical contest URLs
+for scripts and `cpf fetch`. You can browse outside a workspace, but fetching
+requires opening one (`cpf init`).
+
+<!-- Real-run capture recipes: images/generated/contests-picker.svg and
+images/generated/contests-tasks.svg. Render with the updated fixture binary
+before enabling these images; local Rust compilation was excluded for W4e. -->
 
 The index lives in your user cache and also works outside a workspace. Ended
 contests stay there permanently. Current listings refresh after six hours;

@@ -645,6 +645,8 @@ The table is checked against the Rust catalogue by unit tests and
 <!-- ui-actions:start -->
 | Action | Parameters | String shorthand | Description |
 |---|---|---|---|
+| `select_all` | — | `"select_all"` | Select all tasks |
+| `select_none` | — | `"select_none"` | Select no tasks |
 | `palette` | — | `"palette"` | Open command palette |
 | `guided_form` | — | `"guided_form"` | Open guided form for typed command |
 | `move` | down: bool | `{ action = "move", down = false }` | Move selection / scroll detail |
@@ -1125,7 +1127,7 @@ Source-copy `submit-prep`, including `--copy`, is available on every OS.
 
 ```
 cpf contests <site> [--upcoming] [--running] [--past] [--gym]
-                    [-q|--query <q>] [--refresh] [--offline] [--json]
+                    [-q|--query <q>] [--refresh] [--offline] [--switch|--no-switch] [--json]
 ```
 
 List public contests from `codeforces` or `atcoder`, including outside a
@@ -1146,8 +1148,10 @@ The plain table shows phase, local start (`YYYY-MM-DD HH:MM`), duration
 (`H:MM`), native id and title. Unknown start/duration is `-`. Running contests
 come first, followed by upcoming contests in start order, then ended contests
 with the newest first. Missing starts follow known starts within their phase;
-identity breaks ties. This branch always prints the table, including in a
-terminal. Without phase flags, every phase known in the index is included;
+identity breaks ties. When stdin and stdout are terminals and `--json` is
+absent, the full-screen contest picker opens instead. Redirected/piped output
+and `--json` retain the table/document behavior. Without phase flags, every
+phase known in the index is included;
 multiple flags select their union. An empty filtered result succeeds.
 
 `-q` uses the shared query language (words, quotes, parentheses, negation, OR,
@@ -1156,7 +1160,55 @@ Contest fields are `phase:upcoming|running|ended`, `start:<date-range>`,
 `title:<fuzzy-text>`, and `kind:contest|gym`. The pipes here describe allowed
 values; use e.g. `phase:running,ended` for alternatives. `start:` has the same
 local-day and range semantics as problem date filters. Unknown fields, invalid
-values and syntax errors report a column and exit 2.
+values and syntax errors report a column and exit 2 outside the picker. In the
+picker, errors show their column beside the query and keep the last valid rows.
+
+The picker header shows the site, kind and index age (or `offline`). `-q`
+initializes the live query. Up/Down, PageUp/PageDown and Home/End navigate;
+Enter opens the selected contest's tasks. Unfetchable contests and upcoming
+contests without tasks show a footer message and stay on the contest screen.
+Esc exits without fetching. In list focus, `q` also exits and `r` refreshes the
+current list; Ctrl-R refreshes in either focus.
+
+Both screens start with **query focus**. Printable keys type into the query,
+including `j`, `k`, spaces and any rebound printable key. Navigation keys still
+move the list. **Tab switches query/list focus** (`focus` action): in list
+focus, printable bindings act on the list; other text starts editing the query.
+This gives the task screen Space/`a`/`n` shortcuts without stealing query input.
+Esc returns from tasks with the contest query and cursor intact.
+
+AtCoder loads one older archive page in the background when navigation reaches
+the last ended row, displaying `loading older contests…`. No-hit searches show
+`search older contests (Enter)`; Enter keeps loading pages until a hit appears
+or an empty page ends the archive. Every successful page updates the same
+index as `--past`. Only one listing/enumeration request runs at a time, using
+the shared courtesy permits and request budget. Offline mode uses loaded rows
+and never loads archive pages.
+
+The task screen uses fetch's existing contest enumeration, cache and challenge
+handling. All tasks start selected. With list focus, Space toggles the current
+visible task, `a` selects all tasks and `n` selects none, including hidden rows.
+The task query supports plain words over label/title, `label:` and `title:`,
+plus the shared grouping, negation and OR syntax. Enter fetches selected tasks
+in the current workspace: all selected omits `--only`; a subset supplies those
+labels. No selection shows a message. Outside a workspace it shows
+`open a workspace to fetch (cpf init)`. Progress and result lines stay on screen;
+after completion any key exits with fetch's status. Esc or Ctrl-C cancels a
+running fetch. A successful fetch switches to the first selected task when
+`fetch.switch` is true or `--switch` was supplied; `--no-switch` overrides it.
+
+Rebind these actions in user `[ui.keys.contests]` and `[ui.keys.tasks]` tables:
+`move_up`, `move_down`, `page_up`, `page_down`, `first`, `last`, `open`, `back`,
+`focus`, `toggle_value`, `select_all`, `select_none`, `refresh`, `quit` and
+`interrupt`. Printable bindings run only with list focus. For example:
+
+```toml
+[ui.keys.contests]
+"f5" = "refresh"
+[ui.keys.tasks]
+"ctrl-a" = "select_all"
+"ctrl-n" = "select_none"
+```
 
 The long-lived index is `<user-cache>/contests/<site>-<kind>.json`. Its base is
 `CPF_CACHE_DIR`, then user `http.cache_dir`, then the platform cache default
@@ -1173,7 +1225,7 @@ no index exists yet. `--refresh` always requests the current list. `--offline`
 (and `http.offline`) takes precedence and uses the index alone; an empty or
 absent index is `offline_miss`, exit 12. A query matching nothing is not a miss.
 
-For AtCoder, `--past` also walks archive pages. It resumes the first unfinished
+For non-terminal AtCoder listings, `--past` also walks archive pages. It resumes the first unfinished
 page, or rechecks page 1 on refresh and stops at the first page adding no new
 identity. An empty page ends the archive. Progress is saved after every
 successful page, so another invocation can continue after a budget or network

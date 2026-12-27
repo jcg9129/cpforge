@@ -17,6 +17,14 @@ impl Spec {
 
 pub const ACTIONS: &[Spec] = &[
     Spec {
+        action: Action::SelectAll,
+        parameter: None,
+    },
+    Spec {
+        action: Action::SelectNone,
+        parameter: None,
+    },
+    Spec {
         action: Action::Palette,
         parameter: None,
     },

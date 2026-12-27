@@ -38,7 +38,16 @@ tests check them against the chapters. `test_docs_examples.py` compiles them
 with `g++`, verifies samples and the deterministic stress counterexample, and
 exercises the checker, validator and guess-the-number protocol. It never runs
 cpf or makes HTTP requests.
-Every UI capture enters through the real `cpf ui` or the `cpf switch` picker; no UI model is fabricated.
+Every UI capture enters through the real `cpf ui`, `cpf switch` or `cpf contests` picker; no UI model is fabricated.
+The `contests-picker` and `contests-tasks` recipes replay a synthetic AtCoder
+current list followed, for the task screen, by the existing ABC086 contest page.
+They use the real interactive command and wait for rows/task selections.
+The two SVGs have not been generated in W4e because local Rust compilation is
+excluded; their chapter references remain comments until rendered from the
+updated binary. After building in the docs workflow, generate them with
+`python3 -B scripts/docs_images.py --cpf target/release/cpf --only contests-picker contests-tasks`
+and enable the chapter image references. No screenshot is fabricated.
+
 The selection recipe uses fixed existing problem records. The picker capture
 types `weird` and waits for the filtered CSES row; it starts no jobs.
 The `active-link` capture adds local `sum` and `other` problems with C++ sources

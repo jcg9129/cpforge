@@ -986,6 +986,12 @@ pub struct ContestArgs {
     /// Use only the local contest index
     #[arg(long)]
     pub offline: bool,
+    /// Switch to the first fetched task after a successful interactive fetch.
+    #[arg(long, conflicts_with = "no_switch")]
+    pub switch: bool,
+    /// Override fetch.switch for this invocation.
+    #[arg(long)]
+    pub no_switch: bool,
     /// Write a schema-1 contests document
     #[arg(long)]
     pub json: bool,

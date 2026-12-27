@@ -298,6 +298,7 @@ pub(crate) fn contest(
             return Err(fail("parser_failure", "duplicate"));
         }
         members.push(Member {
+            title: None,
             label: label.to_owned(),
             problem: ProblemRef {
                 identity,

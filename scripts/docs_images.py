@@ -47,6 +47,8 @@ REPLAY_CASES = {
     "problem": (PROBLEM_CASE,),
     "product": ("product",),
     "contest": ("abc086", "product"),
+    "contests-picker": ("contests-picker",),
+    "contests-tasks": ("contests-picker", "abc086"),
 }
 MIN_OUTPUT_LINES = 3
 # This is the complete substitution allowlist. No generic hex/number/path rule.

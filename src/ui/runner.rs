@@ -84,6 +84,14 @@ pub struct ProcessRunner {
     pub config: Option<PathBuf>,
 }
 impl ProcessRunner {
+    /// Stream ordinary command output, including progress on stderr, in a picker.
+    pub fn start_text(
+        &self,
+        request: Request,
+        events: mpsc::Sender<RunnerEvent>,
+    ) -> io::Result<RunningJob> {
+        spawn(self.command(request, true)?, events, true)
+    }
     fn command(&self, request: Request, captured: bool) -> io::Result<Command> {
         let mut command = Command::new(std::env::current_exe()?);
         command.current_dir(&self.cwd);
@@ -104,7 +112,7 @@ impl ProcessRunner {
 }
 impl JobRunner for ProcessRunner {
     fn start(&self, request: Request, events: mpsc::Sender<RunnerEvent>) -> io::Result<RunningJob> {
-        spawn(self.command(request, true)?, events)
+        spawn(self.command(request, true)?, events, false)
     }
 }
 
@@ -139,7 +147,11 @@ enum PipeEvent {
     Closed,
 }
 
-fn spawn(mut command: Command, events: mpsc::Sender<RunnerEvent>) -> io::Result<RunningJob> {
+fn spawn(
+    mut command: Command,
+    events: mpsc::Sender<RunnerEvent>,
+    text_stderr: bool,
+) -> io::Result<RunningJob> {
     command
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
@@ -161,7 +173,7 @@ fn spawn(mut command: Command, events: mpsc::Sender<RunnerEvent>) -> io::Result<
                     return;
                 }
             };
-            run_child(child, &events, controls, start_reader);
+            run_child(child, &events, controls, text_stderr, start_reader);
         })?;
     Ok(RunningJob {
         control,
@@ -250,6 +262,7 @@ fn run_child(
     mut child: ChildGuard,
     events: &mpsc::Sender<RunnerEvent>,
     controls: mpsc::Receiver<Control>,
+    text_stderr: bool,
     mut reader: impl FnMut(&str, ReaderWork) -> io::Result<JoinHandle<()>>,
 ) {
     let stdout = child.child.stdout.take().expect("piped stdout");
@@ -342,6 +355,9 @@ fn run_child(
         match incoming.recv_timeout(timeout) {
             Ok(PipeEvent::Stdout(line)) => send(events, RunnerEvent::Line(line)),
             Ok(PipeEvent::Stderr(line)) => {
+                if text_stderr {
+                    send(events, RunnerEvent::Line(line.as_bytes().to_vec()));
+                }
                 if ring.len() == STDERR_LINES {
                     ring.pop_front();
                 }
@@ -741,6 +757,27 @@ mod tests {
     }
 
     #[test]
+    fn text_commands_stream_both_outputs_and_keep_the_exit_status() {
+        let mut command = Command::new("/bin/sh");
+        command.args(["-c", "printf 'result\\n'; printf 'progress\\n' >&2; exit 9"]);
+        let (send, receive) = mpsc::channel();
+        let _job = spawn(command, send, true).unwrap();
+        let mut lines = Vec::new();
+        loop {
+            match receive.recv_timeout(Duration::from_secs(5)).unwrap() {
+                RunnerEvent::Line(bytes) => lines.push(bytes),
+                RunnerEvent::Error(error) => panic!("{error}"),
+                RunnerEvent::Exited { code, .. } => {
+                    assert_eq!(code, Some(9));
+                    break;
+                }
+            }
+        }
+        lines.sort();
+        assert_eq!(lines, [b"progress".to_vec(), b"result".to_vec()]);
+    }
+
+    #[test]
     fn concurrent_drains_bounded_stderr_and_interrupt_reaps() {
         let (tx, rx) = mpsc::channel();
         let mut command = Command::new("/bin/sh");
@@ -752,7 +789,7 @@ mod tests {
             "printf '%s\\n' '{\"event\":\"progress\",\"seq\":\"1\",\"done\":0,\"total\":1}'; ",
             "while :; do :; done"
         )]);
-        let job = spawn(command, tx).unwrap();
+        let job = spawn(command, tx, false).unwrap();
         let deadline = Instant::now() + Duration::from_secs(8);
         let mut lines_seen = 0;
         let mut pid = None;
@@ -810,7 +847,7 @@ mod tests {
             command.args(["-c", "setsid /bin/sh -c 'echo ready; exec sleep 5' &"]);
             let (tx, rx) = mpsc::channel();
             let started = Instant::now();
-            let job = spawn(command, tx).unwrap();
+            let job = spawn(command, tx, false).unwrap();
             let allowance = DRAIN_LIMIT + Duration::from_secs(1);
             assert!(matches!(
                 rx.recv_timeout(allowance).unwrap(),
@@ -876,7 +913,7 @@ mod tests {
                 let (_control, controls) = mpsc::channel();
                 let mut calls = 0;
                 let result = catch_unwind(AssertUnwindSafe(|| {
-                    run_child(child, &events, controls, |name, work| {
+                    run_child(child, &events, controls, false, |name, work| {
                         calls += 1;
                         if calls == fail_at {
                             assert!(!unwind, "injected reader-spawn unwind");

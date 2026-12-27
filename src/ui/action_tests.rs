@@ -386,7 +386,9 @@ fn every_action_and_parameter_is_reachable_in_its_original_contexts() {
         (OpenInput, &[On(Screen::Stress)]),
         (Field { previous: true }, &[Form, StressForm]),
         (Field { previous: false }, &[Form, StressForm]),
-        (ToggleValue, &[Form]),
+        (ToggleValue, &[Form, Context::Tasks]),
+        (SelectAll, &[Context::Tasks]),
+        (SelectNone, &[Context::Tasks]),
         (ChooseValue { next: true }, &[Form]),
         (ChooseValue { next: false }, &[Form]),
         (Direction, &[On(Screen::Transcript)]),
@@ -563,7 +565,10 @@ fn help_overlay_renders_every_binding_group_on_every_screen() {
         for row in default_keys::rows().iter().filter(|row| {
             row.screen.is_none_or(|local| local == *screen)
                 && !matches!(row.scope, Scope::Screens(screens) if !screens.contains(screen))
-                && row.scope != Scope::Context(Context::Picker)
+                && !matches!(
+                    row.scope,
+                    Scope::Context(Context::Picker | Context::Contests | Context::Tasks)
+                )
         }) {
             assert!(
                 rendered.contains(&row.key_text()),

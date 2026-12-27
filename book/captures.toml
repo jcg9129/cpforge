@@ -593,3 +593,35 @@ setup = "submit"
 cwd = "."
 command = "cpf submit-prep"
 metrics = false
+
+[[capture]]
+id = "contests-picker"
+columns = 100
+lines = 32
+setup = "init"
+cwd = "."
+command = "cpf contests atcoder"
+replay = "contests-picker"
+metrics = false
+[[capture.steps]]
+wait = "AtCoder Beginner Contest 086"
+contains = ["Contests", "running", "Future Practice Contest"]
+absent = ["Refreshing"]
+
+[[capture]]
+id = "contests-tasks"
+columns = 100
+lines = 32
+setup = "init"
+cwd = "."
+command = "cpf contests atcoder"
+replay = "contests-tasks"
+metrics = false
+[[capture.steps]]
+wait = "AtCoder Beginner Contest 086"
+absent = ["Refreshing"]
+[[capture.steps]]
+keys = "\r"
+wait = "4/4 selected"
+contains = ["[x] A  Product", "[x] B  1 21", "[x] C  Traveling"]
+absent = ["Loading tasks"]

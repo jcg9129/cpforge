@@ -404,3 +404,19 @@ fn automatic_refresh_and_budget_failure_keep_archive_progress() {
         0,
     );
 }
+
+#[test]
+fn nonterminal_remains_a_plain_table_with_interactive_switch_overrides() {
+    let fixture = Fixture::new();
+    fixture.index(entries());
+    let plain = fixture.run(&["atcoder", "--offline"], 0);
+    assert!(plain.stdout.starts_with(b"PHASE     START"));
+    assert!(!plain.stdout.contains(&0x1b));
+    for flag in ["--switch", "--no-switch"] {
+        let output = fixture.run(&["atcoder", "--offline", flag], 0);
+        assert_eq!(output.stdout, plain.stdout);
+        assert!(!output.stderr.contains(&0x1b));
+    }
+    let conflict = fixture.run(&["atcoder", "--switch", "--no-switch"], 2);
+    assert!(String::from_utf8_lossy(&conflict.stderr).contains("cannot be used"));
+}

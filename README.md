@@ -81,6 +81,9 @@ Early development. The following commands are implemented:
   Hacker Cup, Code Jam, Kick Start, HDU, VNOJ,
   LightOJ, UVa, Live Archive and Codeforces EDU.
   Fetch creates a placeholder after flag or terminal approval, with zero requests.
+- Contest discovery: `cpf contests atcoder` / `codeforces` opens a terminal
+  picker with live queries, background archive paging and task selection;
+  piped output and `--json` keep the scriptable listing.
 - Organisation: `ls`, `ls --contests`, `ls --archived`, workspace and
   archive `search` with `--root`, `tag`, `untag`, `mark`, `notes`, and
   `status` with filters. Shared fuzzy queries (`-q`, UI `/`, switch picker)

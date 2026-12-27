@@ -12,7 +12,10 @@ pub fn entries(screen: Screen) -> Vec<Entry> {
         .filter(|row| {
             row.screen.is_none_or(|local| local == screen)
                 && !matches!(row.scope, Scope::Screens(screens) if !screens.contains(&screen))
-                && row.scope != Scope::Context(Context::Picker)
+                && !matches!(
+                    row.scope,
+                    Scope::Context(Context::Picker | Context::Contests | Context::Tasks)
+                )
         })
         .map(|row| (row.key_text(), row.label(), row.description()))
         .collect()

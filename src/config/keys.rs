@@ -18,6 +18,8 @@ pub const SCREENS: &[&str] = &[
     "transcript",
     "guided",
     "picker",
+    "contests",
+    "tasks",
 ];
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Target {
@@ -599,7 +601,9 @@ pub fn inspection(user: &UserKeys) -> BTreeMap<String, Vec<EffectiveBinding>> {
             user.effective(Context::Screen(screen), None),
         );
     }
-    scopes.insert("picker".into(), user.effective(Context::Picker, None));
+    for context in [Context::Picker, Context::Contests, Context::Tasks] {
+        scopes.insert(context.scope_name().into(), user.effective(context, None));
+    }
     for mode in user.modes.keys() {
         let scope = format!("mode.{mode}");
         scopes.insert(

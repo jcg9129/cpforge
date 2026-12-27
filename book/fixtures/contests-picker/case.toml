@@ -1,0 +1,11 @@
+schema = 1
+site = "atcoder"
+kind = "contest_list"
+
+[[exchange]]
+url = "https://atcoder.jp/contests/"
+conditional = false
+status = 200
+headers = [["Content-Type", "text/html; charset=utf-8"]]
+body = "body.html"
+body_encoding = "identity"

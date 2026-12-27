@@ -311,7 +311,7 @@ class SubstitutionTests(unittest.TestCase):
 class DeterminismTests(unittest.TestCase):
     def test_two_generations_for_all_ids_then_committed_check(self):
         items = images.captures()
-        self.assertEqual(len(items), 54)
+        self.assertEqual(len(items), 56)
         with tempfile.TemporaryDirectory(dir=images.ROOT) as temp:
             committed = Path(temp)
             calls = []
@@ -436,7 +436,7 @@ class BookTests(unittest.TestCase):
             self.assertLessEqual(item['columns'], 120)
             if item.get('steps'):
                 self.assertEqual(item['columns'], 100)
-                self.assertIn(item['command'], ('cpf ui', 'cpf switch'))
+                self.assertIn(item['command'], ('cpf ui', 'cpf switch', 'cpf contests atcoder'))
             for step in item.get('steps', []):
                 self.assertTrue(step['wait'])
                 self.assertLessEqual(step.get('timeout', 30), 60)
@@ -522,6 +522,8 @@ class BookTests(unittest.TestCase):
             'contest': ['https://atcoder.jp/contests/abc086/tasks',
                         'https://atcoder.jp/contests/abc086/tasks/abc086_a'],
             'product': ['https://atcoder.jp/contests/abc086/tasks/abc086_a'],
+            'contests-picker': ['https://atcoder.jp/contests/'],
+            'contests-tasks': ['https://atcoder.jp/contests/', 'https://atcoder.jp/contests/abc086/tasks'],
         }
         for kind, urls in expected_urls.items():
             with self.subTest(kind=kind):

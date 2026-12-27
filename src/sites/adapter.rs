@@ -332,6 +332,7 @@ pub struct Fetched<T> {
 }
 #[derive(Debug)]
 pub struct Member {
+    pub title: Option<String>,
     pub label: String,
     pub problem: ProblemRef,
 }

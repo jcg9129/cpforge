@@ -267,6 +267,7 @@ mod placeholder_tests {
             panic!()
         };
         let member = Member {
+            title: None,
             label: "A".into(),
             problem,
         };

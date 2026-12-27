@@ -410,7 +410,17 @@ pub(crate) fn contest(
         if !labels.insert(label.clone()) {
             return Err(fail("parser_failure", "duplicate"));
         }
-        members.push(Member { label, problem });
+        let title = row
+            .descendants()
+            .filter(|e| markers::LINK.matches(*e))
+            .filter(|e| e.attr("href").as_deref() == Some(expected_href.as_str()))
+            .map(|e| collapse(&e.text()))
+            .find(|text| text != &label && !text.is_empty() && text.len() <= 1024);
+        members.push(Member {
+            title,
+            label,
+            problem,
+        });
     }
     let titles: Vec<_> = markers::SIDEBAR
         .find(doc)

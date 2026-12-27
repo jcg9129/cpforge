@@ -22,6 +22,8 @@ pub enum Context {
     StressForm,
     StressControl,
     Picker,
+    Contests,
+    Tasks,
     Submission,
     Help,
 }
@@ -46,6 +48,8 @@ impl Context {
         match self {
             Self::Screen(screen) => screen.name(),
             Self::Picker => "picker",
+            Self::Contests => "contests",
+            Self::Tasks => "tasks",
             Self::Form | Self::FormReview => "guided",
             Self::StressForm | Self::StressControl => "stress",
             _ => "",

@@ -18,7 +18,7 @@ use crate::{
     transport,
 };
 use std::{
-    io::{self, Write},
+    io::{self, IsTerminal, Write},
     path::{Path, PathBuf},
 };
 
@@ -31,6 +31,10 @@ pub(crate) fn run(args: ContestArgs, config_path: Option<PathBuf>) -> Result<Exi
         delivery.preflight()?;
     }
     let cancel = CancelState::new();
+    #[cfg(feature = "ui")]
+    if interactive(&args) {
+        return execute(&args, config_path, &cancel, &mut delivery);
+    }
     let signals = crate::cancel_signals::CancelSignals::install(cancel.clone())
         .map_err(|error| Error::Internal(format!("contest signal listener: {error}")))?;
     let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
@@ -91,13 +95,14 @@ fn execute(
     let query = args
         .query
         .as_ref()
+        .filter(|_| !interactive(args))
         .map(|text| Query::parse(text, CONTEST_FIELDS))
         .transpose()?;
     let cwd = std::env::current_dir().map_err(|error| Error::Workspace(error.to_string()))?;
     let loaded = config::load_config(&ConfigRequest {
         current_dir: cwd.clone(),
         workspace_root: crate::workspace::find_optional_root(&cwd)?,
-        config_path,
+        config_path: config_path.clone(),
         environment: Environment {
             home: std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" })
                 .map(PathBuf::from),
@@ -144,6 +149,26 @@ fn execute(
     }
     let now = jiff::Timestamp::now();
     let refresh = index.needs_refresh(now, hours, args.refresh, offline);
+    #[cfg(feature = "ui")]
+    if interactive(args) {
+        let switch = !args.no_switch
+            && (args.switch
+                || merged
+                    .at(&["fetch", "switch"])
+                    .and_then(EffectiveNode::boolean)
+                    .unwrap_or(false));
+        return crate::ui::contests::run(super::interactive::Session {
+            args: args.clone(),
+            config: config_path,
+            index,
+            path,
+            base,
+            workspace: crate::workspace::find_optional_root(&cwd)?,
+            offline,
+            refresh,
+            switch,
+        });
+    }
     let archive =
         args.past && source.archive_url(1).is_some() && (refresh || !index.archive_complete);
     let mut from_cache = true;
@@ -267,4 +292,8 @@ async fn update(
         }
     }
     Ok(())
+}
+
+fn interactive(args: &ContestArgs) -> bool {
+    cfg!(feature = "ui") && !args.json && io::stdin().is_terminal() && io::stdout().is_terminal()
 }

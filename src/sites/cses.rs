@@ -335,7 +335,11 @@ pub(crate) fn contest(
         if !labels.insert(label.clone()) || !identities.insert(problem.identity.clone()) {
             return Err(fail("parser_failure", "duplicate"));
         }
-        members.push(Member { label, problem });
+        members.push(Member {
+            title: None,
+            label,
+            problem,
+        });
     }
     let title = collapse(&contest_title(doc)?.text());
     let title = (!title.is_empty() && title.len() <= 1024).then_some(title);
@@ -399,6 +403,7 @@ pub(crate) fn section(doc: &Document, reference: &SectionRef) -> Result<ProblemS
                 return Err(fail("parser_failure", "member"));
             }
             members.push(Member {
+                title: None,
                 label: problem.identity.native().into(),
                 problem,
             });

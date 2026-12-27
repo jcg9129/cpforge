@@ -7,6 +7,7 @@ mod binding_tests;
 use crate::config::key_actions as action_config;
 mod bindings;
 mod compare;
+pub(crate) mod contests;
 mod default_keys;
 mod details;
 mod doctor;

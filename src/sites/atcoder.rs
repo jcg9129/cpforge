@@ -315,7 +315,15 @@ pub(crate) fn contest(
         if !labels.insert(label.clone()) || !identities.insert(problem.identity.clone()) {
             return Err(fail("parser_failure", "duplicate"));
         }
-        members.push(Member { label, problem });
+        let title = cells
+            .get(1)
+            .map(|cell| collapse(&cell.text()))
+            .filter(|text| !text.is_empty() && text.len() <= 1024);
+        members.push(Member {
+            title,
+            label,
+            problem,
+        });
     }
     let title_nodes = markers::CONTEST_TITLE.find(doc);
     let title = (title_nodes.len() == 1)

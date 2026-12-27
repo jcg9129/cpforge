@@ -2073,7 +2073,8 @@ There is no scripting or workspace binding layer.
 | `ui.keys.<platform>.*` | Overlay of the same keys/tables: `unix`, then `linux`/`macos`/`windows`, as elsewhere |
 
 Screen names are `workspace`, `problem`, `live`, `history`, `comparison`,
-`palette_result`, `stress`, `transcript`, `guided`, and `picker`. Mode names
+`palette_result`, `stress`, `transcript`, `guided`, `picker`, `contests` and
+`tasks`. Mode names
 follow the configuration name rules (letter first, then ASCII letters, digits,
 `-`, `_`; platform overlay names are reserved).
 
@@ -2083,9 +2084,12 @@ A key-table entry is an action name string, `"none"`, an inline action table
 command and mode tables have exactly one field. The complete vocabulary,
 including 17 convenience aliases and string shorthand values, is in the
 [command reference](../commands.md#configurable-ui-keys) and checked against code.
-A command binding executes the resolved `[commands]` entry through the palette's
+In the workspace UI and switch picker, a command binding executes the resolved
+`[commands]` entry through the palette's
 `cpf --problem <selected-identity> cmd <name>` path, with the invocation's
 `--config`, working directory and environment. It requires a selected problem.
+The contest/task picker shows a message for command targets; its rows are
+remote candidates, so they have no selected workspace problem yet.
 
 Canonical key text preserves character case (`t` and `T` differ). Named keys
 are `space`, `enter`, `esc`, `backspace`, `tab`, `up`, `down`, `left`, `right`,
