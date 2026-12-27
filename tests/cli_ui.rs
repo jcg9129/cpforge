@@ -171,7 +171,7 @@ argv = ["/bin/sh", "{workspace}/bound.sh", "{problem_dir}/bound-marker"]
         .stdout(Stdio::piped());
     unsafe {
         command.pre_exec(|| {
-            if libc::setsid() == -1 || libc::ioctl(libc::STDIN_FILENO, libc::TIOCSCTTY, 0) == -1 {
+            if libc::setsid() == -1 || libc::ioctl(libc::STDIN_FILENO, TIOCSCTTY, 0) == -1 {
                 return Err(std::io::Error::last_os_error());
             }
             Ok(())
@@ -236,3 +236,10 @@ argv = ["/bin/sh", "{workspace}/bound.sh", "{problem_dir}/bound-marker"]
         std::thread::sleep(Duration::from_millis(10));
     }
 }
+
+// macOS declares TIOCSCTTY as u32 while ioctl takes an unsigned long request;
+// Linux already uses the request type.
+#[cfg(target_os = "macos")]
+const TIOCSCTTY: libc::c_ulong = libc::TIOCSCTTY as libc::c_ulong;
+#[cfg(not(target_os = "macos"))]
+const TIOCSCTTY: libc::c_ulong = libc::TIOCSCTTY;
