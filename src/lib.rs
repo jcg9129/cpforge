@@ -56,6 +56,7 @@ pub mod storage;
 mod stress_list;
 mod submit;
 pub mod supervisor;
+mod tabs;
 mod test_commands;
 pub mod tests_store;
 pub mod transport;
@@ -105,6 +106,7 @@ pub fn run(cli: Cli) -> Result<exit::ExitCode, Error> {
         }
         Some(Command::Fetch(args)) => return fetch_command::run(args, cli.config),
         Some(Command::Contests(args)) => return contests::run(args, cli.config),
+        Some(Command::Tabs(args)) => return tabs::run(args, cli.config),
         Some(Command::Archive(args)) => return archive::run(args, cli.config),
         Some(Command::Restore {
             snapshot,

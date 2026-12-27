@@ -49,6 +49,8 @@ pub enum Command {
     Fetch(FetchArgs),
     /// List contests from a judge and the local user index.
     Contests(ContestArgs),
+    /// Manage up to nine workspace work tabs.
+    Tabs(TabsArgs),
     /// Add tags to a problem or contest.
     Tag(TagArgs),
     /// Remove tags from a problem or contest.
@@ -997,6 +999,38 @@ pub struct ContestArgs {
     pub json: bool,
 }
 
+/// Workspace work tabs; JSON applies to the listing only.
+#[derive(Debug, Args)]
+#[command(args_conflicts_with_subcommands = true)]
+pub struct TabsArgs {
+    /// Write a schema-1 tabs document
+    #[arg(long)]
+    pub json: bool,
+    #[command(subcommand)]
+    pub command: Option<TabsCommand>,
+}
+#[derive(Debug, Subcommand)]
+pub enum TabsCommand {
+    /// Add problems or workspace contests (defaults to the current problem)
+    Add {
+        #[arg(value_name = "REF")]
+        references: Vec<String>,
+        #[arg(long)]
+        contest: bool,
+    },
+    /// Remove tabs by number or problem/contest reference
+    Rm {
+        #[arg(required = true, num_args = 1.., value_name = "N|REF")]
+        targets: Vec<String>,
+    },
+    /// Move tab n to position m
+    Move { n: usize, m: usize },
+    /// Select a tab and switch to its problem or show its contest
+    Go { n: usize },
+    /// Replace the record with an empty tab list
+    Clear,
+}
+
 impl Cli {
     /// Cross-command combinations involving the global selector are usage
     /// checks, performed before the unavailable-command boundary or any I/O.
@@ -1005,6 +1039,7 @@ impl Cli {
             Some(
                 Command::Fetch(_)
                 | Command::Contests(_)
+                | Command::Tabs(_)
                 | Command::Tag(_)
                 | Command::Untag(_)
                 | Command::Mark { .. }

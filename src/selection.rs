@@ -894,8 +894,20 @@ pub(crate) fn switch(
             );
         }
     }
+    switch_locked(guard, &cwd, reference, config_path, print_identity)
+}
+
+/// Shared switch operation; callers retain one lock through tab and selection
+/// publication. Hooks run after the guard is released.
+pub(crate) fn switch_locked(
+    guard: WorkspaceGuard<'_>,
+    cwd: &Path,
+    reference: &str,
+    config_path: Option<PathBuf>,
+    print_identity: bool,
+) -> Result<crate::exit::ExitCode, Error> {
     let problem = if reference == "." {
-        let selected = resolve(guard.root(), &cwd, None)?;
+        let selected = resolve(guard.root(), cwd, None)?;
         Problem {
             dir: selected.dir,
             identity: selected.identity,
@@ -905,6 +917,17 @@ pub(crate) fn switch(
     };
     // Reject a link in a tool-written path, even on a same-selection no-op.
     guard.check_path(".cpforge/state.toml")?;
+    guard.check_path(storage::tabs::PATH)?;
+    // Validate the optional record before publishing any selection. Stale
+    // targets need no resolution here and do not affect a normal switch.
+    let mut tabs = storage::tabs::load(guard.root())?;
+    let previous_tab = tabs.current();
+    if let Some(index) = tabs.entries().iter().position(|entry| {
+        entry.kind == storage::tabs::Kind::Problem
+            && entry.reference == problem.identity.to_string()
+    }) {
+        tabs.set_current(index + 1)?;
+    }
     let selected = Selected {
         root: guard.root().to_path_buf(),
         dir: problem.dir,
@@ -916,7 +939,7 @@ pub(crate) fn switch(
     let config = crate::config::load_config(
         &selected.config_request(ConfigRequest {
             config_path,
-            current_dir: cwd.clone(),
+            current_dir: cwd.to_path_buf(),
             environment: crate::config::Environment {
                 home: std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" })
                     .map(PathBuf::from),
@@ -939,9 +962,21 @@ pub(crate) fn switch(
             crate::stderrln!("cpf: warning: {warning}");
         }
     }
+    if tabs.current() != previous_tab {
+        let published = storage::tabs::save(&guard, &tabs)?;
+        let mut report = Report::default();
+        publication_warnings(
+            &mut report,
+            &guard.root().join(storage::tabs::PATH),
+            &published,
+        );
+        for warning in report.warnings {
+            crate::stderrln!("cpf: warning: {warning}");
+        }
+    }
     crate::active_link::switch(&guard, &selected.identity);
     drop(guard);
-    match canonical(&cwd) {
+    match canonical(cwd) {
         Ok(physical_cwd) => {
             if let Some(name) =
                 cwd_name(&selected.root, &physical_cwd, Layout::read(&selected.root)?)

@@ -148,7 +148,7 @@ impl Inspection<'_, '_> {
                     self.directory(&path);
                 }
                 Some("lock") => {} // Never open, read, replace or remove the lock file.
-                Some("state.toml" | "layout.toml" | "job-seq") => {}
+                Some("state.toml" | "layout.toml" | "job-seq" | "tabs.toml") => {}
                 _ => self.note(&path, "unexpected entry in reserved tree; kept"),
             }
         }
@@ -158,6 +158,35 @@ impl Inspection<'_, '_> {
                 self.record(&state, crate::selection::read_state(&state));
             }
             Err(error) => self.note(&state, format!("unreadable: {error}")),
+        }
+        let tabs_path = metadata.join("tabs.toml");
+        match self
+            .guard
+            .check_path(&tabs_path)
+            .map_err(Error::from)
+            .and_then(|_| crate::storage::tabs::load(root))
+        {
+            Ok(tabs) => {
+                for (index, entry) in tabs.entries().iter().enumerate() {
+                    if crate::storage::tabs::resolve(root, entry)
+                        == crate::storage::tabs::Target::Missing
+                    {
+                        let n = index + 1;
+                        self.note(
+                            &tabs_path,
+                            format!(
+                                "warning: tab {n}: missing {} {}; use cpf tabs rm {n}",
+                                entry.kind.token(),
+                                entry.reference
+                            ),
+                        );
+                    }
+                }
+            }
+            Err(error) => self.note(
+                &tabs_path,
+                format!("warning: {error}; kept (cpf tabs clear to replace)"),
+            ),
         }
         let sequence = metadata.join("job-seq");
         match self.guard.check_path(&sequence) {

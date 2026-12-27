@@ -562,3 +562,39 @@ fn panicking_switch_hook_job_exits_seventy_after_committing_selection() {
     assert_eq!(report["executions"][0]["invariant"], "record_missing");
     assert!(report["executions"][0]["summary"].is_null());
 }
+
+#[test]
+fn tabs_go_runs_switch_hooks_after_selection_and_active_link_publication() {
+    let w = Workspace::new(
+        "grep -q \"$1\" \"$2/.cpforge/state.toml\" || exit 22\ncat \"$2/active/problem.toml\" | grep -q \"$1\" || exit 23\necho \"$1\" >> \"$2/tab-hooks\"\nexit 3\n",
+    );
+    w.trust(true);
+    let mut config = fs::read_to_string(w.path("cpforge.toml")).unwrap();
+    config.push_str("\n[workspace]\nactive='active'\n");
+    w.write("cpforge.toml", &config);
+    let output = w.run(&["tabs", "add", "A", "B"]);
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+    for _ in 0..2 {
+        let output = w.run(&["tabs", "go", "2"]);
+        assert_eq!(output.status.code(), Some(0), "{output:?}");
+        assert_eq!(output.stdout, b"local:B\n");
+        assert!(String::from_utf8_lossy(&output.stderr).contains("hook h: failed"));
+        assert_eq!(
+            fs::read_link(w.path("active")).unwrap(),
+            PathBuf::from("problems/B")
+        );
+        assert_eq!(
+            cpforge::storage::tabs::load(&w.0).unwrap().current(),
+            Some(2)
+        );
+    }
+    assert_eq!(
+        fs::read_to_string(w.path("tab-hooks")).unwrap(),
+        "local:B\nlocal:B\n"
+    );
+    for report in w.reports() {
+        assert_eq!(report["command"], "hook");
+        assert_eq!(report["hooks"][0]["trigger"], "on_switch");
+        assert_eq!(report["result"]["verdict"], "nonzero_exit");
+    }
+}

@@ -1380,6 +1380,9 @@ bytes to a role or judge; judge entries still fit 11 KiB, role entries need
 | `stress_failures` (§4.15) | `schema`, `document`, `platform`, `problem` 72, 10 000 × 1 391 + 9 999 commas + brackets, `entries_dropped`, keys | 13 920 237 ≤ **14 MiB** (14 680 064) |
 | `config_show`, `status`, `ls`, `search`, `notes`, `archive_plan`, `archive`, `restore`, `fetch`, `contests` | lists workspace/index-sized and uncapped (the archive documents bounded by the archive contract's limits); written only to stdout, never persisted or reserved | no fixed bound |
 
+The stdout-only `tabs` document contains at most nine entries (§6.1), with no
+fixed byte bound and no report reservation.
+
 N is the number of planned executions (≤ 10 000, C §8.2), N_t the number
 of `tests[]` entries (selected tests, ≤ 10 000; may exceed N for output-only), N_a the number of
 `aggregates[]` entries (≤ N), and T the per-test bound of the job's
@@ -3009,6 +3012,32 @@ Fixtures: `ls_archived.json`, `search_archives.json`, `archive_plan.json`,
 `archive.json`, `archive_incomplete.json`, `restore.json` (encoder vectors
 and the oracle round trip).
 
+**`tabs` document** (`cpf tabs --json`, W5a, schema 1):
+
+```text
+{schema: 1, document: "tabs", platform: "unix"|"windows",
+ current: number|null,
+ tabs: [{n: number, kind: "problem"|"contest", ref: string,
+         name: string, missing: bool, status: string|null}]}
+```
+
+`tabs` contains at most nine entries, in record order. `n` is the one-based
+position as a JSON integer; `current` is an existing position or null (always
+null for an empty list). `(kind, ref)` pairs are unique. A problem `ref` is its
+canonical identity; a contest `ref` is its workspace name. `name` is the
+problem name or contest name, falling back to `ref` when the target is missing.
+`missing` includes removed and archived targets. `status` is the problem's
+stored workflow value, exactly `status.problems[].user_status` (null when
+absent); it is null for contests and missing targets. Human output uses
+`new` for an absent workflow value, like `ls`.
+
+Only the listing accepts `--json`. Workspace/read failures use the standard
+`error` document with command `tabs`; argument failures use the usual usage
+exit 2. Tabs documents are stdout-only and never persisted as reports.
+The workspace's TOML record is independent of this report schema. Fixtures
+and independent reconstruction: `src/report/wire/fixtures/tabs_documents.json`
+and `tabs_oracle.py`.
+
 **`contests` document** (`cpf contests <site> --json`, W4d, schema 1):
 
 ```text
@@ -4397,6 +4426,7 @@ capped list followed by `<name>_dropped`, `[T; ≤n]` a bounded list.
 | `archive_plan` | `cpf archive --json` (plan mode) | never | §6.1 | none |
 | `archive` | `cpf archive --apply --json`, `--resume --json` | never | §6.1 | none |
 | `restore` | `cpf restore --json` | never | §6.1 | none |
+| `tabs` | `cpf tabs --json` | never | §6.1 | at most nine entries; no fixed byte bound |
 | `contests` | `cpf contests <site> --json` | never | §6.1, sites contract §12 | none |
 | `fetch` | `cpf fetch --json` | never | §6.1, sites contract §11.2 | none |
 
@@ -4776,6 +4806,8 @@ final envelope `report` {`report`}.
 - `error`: `command` (any command token, including `fetch`, `status`,
   `ls`, `search`, `notes`, `archive`, `restore`, `stress`,
   `submit_prep`), `class`, `exit`, `error`, `diagnostics` + dropped.
+- `tabs` (schema 1): `current` (one-based JSON integer or null), `tabs`
+  [{`n`, `kind` (`problem`, `contest`), `ref`, `name`, `missing`, `status`}].
 - `status`: `problems` [`Problem` {`problem`, `tags`, `user_status`,
   `missing_registered`, `untracked`, `targets` [`Target` {`target`
   (`solution`), `fact_state` (`missing`, `unreadable`, `malformed`,

@@ -120,6 +120,9 @@ pub fn read_document_kind(bytes: &[u8]) -> Result<crate::report::DocumentKind> {
     if kind == crate::report::DocumentKind::Contests {
         read_contests(bytes)?;
     }
+    if kind == crate::report::DocumentKind::Tabs {
+        read_tabs(bytes)?;
+    }
     Ok(kind)
 }
 
@@ -130,6 +133,17 @@ pub fn read_contests(bytes: &[u8]) -> Result<super::ContestsDocument> {
         serde_json::from_value(value.clone()).map_err(|_| Error("invalid contests document"))?;
     super::contests::validate(&result)?;
     let expected = serde_json::to_value(&result).map_err(|_| Error("invalid contests document"))?;
+    super::value::required(&value, &expected)?;
+    Ok(result)
+}
+
+/// Validate the complete schema-1 workspace tab listing.
+pub fn read_tabs(bytes: &[u8]) -> Result<super::TabsDocument> {
+    let value = read_json(bytes)?;
+    let result: super::TabsDocument =
+        serde_json::from_value(value.clone()).map_err(|_| Error("invalid tabs document"))?;
+    super::tabs::validate(&result)?;
+    let expected = serde_json::to_value(&result).map_err(|_| Error("invalid tabs document"))?;
     super::value::required(&value, &expected)?;
     Ok(result)
 }

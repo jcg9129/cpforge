@@ -12,6 +12,7 @@ problems, and seeded stress testing.
 Early development. The following commands are implemented:
 
 - Workspace and selection: `init`, `layout`, `add`, `current`, `switch`.
+- Work tabs: keep up to nine problems or workspace contests with `cpf tabs`.
 - Terminal interface: [`ui`](docs/commands.md#terminal-interface) for the workspace,
   test reports and diffs, live test jobs, editor and source-copy submission
   (default `ui` feature). History and comparison headers include problem titles

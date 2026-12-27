@@ -32,7 +32,7 @@ cpf --version
   a top-level option. With no command, cpf prints help.
 
 Global options may appear after the subcommand. `--problem` is rejected
-with `fetch`, `tag`, `untag`, `mark`, `archive`, `restore`, `quarantine`,
+with `fetch`, `tabs`, `tag`, `untag`, `mark`, `archive`, `restore`, `quarantine`,
 `cache` and `prune`; use target operands where available. `notes` and `edit` accept
 it only without their own operands. It selects a problem, never a contest.
 
@@ -159,6 +159,64 @@ or selection errors, including no selected problem; 10 for an editor that
 cannot be started, cannot be waited on, or exits unsuccessfully (an external
 program infrastructure failure). A start failure names
 the editor program.
+
+## Work tabs
+
+```text
+cpf tabs [--json]
+cpf tabs add [<ref>…] [--contest]
+cpf tabs rm <n|ref>…
+cpf tabs move <n> <m>
+cpf tabs go <n>
+cpf tabs clear
+```
+
+Tabs remember up to nine problems or workspace contests in order. All commands
+require a workspace. `add` resolves the same problem references as `switch`
+(name, canonical identity, key, URL, unique short name, `.`, or
+`<contest>/<label>`); without a reference it adds the current problem.
+`--contest` requires a contest reference. A reference naming a workspace
+contest and no problem adds that contest automatically; a name naming both
+requires `--contest` for the contest or a canonical problem identity.
+`contest:<name>` also selects a contest explicitly.
+
+Several references add in order, and the whole add fails with exit 2 before
+publication if it would exceed nine tabs. Existing entries report
+`already tab n` and succeed without duplication. Each new entry prints
+`tab n: <kind> <name>`. The first new entry becomes current only when no tab
+was current. Adding a tab does not switch the selected problem.
+
+Positions start at 1. `rm` accepts positions or references; several positions
+refer to the original listing. Removing the current tab selects its next
+surviving neighbor, or the previous one when it was last. `move` shifts the
+other entries and keeps the current tab attached to its target. A numeric
+`rm` operand means a tab position; use a canonical identity to remove a
+problem whose name is numeric.
+
+`go` on a problem tab calls the normal switch operation, updating the saved
+selection and `active` link and running `on_switch` with the same output and
+exit codes. A contest tab becomes current and prints its members through the
+workspace member listing (`cpf ls --contest <name>`); it leaves the selected
+problem alone.
+`cpf switch <ref>` also makes a matching problem tab current, and continues
+to treat numeric references as problem names.
+
+The plain listing shows position, `*` for current, kind, name and workflow
+status (`new` by default, `-` for contests). Empty lists print
+`no tabs (cpf tabs add)`. `--json` applies to the listing only and emits the
+schema-1 `tabs` document (report contract §6.1), with a nullable current
+position and ordered entries. Its `status` is the stored `user_status` value
+from `cpf status --json` (null when absent), and is null for contests and
+missing targets.
+
+The tool-owned record is `.cpforge/tabs.toml`, covered by `cpf gitignore`;
+it is never stored in user configuration. Mutations publish atomically under
+the workspace lock. A missing file means no tabs. Malformed files and unknown
+versions fail with exit 8 and name the file (also before a switch changes
+selection); `clear` explicitly replaces the
+record with an empty list. Removed or archived targets remain listed as
+`missing`; `go` on one fails with exit 8. `fsck` warns with
+`cpf tabs rm <n>` and keeps these entries, including with `--apply`.
 
 ## Build, test and console run
 
@@ -3228,7 +3286,7 @@ Cleanup also removes unreferenced submission versions as described above.
 The following are kept: the current submission of each problem, run facts, fetch records
 (`.cpforge/fetch/`), archive transactions and the quarantine
 (`.cpforge/archive/`, `.cpforge/quarantine/`; see "Archiving"), saved stress
-failures, notes, the job counter, `state.toml`, the lock, and all problem and
+failures, notes, the job counter, `state.toml`, `tabs.toml`, the lock, and all problem and
 contest files. Like every command that takes the workspace lock, both forms
 first clean up temporary files left by an interrupted cpf.
 
@@ -3258,6 +3316,7 @@ cpf gitignore [--write]
 .cpforge/submit/
 .cpforge/archive/
 .cpforge/quarantine/
+.cpforge/tabs.toml
 # optional: .cpforge/facts/
 # optional: .cpforge/fetch/
 # optional: problems/*/stress/failures/
@@ -3334,7 +3393,10 @@ cpf fsck [--apply]
 problem directories without `problem.toml`, record schema/classification
 problems, overlapping provenance, invalid `[files]` entries, orphan facts,
 facts for unknown targets, unexpected entries in reserved trees and the
-state of the admission sequence (`.cpforge/job-seq`). Invalid file provenance
+state of the admission sequence (`.cpforge/job-seq`). It also warns about
+missing targets in `.cpforge/tabs.toml`, suggesting `cpf tabs rm <n>`;
+`--apply` preserves all tabs. Malformed or unknown-version tab records are
+reported and kept; `cpf tabs clear` explicitly replaces them. Invalid file provenance
 is reported and ignored by status as well. Broken or newer-format problem
 metadata does not establish that the problem was deleted.
 

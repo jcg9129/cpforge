@@ -1834,6 +1834,8 @@ def verify_cli_judge_fingerprint():
 if __name__ == "__main__":
     from schema_oracle import verify as verify_schema
     verify_schema()
+    from tabs_oracle import verify as verify_tabs
+    verify_tabs()
     from cache_clear_oracle import verify as verify_cache_clear
     verify_cache_clear()
     verify()

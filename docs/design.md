@@ -105,6 +105,7 @@ unchecked remote strings; case-insensitive collisions are detected.
   cpforge.toml                     # workspace config, schema version
   .cpforge/
     state.toml                  # current selection, history
+    tabs.toml                   # ordered work tabs and current position (version 1)
     lock                        # workspace lock for mutating operations
     cache/                      # HTTP cache (conditional requests); deletable
     runs/<job-id>/              # per-run work dirs, outputs, reports (pruned)

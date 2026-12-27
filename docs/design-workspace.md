@@ -75,6 +75,7 @@ them belongs to cpf, whoever created it, and the documentation says so:
 | `<root>/.cpforge/staging/` | only by its owner protocol (S §3) | |
 | `<root>/.cpforge/facts/` | no | run facts (§3.2) |
 | `<root>/.cpforge/state.toml`, `lock` | no | S §3 |
+| `<root>/.cpforge/tabs.toml` | only by `cpf tabs clear` | version-1 ordered work tabs (at most nine), canonical problem identities or workspace contest names and an optional one-based current position; atomically replaced under the workspace lock; stale targets are retained and reported by `fsck` |
 | `<root>/.cpforge/job-seq` | no | admission sequence (§3.2) |
 | `<root>/.cpforge/downloads/` | only by its lease protocol (storage contract §5.8.3) | download areas of running fetches |
 | `<root>/.cpforge/fetch/` | no | fetch journals, history and status (storage contract §5.8.2); moved with its problem by archive retirement |

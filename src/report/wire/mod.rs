@@ -14,8 +14,10 @@
 mod artifacts;
 mod cache;
 mod contests;
+mod tabs;
 pub use cache::{CacheClear, encode_cache_clear};
 pub use contests::{ContestsDocument, encode_contests};
+pub use tabs::{TabEntry, TabsDocument, encode_tabs};
 mod events;
 mod fetch;
 pub(crate) use fetch::encode_fetch;
