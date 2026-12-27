@@ -1,5 +1,5 @@
 //! Transcript navigation and playback effects, kept separate from common UI state.
-use super::actions::{Action, Playback};
+use super::actions::{Action, Playback as PlaybackMode};
 
 use super::{
     documents::Report,
@@ -327,9 +327,9 @@ pub fn apply(state: &mut State, action: Action) -> Option<Vec<Effect>> {
             if !state.active && !state.busy && timeline.saved_report.is_none() =>
         {
             let mode = match mode {
-                Playback::Current => 'P',
-                Playback::Preserved => 'B',
-                Playback::Eager => 'E',
+                PlaybackMode::Current => 'P',
+                PlaybackMode::Preserved => 'B',
+                PlaybackMode::Eager => 'E',
             };
             let problem = timeline.source_problem.clone();
             let persistent = timeline.session.as_ref().is_some_and(|s| s.persistent);
