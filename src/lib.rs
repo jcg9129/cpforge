@@ -25,6 +25,7 @@ pub mod color;
 pub mod compare;
 pub mod config;
 mod config_commands;
+pub mod contests;
 mod edit;
 mod editor;
 pub mod error;
@@ -103,6 +104,7 @@ pub fn run(cli: Cli) -> Result<exit::ExitCode, Error> {
             );
         }
         Some(Command::Fetch(args)) => return fetch_command::run(args, cli.config),
+        Some(Command::Contests(args)) => return contests::run(args, cli.config),
         Some(Command::Archive(args)) => return archive::run(args, cli.config),
         Some(Command::Restore {
             snapshot,

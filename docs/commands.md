@@ -1121,6 +1121,75 @@ Source-copy `submit-prep`, including `--copy`, is available on every OS.
 - Programs that leave their process group (for example with `setsid`) are not
   stopped.
 
+# Finding contests
+
+```
+cpf contests <site> [--upcoming] [--running] [--past] [--gym]
+                    [-q|--query <q>] [--refresh] [--offline] [--json]
+```
+
+List public contests from `codeforces` or `atcoder`, including outside a
+workspace. `--gym` selects Codeforces public Gym contests instead of regular
+contests; it is a usage error on another site. Other site tokens fail with
+`unsupported{contest_list}`, exit 2, and the supported sites.
+
+```sh
+cpf contests codeforces --upcoming
+cpf contests codeforces --gym -q 'title:training'
+cpf contests atcoder --running --upcoming
+cpf contests atcoder --past -q 'start:2026-01-01..2026-12-31'
+cpf contests atcoder --offline --json
+cpf contests codeforces --refresh --json
+```
+
+The plain table shows phase, local start (`YYYY-MM-DD HH:MM`), duration
+(`H:MM`), native id and title. Unknown start/duration is `-`. Running contests
+come first, followed by upcoming contests in start order, then ended contests
+with the newest first. Missing starts follow known starts within their phase;
+identity breaks ties. This branch always prints the table, including in a
+terminal. Without phase flags, every phase known in the index is included;
+multiple flags select their union. An empty filtered result succeeds.
+
+`-q` uses the shared query language (words, quotes, parentheses, negation, OR,
+and comma alternatives). Plain words fuzzy-match title and contest identity.
+Contest fields are `phase:upcoming|running|ended`, `start:<date-range>`,
+`title:<fuzzy-text>`, and `kind:contest|gym`. The pipes here describe allowed
+values; use e.g. `phase:running,ended` for alternatives. `start:` has the same
+local-day and range semantics as problem date filters. Unknown fields, invalid
+values and syntax errors report a column and exit 2.
+
+The long-lived index is `<user-cache>/contests/<site>-<kind>.json`. Its base is
+`CPF_CACHE_DIR`, then user `http.cache_dir`, then the platform cache default
+(the same base as the shared HTTP permit). It is separate from workspace HTTP
+response bodies. Listing creates no workspace records. Refreshes merge by
+identity: entries already ended in the index are retained permanently and
+never replaced; other entries can change title, start, duration and phase.
+There are no per-contest detail requests for ended entries.
+
+`contests.refresh_hours` is a finite number ≥ 0 in user or workspace
+configuration, default 6. The current list refreshes when never fetched or older
+than that interval. Set `0` to refresh it only with `--refresh`, including when
+no index exists yet. `--refresh` always requests the current list. `--offline`
+(and `http.offline`) takes precedence and uses the index alone; an empty or
+absent index is `offline_miss`, exit 12. A query matching nothing is not a miss.
+
+For AtCoder, `--past` also walks archive pages. It resumes the first unfinished
+page, or rechecks page 1 on refresh and stops at the first page adding no new
+identity. An empty page ends the archive. Progress is saved after every
+successful page, so another invocation can continue after a budget or network
+failure. Once the end is known, fresh-index calls avoid the archive; refresh
+rechecks it. The shared request budget can require several invocations to
+finish an initial archive scan.
+
+Each index publication writes a temporary file and atomically renames it.
+Concurrent commands need no index lock: readers see a whole file and the last
+writer wins. A concurrent writer may supersede another command's additions;
+a later refresh can rediscover them. `--json` emits the schema-1 `contests`
+document (report contract §6.1), with UTC timestamps, canonical fetch URLs,
+`fetchable`, source/cache information and query scores when the query has words.
+Network, challenge, rate-limit and parser failures use the shared fetch outcome
+table and exit codes. Earlier successful archive pages remain saved on failure.
+
 # Fetching problems
 
 `cpf fetch` downloads and safely refetches problems and samples.

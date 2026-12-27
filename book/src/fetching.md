@@ -32,6 +32,28 @@ or `view3.php?chapterid=<n>`) fetch samples and metadata through the public JSON
 API. Requests are spaced 10 seconds apart. Saved HTML is unsupported because
 the Moodle page is a shell; refetch online or from the offline API cache.
 
+## Find a contest
+
+List contests before fetching one:
+
+```sh
+cpf contests codeforces --upcoming
+cpf contests atcoder --running --upcoming
+cpf contests atcoder --past -q 'title:beginner start:2026-01-01..2026-12-31'
+cpf contests codeforces --gym
+```
+
+The table shows local start times and durations, with running contests first.
+Use its contest URL from `--json` with `cpf fetch`, or open the contest on the
+judge. AtCoder upcoming contests have no fetchable tasks yet.
+
+The index lives in your user cache and also works outside a workspace. Ended
+contests stay there permanently. Current listings refresh after six hours;
+`--refresh` forces a check and `--offline` reads the index without a request.
+Set `[contests] refresh_hours = 0` in user or workspace configuration to refresh
+only when requested. AtCoder `--past` walks its archive and saves progress
+between calls; a large archive may take several calls under the request budget.
+
 ## Contests and selection
 
 Fetch a contest URL and select a task label:

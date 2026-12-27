@@ -13,7 +13,9 @@
 //! encoding has no process-status, publication, delivery, or settlement effects.
 mod artifacts;
 mod cache;
+mod contests;
 pub use cache::{CacheClear, encode_cache_clear};
+pub use contests::{ContestsDocument, encode_contests};
 mod events;
 mod fetch;
 pub(crate) use fetch::encode_fetch;

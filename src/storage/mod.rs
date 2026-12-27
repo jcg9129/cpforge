@@ -11,6 +11,7 @@
 
 pub mod admission;
 mod archive_root;
+pub(crate) mod contest_index;
 pub use archive_root::{ArchiveRootGuard, ArchiveRootLock, resolve_archive_root};
 pub(crate) use archive_root::{
     check_layout as check_archive_layout, validate_marker as validate_archive_marker,

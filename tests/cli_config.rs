@@ -849,3 +849,22 @@ fn workspace_ui_keys_are_rejected_as_user_settings() {
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(stderr.contains("ui.keys is a user setting"), "{stderr}");
 }
+
+#[test]
+fn contest_refresh_default_and_workspace_override_are_visible() {
+    let f = Fixture::new(true);
+    let value = json(&f.run(&["config", "show", "--json"], 0));
+    assert_eq!(value["config"]["contests"]["refresh_hours"], "6");
+    f.write(
+        "user/cpforge/config.toml",
+        "schema=1\n[contests]\nrefresh_hours=0.5\n",
+    );
+    let value = json(&f.run(&["config", "show", "--json"], 0));
+    assert_eq!(
+        value["config"]["contests"]["refresh_hours"]["bits"],
+        format!("{:016x}", 0.5_f64.to_bits())
+    );
+    f.write("cpforge.toml", "schema=1\n[contests]\nrefresh_hours=0\n");
+    let value = json(&f.run(&["config", "show", "--json"], 0));
+    assert_eq!(value["config"]["contests"]["refresh_hours"], "0");
+}

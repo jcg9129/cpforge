@@ -12,6 +12,7 @@ pub(super) enum Surface {
     SubmitStage,
     Version,
     Http,
+    Contests,
     Fetch,
     Sites,
     Atcoder,
@@ -51,6 +52,8 @@ retention_days = 30
 clipboard = false
 [fetch]
 switch = false
+[contests]
+refresh_hours = 6
 [http]
 offline = false
 [sites.atcoder]
@@ -234,6 +237,16 @@ impl Validator<'_> {
                     } else {
                         self.path(n, platform, active);
                     }
+                }
+            }
+            (S::Contests, "refresh_hours") => {
+                let valid = match n.value {
+                    RawValue::Integer(value) => value >= 0,
+                    RawValue::Float(value) => value.is_finite() && value >= 0.0,
+                    _ => false,
+                };
+                if !valid {
+                    self.error(n, "expected a finite number >= 0");
                 }
             }
             (S::Atcoder, "language") => self.choice(n, &["en", "ja"]),

@@ -47,6 +47,8 @@ pub enum Command {
     },
     /// Fetch problems, contests or problemset sections from supported judges (see docs/commands.md for the sites), or inspect fetch history
     Fetch(FetchArgs),
+    /// List contests from a judge and the local user index.
+    Contests(ContestArgs),
     /// Add tags to a problem or contest.
     Tag(TagArgs),
     /// Remove tags from a problem or contest.
@@ -958,6 +960,37 @@ pub(crate) fn date_range(value: &str) -> Result<String, String> {
     }
 }
 
+/// Public contest listing; independent of workspace selection.
+#[derive(Clone, Debug, Args)]
+pub struct ContestArgs {
+    /// Judge: codeforces or atcoder
+    pub site: String,
+    /// Include upcoming contests
+    #[arg(long)]
+    pub upcoming: bool,
+    /// Include running contests
+    #[arg(long)]
+    pub running: bool,
+    /// Include ended contests; also walk AtCoder archive pages
+    #[arg(long)]
+    pub past: bool,
+    /// List public Codeforces Gym contests
+    #[arg(long)]
+    pub gym: bool,
+    /// Filter with the contest query language
+    #[arg(short = 'q', long, allow_hyphen_values = true)]
+    pub query: Option<String>,
+    /// Refresh the current list regardless of its age
+    #[arg(long)]
+    pub refresh: bool,
+    /// Use only the local contest index
+    #[arg(long)]
+    pub offline: bool,
+    /// Write a schema-1 contests document
+    #[arg(long)]
+    pub json: bool,
+}
+
 impl Cli {
     /// Cross-command combinations involving the global selector are usage
     /// checks, performed before the unavailable-command boundary or any I/O.
@@ -965,6 +998,7 @@ impl Cli {
         let reason = match self.command.as_ref() {
             Some(
                 Command::Fetch(_)
+                | Command::Contests(_)
                 | Command::Tag(_)
                 | Command::Untag(_)
                 | Command::Mark { .. }

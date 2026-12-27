@@ -1,0 +1,8 @@
+{"status":"OK","result":[
+{"id":101,"name":"Future Round","type":"CF","phase":"BEFORE","durationSeconds":7200,"startTimeSeconds":1800000000,"relativeTimeSeconds":-100,"frozen":false},
+{"id":102,"name":"Coding Round","phase":"CODING","durationSeconds":9000,"startTimeSeconds":1799990000},
+{"id":103,"name":"Pending Round","phase":"PENDING_SYSTEM_TEST","durationSeconds":3600,"startTimeSeconds":1799980000},
+{"id":104,"name":"Testing Round","phase":"SYSTEM_TEST","durationSeconds":3600,"startTimeSeconds":1799970000},
+{"id":105,"name":"Finished Round","phase":"FINISHED","durationSeconds":3600,"startTimeSeconds":1799960000},
+{"id":106,"name":"Unscheduled Round","phase":"BEFORE","durationSeconds":10800}
+]}

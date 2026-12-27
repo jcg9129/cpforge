@@ -5184,3 +5184,93 @@ are in `sites::matcom::tests`, TLS/cache/budgets in
 | SI-55.04 | MathJax rendered hints versus TeX; exact Unicode/entities/CRLF/br/empty sample; copy/overflow decoration; missing/duplicate side/text; 0/64/65 samples | shared hints from statement only; ordered §7 bytes; no_samples/pairing/too_many_samples |
 | SI-55.05 | out-of-ID-order labels, bad label, foreign/missing member, duplicate label/ID with different slugs, missing/duplicate/empty table and title, 10 000/10 001, --only and 51 members | table order and listed URLs; parser failures before publication; valid empty contest; shared selection bounds |
 | SI-55.06 | CLI cache/refetch by identity/key, changed-slug metadata, status/fsck/both layouts and migration, contest selection/refetch, saved HTML, UTF-8 reproducibility/private packaging/count, permit/SAN/docs/CLI lists | stored URL reused; zero offline/saved requests; 45 harness adapters; regenerated DER; no MatCom live smoke entry |
+
+
+## 12. Public contest listings and the long-lived index (W4d)
+
+`cpf contests codeforces|atcoder` uses one common contest-entry shape and a
+per-site `ContestSource`. Listing, sorting, query evaluation and report encoding
+must not depend on site parsing. It works outside a workspace and writes only
+under the user cache base resolved by §4.1. `--gym` is Codeforces-only. Unsupported
+sites are `unsupported{contest_list}`, usage exit 2, with both supported names.
+
+### 12.1 Sources
+
+All source requests are plain HTTPS GETs through the shared dispatcher, host
+permit, courtesy spacing, invocation budgets and ordered outcome/challenge
+tables. No browser, script execution, login or extra per-contest requests.
+Index freshness governs whether to request; refreshes bypass HTTP body freshness.
+The current implementation uses the dispatcher directly and does not store a
+second response-body cache for listings.
+
+| Site/kind | Current endpoint | Archive |
+| --- | --- | --- |
+| Codeforces contest | `https://codeforces.com/api/contest.list?gym=false` | none; current API includes ended entries |
+| Codeforces public Gym | `https://codeforces.com/api/contest.list?gym=true` | none |
+| AtCoder contest | `https://atcoder.jp/contests/` | `https://atcoder.jp/contests/archive?page=N`, 50 rows per ordinary page |
+
+Codeforces uses its existing spacing. **Only `api/contest.list` increases both
+wire and decoded body caps from the shared 8 MiB to 16 MiB**, for large Gym
+responses. All other endpoints retain their caps. Require API `status: "OK"`
+and `result` array. Other status is `parser_failure{metadata}`; include at most
+200 characters of whitespace-collapsed, control-free API `comment` in the human
+message. Malformed JSON, identities, phases or required row metadata have that
+same failure. Map `BEFORE` to upcoming; `CODING`, `PENDING_SYSTEM_TEST`,
+`SYSTEM_TEST` to running; `FINISHED` to ended. Use `name`, `durationSeconds`,
+and optional `startTimeSeconds` (Unix seconds, converted to UTC; absent/null is
+unknown). Ignore `type`, `relativeTimeSeconds`, `frozen` and extra Gym fields.
+Use `codeforces:<id>` / `codeforces:gym<id>` with the existing numeric grammar,
+URLs `/contest/<id>` / `/gym/<id>`, and `fetchable: true`.
+
+AtCoder parses only tables in `div#contest-table-action` (running, optional),
+`div#contest-table-upcoming` and `div#contest-table-recent` (ended). Ignore
+permanent and daily tables entirely. Each direct `tbody > tr` must have at least
+three `td`s. The first has exactly one `time.fixtime` containing
+`YYYY-MM-DD HH:MM:SS+0900`; honor the numeric offset when converting to UTC.
+The second has exactly one link beginning `/contests/`, whose contest slug
+passes the existing AtCoder grammar. Collapse its text for the title. The third
+contains `HH:MM`: hours can exceed 99, minutes must be 00–59, and the checked
+seconds calculation must fit a nonnegative integer. Malformed rows are
+`parser_failure{member}` with no row contents in the diagnostic. Emit
+`atcoder:<slug>` and canonical `https://atcoder.jp/contests/<slug>/tasks`.
+Upcoming is not fetchable; running/ended are fetchable. The existing challenge
+and login marker tables run before parsing and before recording HTTP outcomes.
+
+With `--past`, parse the archive's single `table > tbody` using the same row
+rules, marking entries ended. No tbody or no rows means past the end. More than
+one tbody or malformed rows is `parser_failure{member}`. Robots allows the
+current-list and archive paths. Redirects must retain the exact requested
+endpoint; login redirects are `auth_required`.
+
+### 12.2 Index, refresh and concurrency
+
+Store `<cache-base>/contests/<site>-<kind>.json`, schema 1, containing
+`refreshed_at` (UTC or null), `archive_pages_done` (unique positive page numbers),
+`archive_complete` (whether an empty terminal page was seen; defaults false),
+and common entries without query scores. The index is the source of truth.
+Ended entries are kept permanently and never replaced or fetched individually.
+Merge by identity: insert unseen entries and replace only those not already
+ended in the index. Current-list responses necessarily still include ended
+metadata, which is ignored for existing ended identities.
+
+`contests.refresh_hours` is a finite number ≥ 0 in user and workspace layers,
+default 6. Refresh the current list when never fetched or strictly older than
+the interval. Zero disables automatic current refresh, even on an empty index.
+`--refresh` forces it; `--offline` / `http.offline` always forbids source requests
+and writes. Offline with no entries is `offline_miss`, exit 12; an empty query
+result from a nonempty index succeeds. Tests inject the clock into age decisions.
+
+AtCoder `--past` resumes the first page not in `archive_pages_done`. A current
+refresh starts at page 1 and stops at the first page adding no identity. An empty
+page ends any walk and is recorded as done with `archive_complete=true`.
+Once complete, fresh-index calls avoid archive requests. Save after each
+successful page and current-list fetch, preserving progress if a later request
+fails or the shared budget is exhausted. A subsequent fresh-index `--past` can
+resume an incomplete scan. Archive requests alone do not change `refreshed_at`.
+
+Write a unique temporary file in the index directory, sync it, then atomically
+rename over the index. Readers see a whole old or new file. No index lock:
+concurrent processes use last-writer-wins and may supersede one another's
+additions; subsequent refreshes can rediscover them. No workspace lock or
+workspace cache is involved. Report schema and error documents are in report
+contract §6.1; plain table and query behavior are in the commands reference.

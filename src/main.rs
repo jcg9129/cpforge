@@ -47,8 +47,9 @@ fn command() -> ExitCode {
             _ => None,
         };
         // The contract treats empty TZ as unset; jiff instead treats it as UTC.
-        // Normalize only date-filter invocations, before supervisor workers start.
-        if filters.is_some_and(|filters| filters.has_dates())
+        // Normalize date filters and local-time contest tables before workers start.
+        if (filters.is_some_and(|filters| filters.has_dates())
+            || matches!(&cli.command, Some(Command::Contests(_))))
             && std::env::var_os("TZ").is_some_and(|value| value.is_empty())
         {
             // SAFETY: startup and argument parsing have not spawned any threads.

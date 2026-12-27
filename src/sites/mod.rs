@@ -15,6 +15,7 @@ pub mod atcoder;
 pub mod boj;
 pub mod codechef;
 pub mod codeforces;
+pub(crate) mod contest_list;
 pub mod cses;
 pub mod dmoj;
 pub mod dom;

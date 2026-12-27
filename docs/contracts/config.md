@@ -93,8 +93,9 @@ and the problem record, not to configuration.
 | `sites.<site>.languages.<l>.profiles.<p>.build`, `.run` | stage table (`build = false` allowed) | 1, 2 | §6.6; selected profile, same overlay sites as generic profiles |
 | `sites.atcoder.language` | `"en"` or `"ja"` | 1, 2 | default `"en"`; sites contract §8.4 |
 | `fetch.switch` | boolean | 1, 2 | default `false`; select a usable single-member fetch through `switch`; `--no-switch` overrides it; rejected in problem layers |
+| `contests.refresh_hours` | finite number ≥ 0 | 1, 2 | default `6`; current contest-list refresh interval in hours; `0` means explicit `--refresh` only, even before the first fetch; `--offline` always wins; rejected in problem layers |
 | `http.offline` | boolean | 1, 2 | default `false`; `--offline` sets it for one invocation; sites contract §6 |
-| `http.cache_dir` | absolute path string | 1 | permit directory base (sites contract §4.1); `CPF_CACHE_DIR` wins. Not layer 2: a workspace value would split the per-host permit between workspaces |
+| `http.cache_dir` | absolute path string | 1 | user cache base for permits and the contest index (sites contract §4.1, §12); `CPF_CACHE_DIR` wins. Not layer 2: a workspace value would split the per-host permit between workspaces |
 | `hooks.on_switch`, `hooks.after_test` | array of command names | 1, 2 | §8.3 |
 | `hooks.trusted_workspaces`, `hooks.enabled` | array of absolute paths; boolean | default user file only | §8.3; an error in a `--config` file |
 | `config.language` | string | 3 | §6.2 |

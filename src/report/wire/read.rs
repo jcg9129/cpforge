@@ -117,7 +117,21 @@ pub fn read_document_kind(bytes: &[u8]) -> Result<crate::report::DocumentKind> {
     if kind == crate::report::DocumentKind::CacheClear {
         read_cache_clear(bytes)?;
     }
+    if kind == crate::report::DocumentKind::Contests {
+        read_contests(bytes)?;
+    }
     Ok(kind)
+}
+
+/// Validate the complete schema-1 contest listing, including identity/URL pairs.
+pub fn read_contests(bytes: &[u8]) -> Result<super::ContestsDocument> {
+    let value = read_json(bytes)?;
+    let result: super::ContestsDocument =
+        serde_json::from_value(value.clone()).map_err(|_| Error("invalid contests document"))?;
+    super::contests::validate(&result)?;
+    let expected = serde_json::to_value(&result).map_err(|_| Error("invalid contests document"))?;
+    super::value::required(&value, &expected)?;
+    Ok(result)
 }
 
 pub fn read_cache_clear(bytes: &[u8]) -> Result<super::CacheClear> {

@@ -600,6 +600,16 @@ fn archive_defaults(root: &mut EffectiveNode) {
 fn effective_tree(loaded: &LoadedConfig) -> EffectiveNode {
     let mut root = loaded.merged().root.clone();
     archive_defaults(&mut root);
+    let mut contests = root
+        .get("contests")
+        .cloned()
+        .unwrap_or_else(|| empty("contests"));
+    if contests.get("refresh_hours").is_none() {
+        let mut hours = empty("refresh_hours");
+        hours.value = EffectiveValue::Scalar(RawValue::Integer(6));
+        insert(&mut contests, "refresh_hours", hours);
+    }
+    insert(&mut root, "contests", contests);
     let policy = config::cache::Policy::from_config(loaded.merged());
     let mut cache_policy = empty("build_cache");
     for (key, value) in [

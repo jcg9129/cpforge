@@ -42,6 +42,7 @@ fn every_new_layer_key_accepts_its_type_and_rejects_another_type() {
             ("submit.clipboard", "true", "'true'"),
             ("submit.test_dir", "'tmp'", "false"),
             ("fetch.switch", "true", "'true'"),
+            ("contests.refresh_hours", "6", "'6'"),
             ("http.offline", "true", "'true'"),
             ("http.cache_dir", absolute, "false"),
             ("sites.atcoder.language", "'en'", "false"),
@@ -442,4 +443,44 @@ fn http_permit_base_rejects_empty_and_relative_user_configuration() {
         Platform::Windows,
     );
     assert!(!layer.diagnostics.is_empty());
+}
+
+#[test]
+fn contest_refresh_hours_accepts_user_workspace_numbers_and_rejects_problem_layer() {
+    for kind in [
+        LayerKind::DefaultUser,
+        LayerKind::OverrideUser,
+        LayerKind::Workspace,
+    ] {
+        for (value, valid) in [
+            ("0", true),
+            ("6", true),
+            ("0.5", true),
+            ("-1", false),
+            ("-0.1", false),
+            ("nan", false),
+            ("inf", false),
+            ("true", false),
+        ] {
+            let parsed = parse(
+                format!("[contests]\nrefresh_hours={value}\n").as_bytes(),
+                &source(kind, Platform::Linux),
+                &Environment::default(),
+                Platform::Linux,
+            );
+            assert_eq!(
+                parsed.diagnostics.is_empty(),
+                valid,
+                "{kind:?}: {value}: {:?}",
+                parsed.diagnostics
+            );
+        }
+    }
+    let parsed = parse(
+        b"[problem]\nid='local:p'\n[config.contests]\nrefresh_hours=6",
+        &source(LayerKind::Problem, Platform::Linux),
+        &Environment::default(),
+        Platform::Linux,
+    );
+    assert!(!parsed.diagnostics.is_empty());
 }

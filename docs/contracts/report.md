@@ -1378,7 +1378,7 @@ bytes to a role or judge; judge entries still fit 11 KiB, role entries need
 | `error` (§4.12) | `schema`, `document`, `platform`, `command`, `class`, `exit`, error (kind, text, `nsum(256)`) 973, 64 × 1 237 + dropped, keys | 80 487 ≤ **80 KiB** (81 920) |
 | `submit` (§6.1) | `schema`, `document`, `platform`, `problem` 72, `Submission` 16 942, 24 × warning 741 + dropped, keys | 35 003 ≤ **35 KiB** (35 840) |
 | `stress_failures` (§4.15) | `schema`, `document`, `platform`, `problem` 72, 10 000 × 1 391 + 9 999 commas + brackets, `entries_dropped`, keys | 13 920 237 ≤ **14 MiB** (14 680 064) |
-| `config_show`, `status`, `ls`, `search`, `notes`, `archive_plan`, `archive`, `restore`, `fetch` | lists workspace-sized and uncapped (the archive documents bounded by the archive contract's limits); written only to stdout, never persisted or reserved | no fixed bound |
+| `config_show`, `status`, `ls`, `search`, `notes`, `archive_plan`, `archive`, `restore`, `fetch`, `contests` | lists workspace/index-sized and uncapped (the archive documents bounded by the archive contract's limits); written only to stdout, never persisted or reserved | no fixed bound |
 
 N is the number of planned executions (≤ 10 000, C §8.2), N_t the number
 of `tests[]` entries (selected tests, ≤ 10 000; may exceed N for output-only), N_a the number of
@@ -3009,6 +3009,44 @@ Fixtures: `ls_archived.json`, `search_archives.json`, `archive_plan.json`,
 `archive.json`, `archive_incomplete.json`, `restore.json` (encoder vectors
 and the oracle round trip).
 
+**`contests` document** (`cpf contests <site> --json`, W4d, schema 1):
+
+```text
+{schema: 1, document: "contests", platform: "unix"|"windows",
+ site: "codeforces"|"atcoder", kind: "contest"|"gym",
+ refreshed_at: UTC-RFC3339|null, from_cache: bool,
+ entries: [{identity: string, title: string, url: string,
+            phase: "upcoming"|"running"|"ended", start: UTC-RFC3339|null,
+            duration_seconds: integer|null, fetchable: bool, score?: integer}],
+ query: string|null}
+```
+
+`gym` requires `codeforces`. Identity follows the site's existing contest
+grammar, including `codeforces:gym100001`. URL is the existing adapter's
+canonical contest fetch URL; AtCoder uses `/contests/<id>/tasks`.
+`duration_seconds` and `score` are nonnegative JSON integers (not decimal
+strings). `start` and `refreshed_at` carry UTC `Z`, never local wall times.
+`refreshed_at` is the latest successful current-list fetch or null if never;
+archive progress does not change it. `from_cache` is true exactly when the
+invocation made no source requests, including offline use. The contest index,
+not HTTP response-body freshness, governs this flag.
+
+`query` preserves the supplied text, or is null. A query containing fuzzy words
+(including `title:`) adds `score` to every selected entry; field-only and absent
+queries omit it. Filtering never changes the phase/start table ordering. Empty
+results succeed. `fetchable` means the current adapter can enumerate tasks:
+Codeforces contest/Gym entries are true; AtCoder upcoming is false and running
+or ended is true. It does not promise that future network requests will succeed.
+Readers validate the schema, site/kind, phase, identity/canonical URL pair,
+nullable fields and query-score presence. Entry identities must be unique.
+
+This stdout-only document is not a workspace report or job record. Failures
+emit the standard `error` document with command `contests`; argument/query
+errors exit 2 and shared HTTP/site outcomes (including `offline_miss`) exit 12,
+subject to the usual cancellation and delivery precedence. Successful pages may
+have advanced the index before a later request failed. Sources, permanent merge
+rules and atomic concurrent writes are specified in sites contract §12.
+
 **`fetch` document** (`cpf fetch --json`; sites contract §11.2, storage
 contract §5.8): `{"schema":4,"document":"fetch","platform":…,"selection":
 FetchSelection,"problems":[FetchProblem],"network":FetchNetwork,
@@ -4359,6 +4397,7 @@ capped list followed by `<name>_dropped`, `[T; ≤n]` a bounded list.
 | `archive_plan` | `cpf archive --json` (plan mode) | never | §6.1 | none |
 | `archive` | `cpf archive --apply --json`, `--resume --json` | never | §6.1 | none |
 | `restore` | `cpf restore --json` | never | §6.1 | none |
+| `contests` | `cpf contests <site> --json` | never | §6.1, sites contract §12 | none |
 | `fetch` | `cpf fetch --json` | never | §6.1, sites contract §11.2 | none |
 
 Every document starts `{"schema":1,"document":"<kind>"` (schema 2 for

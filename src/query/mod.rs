@@ -83,6 +83,26 @@ pub const PROBLEM_FIELDS: &[Field] = &[
     },
 ];
 
+/// Fields for public contest indexes. Dates share problem local-day semantics.
+pub const CONTEST_FIELDS: &[Field] = &[
+    Field {
+        name: "phase",
+        kind: FieldKind::Exact,
+    },
+    Field {
+        name: "start",
+        kind: FieldKind::Date,
+    },
+    Field {
+        name: "title",
+        kind: FieldKind::Fuzzy,
+    },
+    Field {
+        name: "kind",
+        kind: FieldKind::Exact,
+    },
+];
+
 /// An owned, reusable searchable view, independent of TOML and command/UI types.
 #[derive(Clone, Debug, Default)]
 pub struct Item {
@@ -448,6 +468,11 @@ impl Parser<'_> {
         if field.kind == FieldKind::Date {
             crate::cli::date_range(&text)
                 .map_err(|message| error(column, format!("invalid date range: {message}")))?;
+        }
+        if (field.name == "phase" && !["upcoming", "running", "ended"].contains(&text.as_str()))
+            || (field.name == "kind" && !["contest", "gym"].contains(&text.as_str()))
+        {
+            return Err(error(column, format!("unknown {}: {text}", field.name)));
         }
         if field.kind == FieldKind::Status {
             crate::cli::status_name(&text)
