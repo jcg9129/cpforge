@@ -241,5 +241,5 @@ argv = ["/bin/sh", "{workspace}/bound.sh", "{problem_dir}/bound-marker"]
 // Linux already uses the request type.
 #[cfg(target_os = "macos")]
 const TIOCSCTTY: libc::c_ulong = libc::TIOCSCTTY as libc::c_ulong;
-#[cfg(not(target_os = "macos"))]
+#[cfg(all(unix, not(target_os = "macos")))]
 const TIOCSCTTY: libc::c_ulong = libc::TIOCSCTTY;
