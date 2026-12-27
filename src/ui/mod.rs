@@ -1,7 +1,11 @@
 //! Terminal application. The UI process never starts the job supervisor.
 #[cfg(test)]
 mod action_tests;
-mod actions;
+pub(crate) mod actions;
+#[cfg(test)]
+mod binding_tests;
+use crate::config::key_actions as action_config;
+mod bindings;
 mod compare;
 mod default_keys;
 mod details;
@@ -180,6 +184,7 @@ pub fn run(
         .into());
     }
     let cwd = std::env::current_dir().map_err(|e| Error::Workspace(e.to_string()))?;
+    let user_keys = bindings::load(&cwd, config.clone())?;
     let hook = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
         restore();
@@ -198,6 +203,7 @@ pub fn run(
         problem,
         no_color,
         ascii,
+        user_keys,
     );
     // poll/read may return EINTR before the next loop check. Owned handles have
     // already followed the same cleanup path when app returns an I/O error.
@@ -251,9 +257,11 @@ fn app(
     initial: Option<String>,
     no_color: bool,
     ascii: bool,
+    user_keys: crate::config::keys::UserKeys,
 ) -> io::Result<ExitCode> {
     let mut state =
         State::new(no_color || std::env::var_os("NO_COLOR").is_some_and(|value| !value.is_empty()));
+    state.bindings = bindings::Bindings::new(user_keys);
     state.ascii = theme::ascii_mode(ascii);
     state.truecolor = theme::truecolor(std::env::var("COLORTERM").ok().as_deref());
     // Docs already use the HTTP fixture build. Freeze only presentation time;
@@ -609,8 +617,11 @@ fn load_notes(
         .join("\n"))
 }
 
-pub(crate) fn pick_problem(root: &std::path::Path) -> Result<Option<String>, Error> {
-    picker::run(root)
+pub(crate) fn pick_problem(
+    root: &std::path::Path,
+    config: Option<PathBuf>,
+) -> Result<Option<String>, Error> {
+    picker::run(root, config)
 }
 
 #[cfg(test)]

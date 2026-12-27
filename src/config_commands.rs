@@ -163,6 +163,7 @@ fn run_command(
             origin,
             json,
             profile,
+            ..
         } => (*origin, *json, profile.clone()),
         _ => (false, false, None),
     };
@@ -203,7 +204,7 @@ fn run_command(
         ExitCode::Success
     };
     match command {
-        ConfigCommand::Show { .. } => {
+        ConfigCommand::Show { key, .. } => {
             if invalid {
                 if json {
                     return deliver_error(
@@ -211,6 +212,21 @@ fn run_command(
                         &Error::Config("configuration validation failed".into()),
                         &diagnostics,
                     );
+                }
+                return Ok(status);
+            }
+            if key.as_deref() == Some("ui.keys") {
+                if json {
+                    let tree = keys_tree(&loaded);
+                    let mut inspection = Inspection::default();
+                    let value = inspection.node(&tree, &mut Vec::new());
+                    let metadata = vec![("origins".into(), Value::Array(inspection.origins))];
+                    let bytes =
+                        wire::encode_config_inspection(transport::platform(), &value, &metadata)
+                            .map_err(|error| Error::Internal(error.to_string()))?;
+                    delivery.document(&bytes)?;
+                } else {
+                    print_human(&keys_text(&loaded))?;
                 }
                 return Ok(status);
             }
@@ -230,6 +246,9 @@ fn run_command(
             }
         }
         ConfigCommand::Check { tools } => {
+            if !invalid {
+                print_human(&keys_text(&loaded))?;
+            }
             if tools && !invalid {
                 print_human(&tool_lines(&loaded, &request, selected.as_ref()))?;
             }
@@ -1583,4 +1602,89 @@ fn probe_text(probe: &Result<(), String>) -> &str {
         Ok(()) => "available",
         Err(reason) => reason.as_str(),
     }
+}
+
+fn keys_text(loaded: &LoadedConfig) -> String {
+    let (user, _) = config::keys::effective(loaded.merged());
+    let mut output = String::new();
+    if let Some(leader) = &user.leader {
+        let _ = writeln!(output, "ui.keys.leader = {leader:?} # user");
+    }
+    for (scope, bindings) in config::keys::inspection(&user) {
+        let _ = writeln!(output, "\n[ui.keys.{scope}]");
+        for binding in bindings {
+            let key = toml_edit::Key::new(binding.keys.join(" ")).to_string();
+            let target = binding.target.text();
+            let origin = binding
+                .origin
+                .map_or_else(|| "default".into(), |origin| format!("user: {origin}"));
+            let _ = writeln!(output, "{key} = {target} # {origin}");
+        }
+    }
+    output
+}
+fn keys_tree(loaded: &LoadedConfig) -> EffectiveNode {
+    let (user, _) = config::keys::effective(loaded.merged());
+    let mut root = empty("");
+    let mut ui = empty("ui");
+    let mut keys = empty("keys");
+    let mut modes = empty("mode");
+    if let Some(leader) = loaded.merged().at(&["ui", "keys", "leader"]) {
+        insert(&mut keys, "leader", leader.clone());
+    }
+    for (scope, bindings) in config::keys::inspection(&user) {
+        let mut table = empty(&scope);
+        for binding in bindings {
+            let key = binding.keys.join(" ");
+            let document =
+                toml_edit::ImDocument::parse(format!("value = {}", binding.target.text()))
+                    .expect("validated binding value");
+            let value = document
+                .get("value")
+                .and_then(toml_edit::Item::as_value)
+                .expect("binding value");
+            let leaf = binding_node(&key, value, binding.origin.as_ref());
+            insert(&mut table, &key, leaf);
+        }
+        if let Some(mode) = scope.strip_prefix("mode.") {
+            insert(&mut modes, mode, table);
+        } else {
+            insert(&mut keys, &scope, table);
+        }
+    }
+    if !user.modes.is_empty() {
+        insert(&mut keys, "mode", modes);
+    }
+    insert(&mut ui, "keys", keys);
+    insert(&mut root, "ui", ui);
+    root
+}
+
+fn binding_node(name: &str, value: &toml_edit::Value, origin: Option<&Origin>) -> EffectiveNode {
+    let mut node = empty(name);
+    node.value = if let Some(table) = value.as_inline_table() {
+        EffectiveValue::Table(
+            table
+                .iter()
+                .map(|(key, value)| (key.into(), binding_node(key, value, origin)))
+                .collect(),
+        )
+    } else if let Some(value) = value.as_str() {
+        EffectiveValue::Scalar(RawValue::String(value.into()))
+    } else if let Some(value) = value.as_integer() {
+        EffectiveValue::Scalar(RawValue::Integer(value))
+    } else if let Some(value) = value.as_bool() {
+        EffectiveValue::Scalar(RawValue::Boolean(value))
+    } else {
+        unreachable!("binding target value")
+    };
+    if let Some(origin) = origin {
+        node.provenance = Provenance::File {
+            path: origin.file.clone(),
+            line: origin.line,
+            col: origin.col,
+        };
+        node.origin = origin.clone();
+    }
+    node
 }

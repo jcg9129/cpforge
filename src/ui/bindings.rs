@@ -1,0 +1,205 @@
+//! Effective map and deterministic sequence state shared by UI and picker.
+use super::actions::{Action, Context, Key, KeyMap};
+use crate::config::{
+    Origin,
+    keys::{Target, UserKeys},
+};
+use std::time::{Duration, Instant};
+
+#[derive(Clone, Debug)]
+pub struct EffectiveBinding {
+    pub keys: Vec<Key>,
+    pub target: Target,
+    pub origin: Option<Origin>,
+}
+impl EffectiveBinding {
+    pub fn text(&self) -> String {
+        self.keys
+            .iter()
+            .map(ToString::to_string)
+            .collect::<Vec<_>>()
+            .join(" ")
+    }
+}
+#[derive(Debug)]
+struct Pending {
+    keys: Vec<Key>,
+    context: Context,
+    started: Instant,
+}
+#[derive(Debug, Default)]
+pub struct Bindings {
+    pub user: UserKeys,
+    pub mode: Option<String>,
+    pub screen: super::state::Screen,
+    pending: Option<Pending>,
+}
+impl Bindings {
+    pub fn new(user: UserKeys) -> Self {
+        Self {
+            user,
+            ..Self::default()
+        }
+    }
+    pub fn leave_mode(&mut self) -> bool {
+        self.pending = None;
+        self.mode.take().is_some()
+    }
+    pub fn enter_mode(&mut self, name: String) {
+        self.pending = None;
+        self.mode = Some(name);
+    }
+    pub fn clear_pending(&mut self) {
+        self.pending = None;
+    }
+    fn default_action(&self, context: Context, key: Key) -> Option<Action> {
+        KeyMap::defaults().resolve_context_without(context, key, &|scope, candidate| {
+            self.user
+                .blocks_default(scope, &candidate.to_string(), self.screen_scope(context))
+                || self
+                    .user
+                    .blocks_default(scope, &key.to_string(), self.screen_scope(context))
+        })
+    }
+    fn screen_scope(&self, context: Context) -> &str {
+        let scope = context.scope_name();
+        if scope.is_empty() {
+            self.screen.name()
+        } else {
+            scope
+        }
+    }
+    pub fn effective(&self, context: Context) -> Vec<EffectiveBinding> {
+        self.user
+            .effective_in(context, self.screen_scope(context), self.mode.as_deref())
+            .into_iter()
+            .map(|binding| EffectiveBinding {
+                keys: binding
+                    .keys
+                    .iter()
+                    .map(|text| text.parse().expect("validated key"))
+                    .collect(),
+                target: binding.target,
+                origin: binding.origin,
+            })
+            .collect()
+    }
+    pub fn hint_for(&self, context: Context, action: Action) -> Option<String> {
+        self.effective(context)
+            .into_iter()
+            .find(|binding| binding.target == Target::Action(action))
+            .map(|binding| binding.text())
+    }
+    fn single(&self, context: Context, key: Key) -> Option<Target> {
+        self.effective(context)
+            .into_iter()
+            .find(|binding| binding.keys == [key])
+            .map(|binding| binding.target)
+            .or_else(|| self.default_action(context, key).map(Target::Action))
+    }
+    pub fn hint(&self) -> Option<String> {
+        self.pending.as_ref().map(|pending| {
+            let text = pending
+                .keys
+                .iter()
+                .enumerate()
+                .map(|(index, key)| {
+                    if index == 0 && self.user.leader.as_deref() == Some(key.to_string().as_str()) {
+                        "leader".into()
+                    } else {
+                        key.to_string()
+                    }
+                })
+                .collect::<Vec<_>>()
+                .join(" ");
+            format!("{text} …")
+        })
+    }
+    pub fn timeout(&mut self, context: Context, now: Instant) -> Vec<Target> {
+        let Some(pending) = &self.pending else {
+            return Vec::new();
+        };
+        if pending.context != context {
+            self.pending = None;
+            return Vec::new();
+        }
+        if now.duration_since(pending.started) < Duration::from_secs(1) {
+            return Vec::new();
+        }
+        let first = pending.keys[0];
+        self.pending = None;
+        self.single(context, first).into_iter().collect()
+    }
+    pub fn press(&mut self, context: Context, key: Key, now: Instant) -> Vec<Target> {
+        let mut result = self.timeout(context, now);
+        if key.code == ratatui::crossterm::event::KeyCode::Esc && self.leave_mode() {
+            return result;
+        }
+        let mut keys = self
+            .pending
+            .take()
+            .map_or_else(Vec::new, |pending| pending.keys);
+        keys.push(key);
+        let effective = self.effective(context);
+        if effective
+            .iter()
+            .any(|binding| binding.keys.len() > keys.len() && binding.keys.starts_with(&keys))
+        {
+            self.pending = Some(Pending {
+                keys,
+                context,
+                started: now,
+            });
+        } else if let Some(binding) = effective.iter().find(|binding| binding.keys == keys) {
+            result.push(binding.target.clone());
+        } else if keys.len() > 1 {
+            if let Some(target) = self.single(context, keys[0]) {
+                result.push(target);
+            }
+            // Process the unmatched suffix as fresh input, preserving all keys.
+            for key in &keys[1..] {
+                result.extend(self.press(context, *key, now));
+            }
+        } else if let Some(target) = self.single(context, key) {
+            result.push(target);
+        }
+        result
+    }
+}
+
+/// Load through the ordinary configuration entry point, before touching the terminal.
+pub fn load(
+    cwd: &std::path::Path,
+    config_path: Option<std::path::PathBuf>,
+) -> Result<UserKeys, crate::error::Error> {
+    use crate::config::{self, ConfigRequest, Environment};
+    let loaded = config::load_config(&ConfigRequest {
+        current_dir: cwd.into(),
+        config_path,
+        operation: config::Operation::Inspect,
+        workspace_root: crate::workspace::find_optional_root(cwd)?,
+        environment: Environment {
+            home: std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" })
+                .map(Into::into),
+            xdg_config_home: std::env::var_os("XDG_CONFIG_HOME"),
+            appdata: std::env::var_os("APPDATA"),
+        },
+        ..ConfigRequest::default()
+    });
+    if loaded.has_errors() {
+        return Err(crate::error::Error::Config(
+            config::ConfigErrors {
+                diagnostics: loaded.diagnostics().to_vec(),
+            }
+            .to_string(),
+        ));
+    }
+    for diagnostic in loaded
+        .diagnostics()
+        .iter()
+        .filter(|diagnostic| diagnostic.severity == config::Severity::Warning)
+    {
+        crate::stderrln!("cpf: warning: {diagnostic}");
+    }
+    Ok(config::keys::effective(loaded.merged()).0)
+}

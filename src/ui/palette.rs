@@ -433,6 +433,52 @@ pub fn key(state: &mut State, key: KeyEvent) -> Option<Vec<Effect>> {
     )
 }
 
+/// Use the palette's normal preparation and execution path for named bindings.
+pub fn command(state: &mut State, name: &str) -> Vec<Effect> {
+    if state.palette.running {
+        state.note = "Palette command is still running".into();
+        return Vec::new();
+    }
+    let problem = if state.screen == Screen::Workspace {
+        state.selected_problem().map(|problem| problem.id.clone())
+    } else {
+        let historical = if state.screen == Screen::History {
+            state
+                .history
+                .entries
+                .get(state.history.selected)
+                .and_then(|entry| entry.loaded.as_ref())
+                .and_then(|loaded| loaded.as_ref().ok())
+                .map(|snapshot| snapshot.report.problem.clone())
+        } else if state.screen == Screen::Comparison {
+            state
+                .history
+                .compared
+                .as_ref()
+                .map(|compared| compared.b.report.problem.clone())
+        } else {
+            state
+                .history
+                .shown
+                .as_ref()
+                .map(|report| report.problem.clone())
+        };
+        historical
+            .filter(|problem| !problem.is_empty())
+            .or_else(|| state.problem.clone())
+            .or_else(|| state.selected_problem().map(|problem| problem.id.clone()))
+    };
+    let Some(problem) = problem else {
+        state.note = "Select a problem to run a command".into();
+        return Vec::new();
+    };
+    state.help = false;
+    state.filtering = false;
+    open(state);
+    state.palette.input = format!("--problem {problem} cmd {name}");
+    apply(state, Action::Accept).unwrap_or_default()
+}
+
 pub fn apply(state: &mut State, action: Action) -> Option<Vec<Effect>> {
     if !state.palette.open {
         if state.screen != Screen::PaletteResult || action == Action::LastStderr {
@@ -703,6 +749,7 @@ pub fn overlay(
     area: Rect,
     theme: Theme,
     hits: &super::mouse::Hits,
+    bindings: Option<&super::bindings::Bindings>,
 ) {
     if !palette.open {
         return;
@@ -794,6 +841,39 @@ pub fn overlay(
                 }),
         );
     }
+    let title =
+        if let Some(bindings) = bindings.filter(|bindings| !bindings.user.bindings.is_empty()) {
+            let context = if palette.pending.is_some() {
+                Context::PaletteConfirm
+            } else {
+                Context::Palette
+            };
+            let actions = if palette.pending.is_some() {
+                vec![
+                    (Action::Page { down: false }, "page up"),
+                    (Action::Page { down: true }, "page down"),
+                ]
+            } else {
+                vec![
+                    (Action::Complete, "complete"),
+                    (Action::GuidedForm, "form"),
+                    (Action::Recall { previous: true }, "previous"),
+                    (Action::Recall { previous: false }, "next"),
+                ]
+            };
+            let hints = actions
+                .into_iter()
+                .filter_map(|(action, label)| {
+                    bindings
+                        .hint_for(context, action)
+                        .map(|key| format!("{key} {label}"))
+                })
+                .collect::<Vec<_>>()
+                .join(" | ");
+            format!(" Command palette | Enter accept | Esc cancel | {hints} ")
+        } else {
+            title.into()
+        };
     frame.render_widget(
         Paragraph::new(lines)
             .block(
@@ -1135,6 +1215,7 @@ mod tests {
                         frame.area(),
                         Theme::new(true),
                         &Default::default(),
+                        None,
                     );
                 })
                 .unwrap();

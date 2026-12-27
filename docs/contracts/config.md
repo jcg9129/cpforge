@@ -72,6 +72,7 @@ and the problem record, not to configuration.
 | `languages.<l>` | language table | 1, 2 | below; `<l>` is a name (§1.1 names) |
 | `build`, `run` | stage table | 1, 2 | global tables, precedence row 2; build policy keys `cache`, `cache_salt`, `cache_bytes` are separate (§9.3) |
 | `commands.<c>` | command table | 1, 2 | §8.1 |
+| `ui.keys` | UI key tables and optional leader | 1 only (including `--config`) | §9.8; rejected in workspace and problem config |
 | `compare` | comparator value | 1, 2 | compare spec §5.1; replace-as-unit |
 | `retention.{keep_jobs, job_bytes, workspace_bytes, cwd_bytes, build_bytes}` | §7.1 types | 1, 2 | §7.3 |
 | `workspace.ignore` | array of patterns | 1, 2 | §7.4 |
@@ -2055,9 +2056,75 @@ is a boolean (default `false`); `true` on a run-twice problem is a phase-2
 error naming that key. The containing `[check.interactive]` table remains
 invalid for run-twice even when `persistent = false` (§9.1.1).
 
+### 9.8 UI key bindings
+
+`[ui.keys]` is a declarative **user setting**. Only the default user layer or
+its `--config` replacement may supply it. Any `ui` table in workspace
+`cpforge.toml` (or problem config) is an error: `ui.keys is a user setting`.
+There is no scripting or workspace binding layer.
+
+| Key/table | Meaning |
+|---|---|
+| `ui.keys.leader` | Optional single canonical key, expanded wherever `leader` occurs in a sequence |
+| `ui.keys.global` | User global key table |
+| `ui.keys.<screen>` | Screen key table |
+| `ui.keys.mode.<name>` | Named mode key table; Esc leaves the active mode |
+| `ui.keys.<platform>.*` | Overlay of the same keys/tables: `unix`, then `linux`/`macos`/`windows`, as elsewhere |
+
+Screen names are `workspace`, `problem`, `live`, `history`, `comparison`,
+`palette_result`, `stress`, `transcript`, `guided`, and `picker`. Mode names
+follow the configuration name rules (letter first, then ASCII letters, digits,
+`-`, `_`; platform overlay names are reserved).
+
+A key-table entry is an action name string, `"none"`, an inline action table
+`{ action = "<name>", <parameter> = <value> }`, `{ command = "<name>" }`, or
+`{ mode = "<name>" }`. Action tables take exactly the action's parameters;
+command and mode tables have exactly one field. The complete vocabulary,
+including 17 convenience aliases and string shorthand values, is in the
+[command reference](../commands.md#configurable-ui-keys) and checked against code.
+A command binding executes the resolved `[commands]` entry through the palette's
+`cpf --problem <selected-identity> cmd <name>` path, with the invocation's
+`--config`, working directory and environment. It requires a selected problem.
+
+Canonical key text preserves character case (`t` and `T` differ). Named keys
+are `space`, `enter`, `esc`, `backspace`, `tab`, `up`, `down`, `left`, `right`,
+`pgup`, `pgdn`, `home`, `end`, `insert`, `delete`, and `f1` through `f24`.
+Modifiers are `ctrl-`, `alt-`, `shift-`, in that order. Printable keys carry
+case directly (`T`, not `shift-t`). There is no `cmd` modifier. A sequence has
+one to four canonical keys separated by a single space; `leader` requires the
+leader setting. Sequences and expanded leaders appear as typed in help.
+
+Lookup is active mode → user screen → user global → default screen → default
+global. A user entry replaces the default for the same key in its scope;
+`"none"` removes only that scope's entry, allowing other scopes to apply.
+Modes remain active until Esc, including across screen changes. Pending
+sequences expire after one second without a key; the first key is processed
+alone if bound, otherwise ignored. An unmatched continuation processes the
+first key alone and retries the suffix. Pending sequences clear when their
+input context changes or text editing takes focus. The footer shows the
+pending prefix (`leader …`) and active mode. Text inputs keep printable
+characters, Backspace, Enter and Esc ahead of bindings. Existing default
+shortcuts retain their historical behavior when no user bindings are supplied.
+
+Configuration loading reports errors with the exact TOML path and exit 7 for:
+unknown scopes or invalid mode names; unknown actions; missing, extra or wrongly
+typed action parameters; invalid/noncanonical key text; missing modes; missing
+commands (after command composition); duplicate keys (including leader expansion);
+sequences longer than four keys; a same-scope sequence that prefixes another;
+`leader` without a leader setting; and Esc in any position of a mode binding.
+Unused modes produce warnings. Platform branches are checked for syntax and
+parameter validity, and expanded references and sequence ambiguity are checked
+on the composed active map. Overlay binding values replace as a unit. To
+extend a default key into a sequence in that scope, first remove its single-key binding with `"none"`.
+
+`cpf config check` and `cpf config show ui.keys` use the same validation and
+show effective bindings with `default`/`user` origins. The scoped JSON show
+uses the normal config-show envelope and origin metadata. Help and footer keys
+come from the effective map, so remapped keys and sequences are visible.
+
 ## 10. `cpf config`
 
-- `cpf config show [--origin] [--json] [--profile p] [--problem id]`: the
+- `cpf config show [ui.keys] [--origin] [--json] [--profile p] [--problem id]`: the
   effective **declarative** configuration with derived defaults; values known
   only inside a job (fresh artifact paths, test files) are shown as
   deferred. Outside a workspace: layers 0–1 only.

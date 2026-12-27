@@ -6,185 +6,7 @@ use super::{
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use std::{fmt, str::FromStr, sync::OnceLock};
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Playback {
-    Current,
-    Preserved,
-    Eager,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Action {
-    Palette,
-    GuidedForm,
-    Move { down: bool },
-    SelectTest { down: bool },
-    Workspace,
-    LastStderr,
-    Help,
-    Quit,
-    Interrupt,
-    Complete,
-    Recall { previous: bool },
-    Accept,
-    Back,
-    Watch,
-    CancelOnChange,
-    Fetch,
-    Archive,
-    Doctor,
-    History,
-    Open,
-    Fold,
-    RunTests { failed: bool },
-    Filter,
-    Edit,
-    Refresh,
-    StageSubmit,
-    Stress,
-    Timeline,
-    RunSelectedTest,
-    Rerun,
-    CopySource,
-    Focus,
-    DetailTab { next: bool },
-    Horizontal { columns: i32 },
-    LeftEdge,
-    Diff,
-    Whitespace,
-    Page { down: bool },
-    CancelJob,
-    Mark,
-    Compare,
-    NewSearch,
-    Replay { preserved: bool },
-    Promote,
-    OpenInput,
-    Field { previous: bool },
-    ToggleValue,
-    ChooseValue { next: bool },
-    Direction,
-    Boundary { last: bool },
-    Marker { previous: bool },
-    Playback { mode: Playback },
-    Divergence,
-}
-impl Action {
-    pub const fn name(self) -> &'static str {
-        match self {
-            Self::Palette => "palette",
-            Self::GuidedForm => "guided_form",
-            Self::Move { .. } => "move",
-            Self::SelectTest { .. } => "select_test",
-            Self::Workspace => "workspace",
-            Self::LastStderr => "last_stderr",
-            Self::Help => "help",
-            Self::Quit => "quit",
-            Self::Interrupt => "interrupt",
-            Self::Complete => "complete",
-            Self::Recall { .. } => "recall",
-            Self::Accept => "accept",
-            Self::Back => "back",
-            Self::Watch => "watch",
-            Self::CancelOnChange => "cancel_on_change",
-            Self::Fetch => "fetch",
-            Self::Archive => "archive",
-            Self::Doctor => "doctor",
-            Self::History => "history",
-            Self::Open => "open",
-            Self::Fold => "fold",
-            Self::RunTests { .. } => "run_tests",
-            Self::Filter => "filter",
-            Self::Edit => "edit",
-            Self::Refresh => "refresh",
-            Self::StageSubmit => "stage_submit",
-            Self::Stress => "stress",
-            Self::Timeline => "timeline",
-            Self::RunSelectedTest => "run_selected_test",
-            Self::Rerun => "rerun",
-            Self::CopySource => "copy_source",
-            Self::Focus => "focus",
-            Self::DetailTab { .. } => "detail_tab",
-            Self::Horizontal { .. } => "horizontal",
-            Self::LeftEdge => "left_edge",
-            Self::Diff => "diff",
-            Self::Whitespace => "whitespace",
-            Self::Page { .. } => "page",
-            Self::CancelJob => "cancel_job",
-            Self::Mark => "mark",
-            Self::Compare => "compare",
-            Self::NewSearch => "new_search",
-            Self::Replay { .. } => "replay",
-            Self::Promote => "promote",
-            Self::OpenInput => "open_input",
-            Self::Field { .. } => "field",
-            Self::ToggleValue => "toggle_value",
-            Self::ChooseValue { .. } => "choose_value",
-            Self::Direction => "direction",
-            Self::Boundary { .. } => "boundary",
-            Self::Marker { .. } => "marker",
-            Self::Playback { .. } => "playback",
-            Self::Divergence => "divergence",
-        }
-    }
-    pub const fn description(self) -> &'static str {
-        match self {
-            Self::Palette => "Open command palette",
-            Self::GuidedForm => "Open guided form for typed command",
-            Self::Move { .. } => "Move selection / scroll detail",
-            Self::SelectTest { .. } => "Move test selection",
-            Self::Workspace => "Back to workspace",
-            Self::LastStderr => "Show last job stderr",
-            Self::Help => "Close help",
-            Self::Quit => "Quit",
-            Self::Interrupt => "Cancel active job or quit",
-            Self::Complete => "Complete selected command",
-            Self::Recall { .. } => "Recall command history",
-            Self::Accept => "Run command / review confirmation",
-            Self::Back => "Back to previous screen",
-            Self::Watch => "Toggle watch for selected problem",
-            Self::CancelOnChange => "Watch: cancel running job on change",
-            Self::Fetch => "Fetch problems",
-            Self::Archive => "Archive problems",
-            Self::Doctor => "Doctor and config",
-            Self::History => "Open job History",
-            Self::Open => "Open problem / fold contest",
-            Self::Fold => "Fold contest",
-            Self::RunTests { .. } => "Run tests",
-            Self::Filter => "Words, tag:dp, -status:solved, OR",
-            Self::Edit => "Edit solution",
-            Self::Refresh => "Refresh workspace",
-            Self::StageSubmit => "Prepare and test stage submission",
-            Self::Stress => "Open stress failures",
-            Self::Timeline => "Open retained transcript timeline",
-            Self::RunSelectedTest => "Run selected test",
-            Self::Rerun => "Rerun failed sessions",
-            Self::CopySource => "Prepare source copy",
-            Self::Focus => "Switch pane focus",
-            Self::DetailTab { .. } => "Previous / next detail tab",
-            Self::Horizontal { .. } => "Scroll detail horizontally",
-            Self::LeftEdge => "Reset horizontal scroll",
-            Self::Diff => "Diff mode",
-            Self::Whitespace => "Show whitespace",
-            Self::Page { .. } => "Scroll detail by a page",
-            Self::CancelJob => "Cancel; repeat to kill",
-            Self::Mark => "Mark / unmark job",
-            Self::Compare => "Compare marked / previous job",
-            Self::NewSearch => "New stress search",
-            Self::Replay { .. } => "Replay / use retained programs",
-            Self::Promote => "Confirm promotion to test",
-            Self::OpenInput => "Open saved / minimized input",
-            Self::Field { .. } => "Choose form field",
-            Self::ToggleValue => "Toggle flag / choose value",
-            Self::ChooseValue { .. } => "Choose value",
-            Self::Direction => "Cycle all / S to I / I to S",
-            Self::Boundary { .. } => "First / last event",
-            Self::Marker { .. } => "Next / previous gap or marker",
-            Self::Playback { .. } => "Play back transcript",
-            Self::Divergence => "Jump to report divergence offset",
-        }
-    }
-}
+pub use crate::config::key_action::{Action, Playback};
 
 /// The character carries its case; Shift is redundant for printable keys.
 /// BackTab is normalized to Shift-Tab, including terminals that omit Shift.
@@ -298,6 +120,9 @@ impl std::error::Error for ParseKeyError {}
 impl FromStr for Key {
     type Err = ParseKeyError;
     fn from_str(mut text: &str) -> Result<Self, Self::Err> {
+        if !crate::config::keys::valid_key(text) {
+            return Err(ParseKeyError);
+        }
         let mut modifiers = KeyModifiers::NONE;
         while let Some((prefix, modifier)) = [
             ("ctrl-", KeyModifiers::CONTROL),
@@ -357,28 +182,17 @@ impl FromStr for Key {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Context {
-    Screen(Screen),
-    Palette,
-    PaletteConfirm,
-    Form,
-    FormReview,
-    StressForm,
-    StressControl,
-    Picker,
-    Submission,
-    Help,
-}
+pub use crate::config::key_context::Context;
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug)]
 struct Binding {
     scope: Scope,
     key: Key,
     action: Action,
 }
 
-/// The default rows are parsed once. No user configuration is read yet.
+/// Parsed default rows. User layers are applied by the effective binding map.
+#[derive(Debug)]
 pub struct KeyMap {
     bindings: Vec<Binding>,
     groups: &'static [Row],
@@ -411,13 +225,21 @@ impl KeyMap {
         self.resolve_context(Context::Screen(screen), key)
     }
     pub fn resolve_context(&self, context: Context, key: Key) -> Option<Action> {
+        self.resolve_context_without(context, key, &|_, _| false)
+    }
+    pub fn resolve_context_without(
+        &self,
+        context: Context,
+        key: Key,
+        blocked: &dyn Fn(Scope, Key) -> bool,
+    ) -> Option<Action> {
         if matches!(context, Context::Screen(Screen::Stress))
             && key.modifiers.contains(KeyModifiers::CONTROL)
         {
-            return self.resolve_context(Context::StressControl, key);
+            return self.resolve_context_without(Context::StressControl, key, blocked);
         }
         let lookup = |candidate: Key, global: bool| {
-            self.bindings.iter().find_map(|binding| {
+            self.bindings.iter().filter(|binding| !blocked(binding.scope, binding.key)).find_map(|binding| {
                 let applies = match binding.scope {
                     Scope::Context(bound) => bound == context,
                     Scope::Global => global,
@@ -452,7 +274,7 @@ impl KeyMap {
         }
         candidate.modifiers.remove(KeyModifiers::CONTROL);
         if context == Context::StressControl {
-            return self.bindings.iter().find_map(|binding| {
+            return self.bindings.iter().filter(|binding| !blocked(binding.scope, binding.key)).find_map(|binding| {
                 let global = binding.scope == Scope::Global
                     || matches!(binding.scope, Scope::Screens(screens) if screens.contains(&Screen::Stress));
                 let allowed = !matches!(binding.action, Action::Move { .. } | Action::Back);

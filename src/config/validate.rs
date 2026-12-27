@@ -252,6 +252,15 @@ impl<'a> Validator<'a> {
                     ),
                     "default_language" if !problem => self.name(n, true),
                     "languages" if !problem => self.table(n, Context::Languages, active, overlaid),
+                    "ui" => {
+                        if !matches!(self.kind, LayerKind::DefaultUser | LayerKind::OverrideUser) {
+                            self.reject(n, "ui.keys is a user setting");
+                        } else {
+                            let diagnostics = super::keys::validate(n);
+                            if diagnostics.iter().any(|d| d.severity == Severity::Error) { n.invalid = true; }
+                            self.diagnostics.extend(diagnostics);
+                        }
+                    }
                     "commands" if !problem => self.table(n, Context::Commands, active, overlaid),
                     "retention" if !problem => self.table(n, Context::Retention, active, overlaid),
                     "workspace" if !problem => self.table(n, Context::Workspace, active, overlaid),

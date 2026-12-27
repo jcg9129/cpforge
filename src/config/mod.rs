@@ -90,6 +90,13 @@ mod compose;
 mod env;
 pub(crate) mod file_io;
 mod judging;
+pub(crate) mod key_action;
+pub(crate) mod key_actions;
+pub(crate) mod key_context;
+pub(crate) mod key_defaults;
+#[cfg(test)]
+pub(crate) mod key_tests;
+pub(crate) mod keys;
 mod load;
 pub(crate) mod output_only;
 pub(crate) mod run_twice;

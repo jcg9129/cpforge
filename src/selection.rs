@@ -868,7 +868,7 @@ pub(crate) fn switch_command(
         use std::io::IsTerminal;
         if io::stdin().is_terminal() && io::stderr().is_terminal() {
             let (root, _) = invocation_paths()?;
-            return match crate::ui::pick_problem(&root)? {
+            return match crate::ui::pick_problem(&root, config_path.clone())? {
                 Some(identity) => switch(&identity, config_path, true),
                 None => Ok(crate::exit::ExitCode::Cancelled),
             };

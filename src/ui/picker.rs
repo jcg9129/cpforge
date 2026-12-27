@@ -27,6 +27,9 @@ struct Row {
 }
 #[derive(Debug, Default)]
 struct Picker {
+    bindings: super::bindings::Bindings,
+    note: String,
+    command_running: bool,
     rows: Vec<Row>,
     filter: String,
     accepted_filter: String,
@@ -37,6 +40,7 @@ enum Action {
     Continue,
     Select(String),
     Cancel,
+    Command { name: String, problem: String },
 }
 impl Picker {
     fn load(root: &Path) -> Result<Self, Error> {
@@ -107,8 +111,13 @@ impl Picker {
             return Action::Continue;
         }
         let action = KeyMap::defaults().resolve_context(Context::Picker, key.into());
-        // q has always cancelled this picker, even while its filter is nonempty.
-        if matches!(action, Some(UiAction::Quit | UiAction::Interrupt)) {
+        let configured = !self.bindings.user.bindings.is_empty();
+        if key.code == KeyCode::Esc && self.bindings.mode.is_some() {
+            self.bindings.leave_mode();
+            return Action::Continue;
+        }
+        // Preserve the historical q shortcut when no user bindings are set.
+        if !configured && matches!(action, Some(UiAction::Quit | UiAction::Interrupt)) {
             return self.apply(action.expect("cancellation action"));
         }
         match key.code {
@@ -128,15 +137,64 @@ impl Picker {
                 self.selected = 0;
             }
             _ => {
+                if configured {
+                    let targets =
+                        self.bindings
+                            .press(Context::Picker, key.into(), std::time::Instant::now());
+                    return self.targets(targets);
+                }
                 if let Some(action) = action {
                     return self.apply(action);
                 }
             }
         }
+        self.bindings.clear_pending();
         if crate::query::Query::problems(&self.filter).is_ok() {
             self.accepted_filter.clone_from(&self.filter);
         }
         Action::Continue
+    }
+    fn targets(&mut self, targets: Vec<crate::config::keys::Target>) -> Action {
+        for target in targets {
+            match target {
+                crate::config::keys::Target::Action(action) => {
+                    let result = self.apply(action);
+                    if result != Action::Continue {
+                        return result;
+                    }
+                }
+                crate::config::keys::Target::Mode(name) => self.bindings.enter_mode(name),
+                crate::config::keys::Target::Command(name) => {
+                    if let Some(row) = self.visible().get(self.selected) {
+                        return Action::Command {
+                            name,
+                            problem: row.identity.clone(),
+                        };
+                    }
+                }
+                crate::config::keys::Target::None => {}
+            }
+        }
+        Action::Continue
+    }
+    fn footer(&self) -> String {
+        if let Some(hint) = self.bindings.hint() {
+            return hint;
+        }
+        if !self.note.is_empty() {
+            return self.note.clone();
+        }
+        if self.bindings.user.bindings.is_empty() {
+            return super::keys::picker_footer();
+        }
+        let mut hints = vec!["Type query · Enter select · Esc cancel".to_owned()];
+        if let Some(mode) = &self.bindings.mode {
+            hints.push(format!("mode {mode} (Esc leaves)"));
+        }
+        hints.extend(self.bindings.effective(Context::Picker).iter()
+            .filter(|binding| !binding.keys.iter().any(|key| matches!(key.code, KeyCode::Char(_) if !key.modifiers.contains(KeyModifiers::CONTROL))))
+            .map(|binding| format!("{} {}", binding.text(), binding.target.label())));
+        hints.join(" · ")
     }
     fn apply(&mut self, action: UiAction) -> Action {
         let count = self.visible().len();
@@ -200,16 +258,21 @@ impl Picker {
             areas[1],
             &mut state,
         );
-        frame.render_widget(
-            Paragraph::new(super::keys::picker_footer()).style(theme.dim()),
-            areas[2],
-        );
+        frame.render_widget(Paragraph::new(self.footer()).style(theme.dim()), areas[2]);
     }
 }
 
-pub(super) fn run(root: &Path) -> Result<Option<String>, Error> {
+pub(super) fn run(
+    root: &Path,
+    config: Option<std::path::PathBuf>,
+) -> Result<Option<String>, Error> {
     use super::*;
     let mut picker = Picker::load(root)?;
+    let cwd = std::env::current_dir().map_err(|error| Error::Config(error.to_string()))?;
+    picker.bindings = super::bindings::Bindings::new(super::bindings::load(&cwd, config.clone())?);
+    let runner = super::runner::ProcessRunner { cwd, config };
+    let mut workers = super::Workers::new();
+    let (completed, results) = std::sync::mpsc::channel::<(String, super::palette::Loaded)>();
     let hook = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
         restore();
@@ -227,6 +290,21 @@ pub(super) fn run(root: &Path) -> Result<Option<String>, Error> {
         #[cfg(unix)]
         if SIGNALS.exit_code().is_some() {
             return Ok(None);
+        }
+        while let Ok((name, loaded)) = results.try_recv() {
+            command_loaded(&mut picker, &name, loaded);
+            dirty = true;
+        }
+        let was_pending = picker.bindings.hint().is_some();
+        let targets = picker
+            .bindings
+            .timeout(Context::Picker, std::time::Instant::now());
+        let timed = picker.targets(targets);
+        dirty |= was_pending && picker.bindings.hint().is_none();
+        match handle_action(&mut picker, &runner, &mut workers, &completed, timed) {
+            Action::Select(identity) => return Ok(Some(identity)),
+            Action::Cancel => return Ok(None),
+            _ => {}
         }
         if dirty {
             terminal
@@ -247,14 +325,67 @@ pub(super) fn run(root: &Path) -> Result<Option<String>, Error> {
             };
             dirty = true;
             if let Event::Key(key) = event {
-                match picker.key(key) {
+                let action = picker.key(key);
+                match handle_action(&mut picker, &runner, &mut workers, &completed, action) {
                     Action::Select(identity) => return Ok(Some(identity)),
                     Action::Cancel => return Ok(None),
-                    Action::Continue => {}
+                    Action::Continue | Action::Command { .. } => {}
                 }
             }
         }
     }
+}
+
+fn handle_action(
+    picker: &mut Picker,
+    runner: &super::runner::ProcessRunner,
+    workers: &mut super::Workers,
+    completed: &std::sync::mpsc::Sender<(String, super::palette::Loaded)>,
+    action: Action,
+) -> Action {
+    let Action::Command { name, problem } = action else {
+        return action;
+    };
+    if picker.command_running {
+        picker.note = "Command is still running".into();
+        return Action::Continue;
+    }
+    let input = format!("--problem {problem} cmd {name}");
+    match super::palette::prepare(&input) {
+        Ok(prepared) => {
+            picker.note = format!("Running {name}…");
+            picker.command_running = true;
+            let runner = runner.clone();
+            let completed = completed.clone();
+            workers.start(move |stop| {
+                let loaded = super::palette::work(
+                    &runner,
+                    super::palette::Work {
+                        epoch: 0,
+                        argv: prepared.argv,
+                        plan: false,
+                    },
+                    &stop,
+                );
+                let _ = completed.send((name, loaded));
+            });
+        }
+        Err(error) => picker.note = error,
+    }
+    Action::Continue
+}
+fn command_loaded(picker: &mut Picker, name: &str, loaded: super::palette::Loaded) {
+    picker.command_running = false;
+    picker.note = match loaded.result {
+        Ok(captured) => captured.error.clone().unwrap_or_else(|| {
+            format!(
+                "{name}: exit {:?} · {}",
+                captured.code,
+                clean(&String::from_utf8_lossy(&captured.stdout))
+            )
+        }),
+        Err(error) => error,
+    };
 }
 
 #[cfg(test)]
@@ -262,7 +393,7 @@ mod tests {
     use super::*;
     use ratatui::{Terminal, backend::TestBackend};
 
-    fn picker() -> Picker {
+    pub(super) fn picker() -> Picker {
         Picker {
             rows: vec![
                 Row {
@@ -419,5 +550,55 @@ mod tests {
         assert_eq!(picker.filter, "j/");
         assert_eq!(picker.key(key(KeyCode::Char('q'))), Action::Cancel);
         assert_eq!(picker.filter, "j/");
+    }
+}
+
+#[cfg(test)]
+mod configured_tests {
+    use super::*;
+    #[test]
+    fn picker_text_modes_and_command_bindings_use_the_shared_map() {
+        let mut picker = super::tests::picker();
+        let (keys, diagnostics) = crate::config::key_tests::configured(
+            r#"
+[commands.check]
+argv = ["checker"]
+[ui.keys.picker]
+q = "quit"
+"ctrl-r" = { mode = "review" }
+"ctrl-x" = { command = "check" }
+[ui.keys.mode.review]
+"ctrl-j" = "move_down"
+"#,
+            crate::config::Platform::Linux,
+        );
+        assert!(diagnostics.is_empty(), "{diagnostics:?}");
+        picker.bindings = super::super::bindings::Bindings::new(keys);
+        assert_eq!(
+            picker.key(KeyEvent::new(KeyCode::Char('q'), KeyModifiers::NONE)),
+            Action::Continue
+        );
+        assert_eq!(picker.filter, "q");
+        picker.filter.clear();
+        picker.accepted_filter.clear();
+        assert_eq!(
+            picker.key(KeyEvent::new(KeyCode::Char('r'), KeyModifiers::CONTROL)),
+            Action::Continue
+        );
+        assert_eq!(picker.bindings.mode.as_deref(), Some("review"));
+        picker.key(KeyEvent::new(KeyCode::Char('j'), KeyModifiers::CONTROL));
+        assert_eq!(picker.selected, 1);
+        assert_eq!(
+            picker.key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE)),
+            Action::Continue
+        );
+        assert!(picker.bindings.mode.is_none());
+        assert_eq!(
+            picker.key(KeyEvent::new(KeyCode::Char('x'), KeyModifiers::CONTROL)),
+            Action::Command {
+                name: "check".into(),
+                problem: "cses:1068".into()
+            }
+        );
     }
 }

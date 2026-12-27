@@ -54,3 +54,177 @@ fn switch_without_terminal_lists_reference_forms_before_workspace_io() {
         assert!(stderr.contains(text), "{stderr}");
     }
 }
+
+#[cfg(all(feature = "ui", any(target_os = "linux", target_os = "macos")))]
+#[test]
+fn configured_command_key_executes_for_the_selected_problem_in_a_terminal() {
+    use std::{
+        fs,
+        io::{Read, Write},
+        os::{
+            fd::{AsRawFd, FromRawFd},
+            unix::process::CommandExt,
+        },
+        path::PathBuf,
+        process::Child,
+        time::{Duration, Instant},
+    };
+    struct Fixture {
+        root: PathBuf,
+        child: Option<Child>,
+    }
+    impl Drop for Fixture {
+        fn drop(&mut self) {
+            if let Some(child) = &mut self.child {
+                let _ = child.kill();
+                let _ = child.wait();
+            }
+            let _ = fs::remove_dir_all(&self.root);
+        }
+    }
+    let mut random = [0; 16];
+    getrandom::fill(&mut random).unwrap();
+    let mut fixture = Fixture {
+        root: std::env::temp_dir()
+            .join(format!("cpf-ui-keys-{:032x}", u128::from_le_bytes(random))),
+        child: None,
+    };
+    fs::create_dir_all(fixture.root.join("problems/A")).unwrap();
+    fs::write(
+        fixture.root.join("cpforge.toml"),
+        r#"
+schema = 1
+[languages.fixture]
+extensions = ["sh"]
+sources = ["main.sh"]
+build = false
+[languages.fixture.run]
+argv = ["/bin/sh", "{source}"]
+[commands.my-check]
+argv = ["/bin/sh", "{workspace}/bound.sh", "{problem_dir}/bound-marker"]
+"#,
+    )
+    .unwrap();
+    fs::write(
+        fixture.root.join("keys.toml"),
+        "[ui.keys.problem]\n'ctrl-x'={command='my-check'}\n",
+    )
+    .unwrap();
+    fs::write(fixture.root.join("bound.sh"), "printf ran > \"$1\"\n").unwrap();
+    fs::write(fixture.root.join("problems/A/main.sh"), "exit 0\n").unwrap();
+    fs::write(
+        fixture.root.join("problems/A/problem.toml"),
+        "schema=1\n[problem]\nid='local:A'\n[config]\nlanguage='fixture'\n",
+    )
+    .unwrap();
+    let mut master = -1;
+    let mut slave = -1;
+    let mut size = libc::winsize {
+        ws_row: 30,
+        ws_col: 120,
+        ws_xpixel: 0,
+        ws_ypixel: 0,
+    };
+    // Own both PTY descriptors after openpty succeeds; the child gets its own
+    // session and controlling terminal, just as an interactive invocation does.
+    assert_eq!(
+        unsafe {
+            libc::openpty(
+                &mut master,
+                &mut slave,
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                &mut size,
+            )
+        },
+        0
+    );
+    let mut master = unsafe { fs::File::from_raw_fd(master) };
+    let slave = unsafe { fs::File::from_raw_fd(slave) };
+    let flags = unsafe { libc::fcntl(master.as_raw_fd(), libc::F_GETFL) };
+    assert!(flags >= 0);
+    assert_eq!(
+        unsafe { libc::fcntl(master.as_raw_fd(), libc::F_SETFL, flags | libc::O_NONBLOCK) },
+        0
+    );
+    let mut command = Command::new(env!("CARGO_BIN_EXE_cpf"));
+    command
+        .current_dir(&fixture.root)
+        .args(["--config", "keys.toml", "--problem", "local:A", "ui"])
+        .env("TERM", "xterm-256color")
+        .env("HOME", &fixture.root)
+        .env("XDG_CONFIG_HOME", &fixture.root)
+        .env_remove("CPF_STORAGE_CRASH_AT")
+        .env_remove("CPF_STORAGE_PANIC_AT")
+        .env_remove("CPF_STORAGE_PAUSE_AT")
+        .env_remove("CPF_HOOK_DEPTH")
+        .stdin(Stdio::from(slave.try_clone().unwrap()))
+        .stderr(Stdio::from(slave))
+        .stdout(Stdio::piped());
+    unsafe {
+        command.pre_exec(|| {
+            if libc::setsid() == -1 || libc::ioctl(libc::STDIN_FILENO, libc::TIOCSCTTY, 0) == -1 {
+                return Err(std::io::Error::last_os_error());
+            }
+            Ok(())
+        });
+    }
+    fixture.child = Some(command.spawn().unwrap());
+    let deadline = Instant::now() + Duration::from_secs(15);
+    let mut screen = Vec::new();
+    let mut sent = false;
+    let marker = fixture.root.join("problems/A/bound-marker");
+    while !marker.is_file() {
+        let mut bytes = [0; 8192];
+        loop {
+            match master.read(&mut bytes) {
+                Ok(0) => break,
+                Ok(count) => screen.extend_from_slice(&bytes[..count]),
+                Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => break,
+                Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
+                Err(error) => panic!(
+                    "terminal read: {error}; {}",
+                    String::from_utf8_lossy(&screen)
+                ),
+            }
+        }
+        if !sent && String::from_utf8_lossy(&screen).contains("ctrl-x") {
+            master.write_all(&[0x18]).unwrap();
+            sent = true;
+        }
+        assert!(
+            fixture
+                .child
+                .as_mut()
+                .unwrap()
+                .try_wait()
+                .unwrap()
+                .is_none(),
+            "UI exited: {}",
+            String::from_utf8_lossy(&screen)
+        );
+        assert!(
+            Instant::now() < deadline,
+            "command key timed out: {}",
+            String::from_utf8_lossy(&screen)
+        );
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert!(sent);
+    assert_eq!(fs::read_to_string(marker).unwrap(), "ran");
+    master.write_all(b"q").unwrap();
+    while fixture
+        .child
+        .as_mut()
+        .unwrap()
+        .try_wait()
+        .unwrap()
+        .is_none()
+    {
+        // Keep the terminal writable while the UI restores and joins workers.
+        let mut bytes = [0; 8192];
+        let _ = master.read(&mut bytes);
+        assert!(Instant::now() < deadline, "UI did not exit after q");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}

@@ -23,6 +23,41 @@ least 80 columns; panes sit side by side at 100 columns.
 | `?` | Show keys for the current screen. |
 | `q` | Quit. |
 
+## Choose your keys
+
+Use `cpf config paths` to locate your user config, then add:
+
+```toml
+[ui.keys]
+leader = "ctrl-a"
+
+[ui.keys.global]
+"leader f" = "filter"
+"g g" = "first"
+
+[ui.keys.workspace]
+"ctrl-t" = "run_tests"
+"W" = "none"
+"ctrl-r" = { mode = "review" }
+
+[ui.keys.mode.review]
+"j" = "move_down"
+"k" = "move_up"
+```
+
+Run `cpf config check` or `cpf config show ui.keys` to validate and inspect
+the bindings with their origins. Open `?` in the UI to see your effective keys.
+Type Ctrl-A then `f` to filter; the footer shows `leader …` while it waits.
+A sequence times out after one second. Ctrl-R enters review mode; Esc leaves it.
+Text fields still receive normal text, Backspace, Enter and Esc first.
+
+Bindings belong in your user file, including an explicit `--config` replacement.
+A workspace `cpforge.toml` cannot set `ui`. A command binding such as
+`"ctrl-x" = { command = "my-check" }` runs your resolved `[commands.my-check]`
+entry for the selected problem through the command palette. See the
+[full action reference](../../docs/commands.md#configurable-ui-keys) for action
+parameters, convenience names and platform overlays.
+
 ## Inspect a test
 
 Press Enter on a problem:

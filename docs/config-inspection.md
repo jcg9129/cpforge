@@ -1,11 +1,16 @@
 # Read-only configuration inspection
 
 ```
-cpf [--config file] [--problem ref] config show [--origin] [--json] [--profile p]
+cpf [--config file] [--problem ref] config show [ui.keys] [--origin] [--json] [--profile p]
 cpf [--config file] [--problem ref] config check [--tools]
 cpf [--config file] [--problem ref] config paths
 cpf [--config file] [--problem ref] doctor
 ```
+
+`cpf config show ui.keys` inspects the effective UI bindings, including defaults,
+user remaps, expanded sequences and their origins. `cpf config check` validates
+the same map before reporting it. UI keys are user settings; see
+[the configuration contract](contracts/config.md#98-ui-key-bindings).
 
 These commands load configuration without acquiring a workspace lock, recovering
 leftovers, creating job directories, reading source files or running hooks.

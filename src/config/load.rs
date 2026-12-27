@@ -296,7 +296,8 @@ fn finish(
             diagnostic.message = format!("invalid TOML: {}", e.message());
             diagnostic.origin.span = e.span();
             if let Some(text) = text {
-                diagnostic.origin = origin(&source.file, text, "", e.span());
+                let path = duplicate_key_path(text, e.span().as_ref().map(|span| span.start));
+                diagnostic.origin = origin(&source.file, text, &path, e.span());
             }
         }
         Record::Malformed(e) => {
@@ -497,4 +498,72 @@ fn value(v: &Value, at: Origin, text: &str) -> RawNode {
         overlay: None,
         rejected: false,
     }
+}
+
+// TOML rejects duplicate source keys before a tree exists. Recover the binding
+// table and key from its source line so that this error has the same path as
+// semantic duplicate keys (for example leader expansion).
+fn duplicate_key_path(text: &str, position: Option<usize>) -> String {
+    let Some(position) = position else {
+        return String::new();
+    };
+    let prefix = &text[..position.min(text.len())];
+    let start = prefix.rfind('\n').map_or(0, |index| index + 1);
+    let line = text[start..].lines().next().unwrap_or("");
+    let mut scope = String::new();
+    for header in text[..start].lines() {
+        let header = header.trim();
+        if !header.starts_with('[') || header.starts_with("[[") {
+            continue;
+        }
+        if let Ok(document) = ImDocument::parse(header) {
+            let mut table = document.as_table();
+            let mut path = String::new();
+            while let Some((key, item)) = table.iter().next() {
+                let Some(child) = item.as_table() else {
+                    break;
+                };
+                path = child_path(&path, key);
+                table = child;
+            }
+            scope = path;
+        }
+    }
+    if !scope.starts_with("ui.keys") {
+        return String::new();
+    }
+    let mut quote = None;
+    let mut escaped = false;
+    let mut delimiter = None;
+    for (index, character) in line.char_indices() {
+        if escaped {
+            escaped = false;
+            continue;
+        }
+        if quote == Some('"') && character == '\\' {
+            escaped = true;
+            continue;
+        }
+        if Some(character) == quote {
+            quote = None;
+        } else if quote.is_none() {
+            if character == '"' || character == '\'' {
+                quote = Some(character);
+            } else if character == '=' {
+                delimiter = Some(index);
+                break;
+            }
+        }
+    }
+    let Some(delimiter) = delimiter else {
+        return scope;
+    };
+    let key = line[..delimiter].trim();
+    let Ok(document) = ImDocument::parse(format!("{key} = 0")) else {
+        return scope;
+    };
+    let Some((key, _)) = document.as_table().iter().next() else {
+        return scope;
+    };
+    child_path(&scope, key)
 }

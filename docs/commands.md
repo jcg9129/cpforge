@@ -267,7 +267,7 @@ cannot be combined with catalog subcommands.
 ## Configuration inspection
 
 ```text
-cpf config show [--origin] [--json] [--profile <name>]
+cpf config show [ui.keys] [--origin] [--json] [--profile <name>]
 cpf config check [--tools]
 cpf config paths
 cpf doctor
@@ -615,6 +615,107 @@ when the current screen has more keys than fit in the terminal.
 | Guided | Enter | Review argv / run / confirm yes |
 | Guided | Backspace | Edit focused value |
 | Guided | PgUp / PgDn | Scroll argv, plan or result |
+
+## Configurable UI keys
+
+Put `[ui.keys]` in the user config (`cpf config paths` lists its location),
+or the user file selected with `--config`. Workspace `cpforge.toml` files
+cannot set it. See [the configuration contract](contracts/config.md#98-ui-key-bindings)
+for the value forms, overlays, modes and validation rules. `cpf config check`
+and `cpf config show ui.keys` display effective bindings with default/user
+origins; `cpf config show ui.keys --json` includes origin metadata.
+
+Lookup uses active mode, screen, user global, default screen, then default
+global. `"none"` removes a binding from its own scope. Text fields receive
+printable characters, Backspace, Enter and Esc first. Esc always leaves a mode.
+Sequences contain up to four keys separated by spaces. `leader` expands to
+`ui.keys.leader`; help displays the expanded spelling, such as `ctrl-a f`.
+The footer shows the pending prefix. After one second without another key,
+the first key runs alone if bound; the rest of the prefix is discarded.
+
+Action strings use the shorthand values below. Inline action tables require
+exactly the listed parameters; aliases accept no parameters. Boolean parameters
+use TOML booleans, `columns` is a signed 32-bit integer, and playback `mode`
+is one of `current`, `preserved`, `eager`. Actions retain their screen semantics;
+binding a screen-specific action elsewhere does not create that screen's state.
+The `?` overlay includes this vocabulary and the effective keys for its screen.
+The table is checked against the Rust catalogue by unit tests and
+`python3 scripts/check-ui-actions.py`.
+
+<!-- ui-actions:start -->
+| Action | Parameters | String shorthand | Description |
+|---|---|---|---|
+| `palette` | — | `"palette"` | Open command palette |
+| `guided_form` | — | `"guided_form"` | Open guided form for typed command |
+| `move` | down: bool | `{ action = "move", down = false }` | Move selection / scroll detail |
+| `select_test` | down: bool | `{ action = "select_test", down = false }` | Move test selection |
+| `workspace` | — | `"workspace"` | Back to workspace |
+| `last_stderr` | — | `"last_stderr"` | Show last job stderr |
+| `help` | — | `"help"` | Close help |
+| `quit` | — | `"quit"` | Quit |
+| `interrupt` | — | `"interrupt"` | Cancel active job or quit |
+| `complete` | — | `"complete"` | Complete selected command |
+| `recall` | previous: bool | `{ action = "recall", previous = false }` | Recall command history |
+| `accept` | — | `"accept"` | Run command / review confirmation |
+| `back` | — | `"back"` | Back to previous screen |
+| `watch` | — | `"watch"` | Toggle watch for selected problem |
+| `cancel_on_change` | — | `"cancel_on_change"` | Watch: cancel running job on change |
+| `fetch` | — | `"fetch"` | Fetch problems |
+| `archive` | — | `"archive"` | Archive problems |
+| `doctor` | — | `"doctor"` | Doctor and config |
+| `history` | — | `"history"` | Open job History |
+| `open` | — | `"open"` | Open problem / fold contest |
+| `fold` | — | `"fold"` | Fold contest |
+| `run_tests` | failed: bool | `{ action = "run_tests", failed = false }` | Run tests |
+| `filter` | — | `"filter"` | Words, tag:dp, -status:solved, OR |
+| `edit` | — | `"edit"` | Edit solution |
+| `refresh` | — | `"refresh"` | Refresh workspace |
+| `stage_submit` | — | `"stage_submit"` | Prepare and test stage submission |
+| `stress` | — | `"stress"` | Open stress failures |
+| `timeline` | — | `"timeline"` | Open retained transcript timeline |
+| `run_selected_test` | — | `"run_selected_test"` | Run selected test |
+| `rerun` | — | `"rerun"` | Rerun failed sessions |
+| `copy_source` | — | `"copy_source"` | Prepare source copy |
+| `focus` | — | `"focus"` | Switch pane focus |
+| `detail_tab` | next: bool | `{ action = "detail_tab", next = true }` | Previous / next detail tab |
+| `horizontal` | columns: i32 | `{ action = "horizontal", columns = 1 }` | Scroll detail horizontally |
+| `left_edge` | — | `"left_edge"` | Reset horizontal scroll |
+| `diff` | — | `"diff"` | Diff mode |
+| `whitespace` | — | `"whitespace"` | Show whitespace |
+| `page` | down: bool | `{ action = "page", down = false }` | Scroll detail by a page |
+| `cancel_job` | — | `"cancel_job"` | Cancel; repeat to kill |
+| `mark` | — | `"mark"` | Mark / unmark job |
+| `compare` | — | `"compare"` | Compare marked / previous job |
+| `new_search` | — | `"new_search"` | New stress search |
+| `replay` | preserved: bool | `{ action = "replay", preserved = false }` | Replay / use retained programs |
+| `promote` | — | `"promote"` | Confirm promotion to test |
+| `open_input` | — | `"open_input"` | Open saved / minimized input |
+| `field` | previous: bool | `{ action = "field", previous = false }` | Choose form field |
+| `toggle_value` | — | `"toggle_value"` | Toggle flag / choose value |
+| `choose_value` | next: bool | `{ action = "choose_value", next = true }` | Choose value |
+| `direction` | — | `"direction"` | Cycle all / S to I / I to S |
+| `boundary` | last: bool | `{ action = "boundary", last = false }` | First / last event |
+| `marker` | previous: bool | `{ action = "marker", previous = false }` | Next / previous gap or marker |
+| `playback` | mode: current \| preserved \| eager | `{ action = "playback", mode = "current" }` | Play back transcript |
+| `divergence` | — | `"divergence"` | Jump to report divergence offset |
+| `move_up` | — (alias) | `{ action = "move", down = false }` | Move selection / scroll detail |
+| `move_down` | — (alias) | `{ action = "move", down = true }` | Move selection / scroll detail |
+| `page_up` | — (alias) | `{ action = "page", down = false }` | Scroll detail by a page |
+| `page_down` | — (alias) | `{ action = "page", down = true }` | Scroll detail by a page |
+| `prev_tab` | — (alias) | `{ action = "detail_tab", next = false }` | Previous / next detail tab |
+| `next_tab` | — (alias) | `{ action = "detail_tab", next = true }` | Previous / next detail tab |
+| `scroll_left` | — (alias) | `{ action = "horizontal", columns = -1 }` | Scroll detail horizontally |
+| `scroll_right` | — (alias) | `{ action = "horizontal", columns = 1 }` | Scroll detail horizontally |
+| `first` | — (alias) | `{ action = "boundary", last = false }` | First / last event |
+| `last` | — (alias) | `{ action = "boundary", last = true }` | First / last event |
+| `prev_marker` | — (alias) | `{ action = "marker", previous = true }` | Next / previous gap or marker |
+| `next_marker` | — (alias) | `{ action = "marker", previous = false }` | Next / previous gap or marker |
+| `prev_field` | — (alias) | `{ action = "field", previous = true }` | Choose form field |
+| `next_field` | — (alias) | `{ action = "field", previous = false }` | Choose form field |
+| `run_failed_tests` | — (alias) | `{ action = "run_tests", failed = true }` | Run tests |
+| `recall_previous` | — (alias) | `{ action = "recall", previous = true }` | Recall command history |
+| `recall_next` | — (alias) | `{ action = "recall", previous = false }` | Recall command history |
+<!-- ui-actions:end -->
 
 Tests run as a child of the current `cpf` executable with `test --events`,
 explicit `--problem`, the UI's `--config` when supplied, and `--color never`.

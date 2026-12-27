@@ -390,6 +390,9 @@ pub enum Color {
 pub enum ConfigCommand {
     /// Show effective declarative values and job-time requirements.
     Show {
+        /// Inspect effective UI bindings, including defaults and origins
+        #[arg(value_name = "KEY", value_parser = ["ui.keys"])]
+        key: Option<String>,
         /// Include the configuration layer that supplied each value
         #[arg(long)]
         origin: bool,

@@ -61,7 +61,7 @@ pub struct Listing {
 }
 #[derive(Debug)]
 pub struct Form {
-    values: Vec<String>,
+    pub(super) values: Vec<String>,
     pub(super) selected: usize,
 }
 impl Default for Form {

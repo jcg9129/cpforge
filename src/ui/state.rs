@@ -11,19 +11,7 @@ use super::documents::{self as doc, Problem, Report, Run};
 use super::events::{Event, Reader};
 use super::runner::{Foreground, Request, RunnerEvent};
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum Screen {
-    #[default]
-    Workspace,
-    Problem,
-    Live,
-    History,
-    Comparison,
-    PaletteResult,
-    Stress,
-    Transcript,
-    Guided,
-}
+pub use crate::config::key_context::Screen;
 #[derive(Clone, Debug)]
 pub enum WorkspaceRow {
     Contest(String),
@@ -53,6 +41,7 @@ pub struct Live {
 }
 #[derive(Debug)]
 pub struct State {
+    pub bindings: super::bindings::Bindings,
     pub mouse: super::mouse::Mouse,
     pub ascii: bool,
     pub truecolor: bool,
@@ -116,6 +105,7 @@ impl State {
 
     pub fn new(no_color: bool) -> Self {
         Self {
+            bindings: super::bindings::Bindings::default(),
             mouse: super::mouse::Mouse::default(),
             ascii: false,
             truecolor: false,
@@ -475,9 +465,14 @@ fn update_inner(state: &mut State, msg: Msg) -> Vec<Effect> {
             effects
         }
         Msg::Tick => {
+            state.bindings.screen = state.screen;
             super::stress::tick(state);
             state.dirty |= state.active;
-            Vec::new()
+            let context = binding_context(state);
+            let pending = state.bindings.hint().is_some();
+            let targets = state.bindings.timeout(context, Instant::now());
+            state.dirty |= pending && state.bindings.hint().is_none();
+            apply_targets(state, targets)
         }
         Msg::Resize(w, h) => {
             state.dirty |= state.size != (w, h);
@@ -716,7 +711,96 @@ pub(super) fn apply_event(state: &mut State, event: Event) -> Vec<Effect> {
     Vec::new()
 }
 
+pub(super) fn binding_context(state: &State) -> Context {
+    if state.palette.open {
+        return if state.palette.pending.is_some() {
+            Context::PaletteConfirm
+        } else {
+            Context::Palette
+        };
+    }
+    if state.submission.is_some() {
+        return Context::Submission;
+    }
+    if state.help {
+        return Context::Help;
+    }
+    if state.screen == Screen::Guided
+        && let Some(form) = &state.flows.form
+    {
+        return if form.reviewing {
+            Context::FormReview
+        } else {
+            Context::Form
+        };
+    }
+    if state.screen == Screen::Stress && state.stress.form.is_some() {
+        return Context::StressForm;
+    }
+    Context::Screen(state.screen)
+}
+fn apply_targets(state: &mut State, targets: Vec<crate::config::keys::Target>) -> Vec<Effect> {
+    let mut effects = Vec::new();
+    for target in targets {
+        state.dirty = true;
+        match target {
+            crate::config::keys::Target::Action(action) => {
+                let action = if state.active && action == Action::Interrupt {
+                    Action::CancelJob
+                } else {
+                    action
+                };
+                effects.extend(apply(state, action));
+            }
+            crate::config::keys::Target::Command(name) => {
+                effects.extend(super::palette::command(state, &name))
+            }
+            crate::config::keys::Target::Mode(name) => state.bindings.enter_mode(name),
+            crate::config::keys::Target::None => {}
+        }
+    }
+    effects
+}
 pub(super) fn key_update(state: &mut State, key: KeyEvent) -> Vec<Effect> {
+    state.bindings.screen = state.screen;
+    if state.bindings.user.bindings.is_empty() && state.bindings.mode.is_none() {
+        return default_key_update(state, key);
+    }
+    if key.code == KeyCode::Esc && state.bindings.mode.is_some() {
+        state.bindings.leave_mode();
+        state.dirty = true;
+        return Vec::new();
+    }
+    let text_focused = state.filtering
+        || state.palette.open
+        || super::flows::text_focused(state)
+        || (state.screen == Screen::Stress && state.stress.form.is_some());
+    let protected = matches!(key.code, KeyCode::Backspace | KeyCode::Enter | KeyCode::Esc)
+        || matches!(key.code, KeyCode::Char(_) if !key.modifiers.contains(KeyModifiers::CONTROL));
+    if text_focused && protected {
+        state.bindings.clear_pending();
+        // Stress's historical q/? shortcuts remain when no user map is set;
+        // configured bindings cannot take printable characters from its fields.
+        if state.screen == Screen::Stress
+            && !state.palette.open
+            && !state.filtering
+            && let Some(form) = state.stress.form.as_mut()
+            && let KeyCode::Char(c) = key.code
+        {
+            if form.values[form.selected].len() < 128 {
+                form.values[form.selected].push(c);
+            }
+            state.dirty = true;
+            return Vec::new();
+        }
+        return default_key_update(state, key);
+    }
+    let context = binding_context(state);
+    let targets = state.bindings.press(context, key.into(), Instant::now());
+    state.dirty = true;
+    apply_targets(state, targets)
+}
+fn default_key_update(state: &mut State, key: KeyEvent) -> Vec<Effect> {
     if state.palette.open {
         return super::palette::key(state, key).unwrap_or_default();
     }
@@ -801,6 +885,7 @@ pub(super) fn apply(state: &mut State, action: Action) -> Vec<Effect> {
     }
     if action == Action::Palette {
         state.help = false;
+        state.filtering = false;
         super::palette::open(state);
         return Vec::new();
     }
@@ -808,11 +893,22 @@ pub(super) fn apply(state: &mut State, action: Action) -> Vec<Effect> {
         state.live.cancels += 1;
         state.dirty = true;
         state.note = if state.live.cancels == 1 {
-            "Cancellation requested; x again forces termination"
+            if state.bindings.user.bindings.is_empty() {
+                "Cancellation requested; x again forces termination".into()
+            } else {
+                let context = Context::Screen(state.screen);
+                let key = state
+                    .bindings
+                    .hint_for(context, Action::CancelJob)
+                    .or_else(|| state.bindings.hint_for(context, Action::Interrupt));
+                key.map_or_else(
+                    || "Cancellation requested; repeat cancellation to force termination".into(),
+                    |key| format!("Cancellation requested; {key} again forces termination"),
+                )
+            }
         } else {
-            "Force termination requested"
-        }
-        .into();
+            "Force termination requested".into()
+        };
         return vec![Effect::Cancel];
     }
     if state.submission.is_some() {

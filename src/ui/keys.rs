@@ -46,3 +46,37 @@ pub fn picker_footer() -> String {
         "Type query (tag:dp, OR, -word) · {up}/{down} move · {select} select · {back}/{quit} cancel"
     )
 }
+
+pub fn entries_for(state: &super::state::State) -> Vec<(String, String, String)> {
+    if state.bindings.user.bindings.is_empty() && state.bindings.mode.is_none() {
+        return entries(state.screen)
+            .into_iter()
+            .map(|(key, label, description)| (key, label.into(), description.into()))
+            .collect();
+    }
+    let mut bindings = state.bindings.effective(Context::Screen(state.screen));
+    bindings.sort_by_key(|binding| binding.origin.is_none());
+    bindings
+        .into_iter()
+        .map(|binding| {
+            (
+                binding.text(),
+                binding.target.label(),
+                binding.target.description(),
+            )
+        })
+        .collect()
+}
+pub fn help_title_for(state: &super::state::State) -> String {
+    if state.bindings.user.bindings.is_empty() {
+        return help_title();
+    }
+    let bindings = state.bindings.effective(Context::Help);
+    let help = bindings
+        .iter()
+        .filter(|binding| binding.target == crate::config::keys::Target::Action(Action::Help))
+        .map(super::bindings::EffectiveBinding::text)
+        .collect::<Vec<_>>()
+        .join(" / ");
+    format!(" Keys | {help} close help | wheel scroll ")
+}

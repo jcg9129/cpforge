@@ -592,6 +592,10 @@ pub enum NodeKind {
     Profiles,
     Profile,
     Commands,
+    Ui,
+    UiKeys,
+    KeyModes,
+    KeyTable,
     /// A stage or command table: argv and shell replace each other.
     Stage,
     /// A language or profile `build`: also a stage; `false` is a reset.
@@ -625,6 +629,12 @@ impl NodeKind {
             (Self::Site, "languages") => Self::Languages,
             (Self::Root, "languages") => Self::Languages,
             (Self::Root, "commands") => Self::Commands,
+            (Self::Root, "ui") => Self::Ui,
+            (Self::Ui, "keys") => Self::UiKeys,
+            (Self::UiKeys, "mode") => Self::KeyModes,
+            (Self::UiKeys, "leader") => Self::Atomic,
+            (Self::UiKeys | Self::KeyModes, _) => Self::KeyTable,
+            (Self::KeyTable, _) => Self::Atomic,
             (Self::Root, "config") => Self::Problem,
             (Self::Root | Self::Problem, "build" | "run") => Self::Stage,
             (Self::Root | Self::Problem, "compare") => Self::Atomic,

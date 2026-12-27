@@ -784,3 +784,68 @@ fn show_matched_site_and_site_profile_origins() {
         "{human}"
     );
 }
+
+#[test]
+fn ui_keys_check_and_scoped_show_share_validation_and_origins() {
+    let f = Fixture::new(true);
+    f.write(
+        "user/cpforge/config.toml",
+        r#"
+[commands.my-check]
+argv = ["checker"]
+[ui.keys]
+leader = "ctrl-a"
+[ui.keys.workspace]
+"leader f" = "filter"
+t = "none"
+x = { command = "my-check" }
+"ctrl-r" = { mode = "review" }
+[ui.keys.mode.review]
+j = "move_down"
+"#,
+    );
+    let check = text(&f.run(&["config", "check"], 0));
+    let show = text(&f.run(&["config", "show", "ui.keys"], 0));
+    assert_eq!(check, show);
+    for value in [
+        "ctrl-a f",
+        "# user:",
+        "# default",
+        "[ui.keys.workspace]",
+        "[ui.keys.mode.review]",
+        "my-check",
+    ] {
+        assert!(show.contains(value), "{show}");
+    }
+    let doc = json(&f.run(&["config", "show", "ui.keys", "--json"], 0));
+    assert!(
+        doc["config"]["ui"]["keys"]["workspace"]
+            .get("ctrl-a f")
+            .is_some()
+    );
+    assert!(doc["config"]["ui"]["keys"]["workspace"].get("t").is_none());
+    assert!(doc["origins"].is_array());
+    assert_eq!(
+        doc["config"]["ui"]["keys"]["workspace"]["ctrl-r"]["mode"],
+        "review"
+    );
+    f.write(
+        "user/cpforge/config.toml",
+        "[ui.keys.workspace]\nx={command='missing'}",
+    );
+    for command in [&["config", "check"][..], &["config", "show", "ui.keys"][..]] {
+        let output = f.run(command, 7);
+        assert!(output.stdout.is_empty());
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(stderr.contains("ui.keys.workspace.x.command"), "{stderr}");
+    }
+}
+
+#[test]
+fn workspace_ui_keys_are_rejected_as_user_settings() {
+    let f = Fixture::new(true);
+    f.write("cpforge.toml", "[ui.keys.workspace]\nt='quit'");
+    let output = f.run(&["config", "check"], 7);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("ui.keys is a user setting"), "{stderr}");
+}

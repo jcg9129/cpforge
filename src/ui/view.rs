@@ -261,11 +261,47 @@ fn footer(screen: Screen, width: u16, theme: Theme) -> Line<'static> {
     }
     Line::from(spans)
 }
+fn effective_footer(state: &State, width: u16, theme: Theme) -> Line<'static> {
+    if let Some(hint) = state.bindings.hint() {
+        return Line::styled(hint, theme.dim());
+    }
+    if state.bindings.user.bindings.is_empty() && state.bindings.mode.is_none() {
+        return footer(state.screen, width, theme);
+    }
+    let mut spans = Vec::new();
+    let mut used = 0;
+    if let Some(mode) = &state.bindings.mode {
+        let text = format!(" mode {mode} (esc leaves) ");
+        used += text.len();
+        spans.push(Span::styled(text, theme.dim()));
+    }
+    for (key, label, _) in super::keys::entries_for(state) {
+        let size = Span::raw(key.as_str()).width() + label.len() + 5;
+        if used + size > usize::from(width) {
+            break;
+        }
+        footer_binding(&mut spans, &key, &label, theme);
+        used += size;
+    }
+    Line::from(spans)
+}
 fn help(state: &State, frame: &mut Frame<'_>, area: Rect, theme: Theme) {
-    let entries: Vec<_> = super::keys::entries(state.screen)
+    let mut entries: Vec<_> = super::keys::entries_for(state)
         .into_iter()
         .map(|(key, _, description)| (key, description))
         .collect();
+    entries.extend(super::action_config::ACTIONS.iter().map(|spec| {
+        (
+            spec.action.name().into(),
+            format!("{} ({})", spec.action.description(), spec.parameters()),
+        )
+    }));
+    entries.extend(super::action_config::ALIASES.iter().map(|(name, action)| {
+        (
+            (*name).into(),
+            format!("{} (alias of {})", action.description(), action.name()),
+        )
+    }));
     let key_width = entries
         .iter()
         .map(|(k, _)| Span::raw(k.as_str()).width())
@@ -309,7 +345,13 @@ fn help(state: &State, frame: &mut Frame<'_>, area: Rect, theme: Theme) {
             ])
         })
         .collect();
-    paragraph(frame, popup, &super::keys::help_title(), lines, theme);
+    paragraph(
+        frame,
+        popup,
+        &super::keys::help_title_for(state),
+        lines,
+        theme,
+    );
 }
 
 pub fn view(state: &mut State, frame: &mut Frame<'_>) {
@@ -464,7 +506,7 @@ pub fn view(state: &mut State, frame: &mut Frame<'_>) {
         Rect::new(area.x, area.bottom() - 2, area.width, 1),
     );
     frame.render_widget(
-        Paragraph::new(footer(state.screen, area.width, theme)),
+        Paragraph::new(effective_footer(state, area.width, theme)),
         Rect::new(area.x, area.bottom() - 1, area.width, 1),
     );
     if state.logs {
@@ -516,7 +558,14 @@ pub fn view(state: &mut State, frame: &mut Frame<'_>) {
     if state.help {
         help(state, frame, area, theme);
     }
-    super::palette::overlay(&state.palette, frame, area, theme, &state.mouse.hits);
+    super::palette::overlay(
+        &state.palette,
+        frame,
+        area,
+        theme,
+        &state.mouse.hits,
+        Some(&state.bindings),
+    );
 }
 fn workspace(state: &State, frame: &mut Frame<'_>, area: Rect, theme: Theme) {
     let (mut left, mut right) = themed_panes(area, theme, true);

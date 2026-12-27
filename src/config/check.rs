@@ -747,7 +747,15 @@ fn missing_origin(parent: &EffectiveNode, key: &str) -> Origin {
 pub fn check(merged: &MergedConfig, selection: &Selection) -> CheckReport {
     let mut validator = Validator {
         merged,
-        diagnostics: merged.diagnostics.clone(),
+        diagnostics: {
+            let mut diagnostics = merged.diagnostics.clone();
+            for diagnostic in super::keys::effective(merged).1 {
+                if !diagnostics.contains(&diagnostic) {
+                    diagnostics.push(diagnostic);
+                }
+            }
+            diagnostics
+        },
     };
     let mut universe = ComposedUniverse {
         check: super::judging::validate(&mut validator, selection),
