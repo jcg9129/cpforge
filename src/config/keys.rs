@@ -74,6 +74,9 @@ fn diagnostic(node: &RawNode, path: &str, message: impl Into<String>) -> Diagnos
         second_origin: None,
     }
 }
+// Configuration diagnostics are built once at load time; boxing them would
+// only complicate the shared collector.
+#[allow(clippy::result_large_err)]
 fn target(node: &RawNode) -> Result<Target, Diagnostic> {
     if let Some(name) = node.string() {
         return if name == "none" {
