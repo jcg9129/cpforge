@@ -75,7 +75,9 @@ fn canonical_key_text_round_trips_and_rejects_invalid_strings() {
     }
     for row in default_keys::rows() {
         for (text, _) in row.bindings {
-            assert_eq!(text.parse::<Key>().unwrap().to_string(), *text);
+            for part in text.split_whitespace() {
+                assert_eq!(part.parse::<Key>().unwrap().to_string(), part);
+            }
         }
     }
     for text in [
@@ -415,6 +417,21 @@ fn every_action_and_parameter_is_reachable_in_its_original_contexts() {
             &[On(Screen::Transcript)],
         ),
         (Divergence, &[On(Screen::Transcript)]),
+        (TabNext, &[On(Screen::Workspace)]),
+        (TabPrev, &[On(Screen::Workspace)]),
+        (TabAdd, &[On(Screen::Workspace)]),
+        (TabClose, &[On(Screen::Workspace)]),
+        (TabMoveLeft, &[On(Screen::Workspace)]),
+        (TabMoveRight, &[On(Screen::Workspace)]),
+        (TabGo { n: 1 }, &[On(Screen::Workspace)]),
+        (TabGo { n: 2 }, &[On(Screen::Workspace)]),
+        (TabGo { n: 3 }, &[On(Screen::Workspace)]),
+        (TabGo { n: 4 }, &[On(Screen::Workspace)]),
+        (TabGo { n: 5 }, &[On(Screen::Workspace)]),
+        (TabGo { n: 6 }, &[On(Screen::Workspace)]),
+        (TabGo { n: 7 }, &[On(Screen::Workspace)]),
+        (TabGo { n: 8 }, &[On(Screen::Workspace)]),
+        (TabGo { n: 9 }, &[On(Screen::Workspace)]),
     ];
     for (action, contexts) in expected {
         assert!(!action.description().is_empty());
@@ -423,6 +440,7 @@ fn every_action_and_parameter_is_reachable_in_its_original_contexts() {
                 default_keys::rows()
                     .iter()
                     .flat_map(|row| row.bindings)
+                    .filter(|(key, _)| !key.contains(' '))
                     .any(|(key, _)| KeyMap::defaults()
                         .resolve_context(*context, key.parse().unwrap())
                         == Some(*action)),
@@ -682,4 +700,46 @@ fn stress_control_navigation_keeps_its_fallthrough() {
         Msg::Key(KeyEvent::new(KeyCode::Esc, KeyModifiers::CONTROL)),
     );
     assert_eq!(state.screen, Screen::Workspace);
+}
+
+#[test]
+fn work_tab_defaults_are_distinct_and_sequences_resolve_in_every_screen() {
+    use crate::config::keys::Target;
+    for screen in SCREENS {
+        let context = Context::Screen(*screen);
+        let mut bindings = super::bindings::Bindings::default();
+        bindings.screen = *screen;
+        for (text, action) in [
+            ("alt-left", Action::TabPrev),
+            ("alt-right", Action::TabNext),
+            ("ctrl-n", Action::TabAdd),
+            ("ctrl-w", Action::TabClose),
+            ("alt-shift-left", Action::TabMoveLeft),
+            ("alt-shift-right", Action::TabMoveRight),
+        ] {
+            assert_eq!(
+                bindings.press(context, text.parse().unwrap(), std::time::Instant::now()),
+                [Target::Action(action)],
+                "{screen:?}: {text}"
+            );
+        }
+        for n in 1..=9 {
+            let text = format!("alt-{n}");
+            assert_eq!(
+                bindings.press(context, text.parse().unwrap(), std::time::Instant::now()),
+                [Target::Action(Action::TabGo { n })]
+            );
+        }
+        for (suffix, action) in [("t", Action::TabNext), ("T", Action::TabPrev)] {
+            assert!(
+                bindings
+                    .press(context, "z".parse().unwrap(), std::time::Instant::now())
+                    .is_empty()
+            );
+            assert_eq!(
+                bindings.press(context, suffix.parse().unwrap(), std::time::Instant::now()),
+                [Target::Action(action)]
+            );
+        }
+    }
 }

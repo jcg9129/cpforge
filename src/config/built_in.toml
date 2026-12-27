@@ -25,3 +25,9 @@ artifacts = { dir = true }
 argv = ["javac", "-d", "{artifact_dir}", "{sources}"]
 [languages.java.run]
 argv = ["java", "-cp", "{artifact_dir}", "{entry}"]
+
+[ui]
+bell = false
+
+[ui.tabs]
+max_running = 2

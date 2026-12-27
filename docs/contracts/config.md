@@ -72,6 +72,8 @@ and the problem record, not to configuration.
 | `languages.<l>` | language table | 1, 2 | below; `<l>` is a name (§1.1 names) |
 | `build`, `run` | stage table | 1, 2 | global tables, precedence row 2; build policy keys `cache`, `cache_salt`, `cache_bytes` are separate (§9.3) |
 | `commands.<c>` | command table | 1, 2 | §8.1 |
+| `ui.bell` | boolean, default `false` | 1 only (including `--config`) | §9.8; ring on background-tab completion |
+| `ui.tabs.max_running` | integer 1–9, default `2` | 1 only (including `--config`) | §9.8; concurrent UI job tabs, further jobs wait FIFO |
 | `ui.keys` | UI key tables and optional leader | 1 only (including `--config`) | §9.8; rejected in workspace and problem config |
 | `compare` | comparator value | 1, 2 | compare spec §5.1; replace-as-unit |
 | `retention.{keep_jobs, job_bytes, workspace_bytes, cwd_bytes, build_bytes}` | §7.1 types | 1, 2 | §7.3 |
@@ -2057,7 +2059,24 @@ is a boolean (default `false`); `true` on a run-twice problem is a phase-2
 error naming that key. The containing `[check.interactive]` table remains
 invalid for run-twice even when `persistent = false` (§9.1.1).
 
-### 9.8 UI key bindings
+### 9.8 UI settings and key bindings
+
+`ui.bell` is a boolean, default `false`. A job finishing in a background work
+tab always posts a footer notice until the next key; only `true` adds a terminal
+bell. `ui.tabs.max_running` is an integer in 1–9, default `2`. It caps tabs
+with running process jobs or stress loops. Further requests wait FIFO in their
+owning tabs; cancelling a queued request removes it without starting a child.
+Each admitted child retains its independent `--jobs` behavior. These are user
+settings (layer 1, including `--config`), rejected in workspace/problem layers.
+`cpf config check` validates their types, range and unknown fields. Effective
+inspection includes the built-in defaults.
+
+Work-tab actions are `tab_next`, `tab_prev`, `tab_go { n = 1..9 }`, `tab_add`,
+`tab_close`, `tab_move_left`, and `tab_move_right`. Their defaults are Alt-Right,
+Alt-Left, Alt-1…Alt-9, Ctrl-N, Ctrl-W, and Alt-Shift-Left/Right; `z t` and `z T`
+also select next/previous tabs. Ctrl-T remains the stress test action, and `g`
+remains the first transcript event. The normal text-input reservation applies
+before these bindings, including printable sequence prefixes.
 
 `[ui.keys]` is a declarative **user setting**. Only the default user layer or
 its `--config` replacement may supply it. Any `ui` table in workspace

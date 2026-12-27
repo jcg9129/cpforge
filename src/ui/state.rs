@@ -49,6 +49,7 @@ pub struct State {
     pub watch: Box<super::watch::Model>,
     pub screen: Screen,
     pub problems: Vec<Problem>,
+    pub contest_members: Option<BTreeSet<String>>,
     pub reports: BTreeMap<String, Box<Report>>,
     pub notes: BTreeMap<String, String>,
     pub pending: BTreeSet<String>,
@@ -113,6 +114,7 @@ impl State {
             watch: Box::default(),
             screen: Screen::Workspace,
             problems: Vec::new(),
+            contest_members: None,
             reports: BTreeMap::new(),
             notes: BTreeMap::new(),
             pending: BTreeSet::new(),
@@ -171,6 +173,13 @@ impl State {
         let zone = crate::organisation_dates::zone_for_dates(query.has_dates);
         let mut contests: BTreeMap<String, Vec<(usize, i64)>> = BTreeMap::new();
         for (i, p) in self.problems.iter().enumerate() {
+            if self
+                .contest_members
+                .as_ref()
+                .is_some_and(|members| !members.contains(&p.id))
+            {
+                continue;
+            }
             let score = query.score(&p.query_item(), &zone);
             let names = if p.contests.is_empty() {
                 vec!["Local".into()]
@@ -390,6 +399,7 @@ pub enum Loaded {
 }
 #[derive(Debug)]
 pub enum Msg {
+    TabNotice(String),
     Watch(super::watch::Notice),
     Key(KeyEvent),
     Mouse(MouseEvent),
@@ -404,6 +414,7 @@ pub enum Msg {
 }
 #[derive(Debug)]
 pub enum Effect {
+    Tab(Action),
     Watch(super::watch::Control),
     History(super::history::Work),
     Palette(super::palette::Work),
@@ -452,6 +463,11 @@ pub fn update(state: &mut State, msg: Msg) -> Vec<Effect> {
 }
 fn update_inner(state: &mut State, msg: Msg) -> Vec<Effect> {
     match msg {
+        Msg::TabNotice(note) => {
+            state.note = note;
+            state.dirty = true;
+            Vec::new()
+        }
         Msg::Mouse(event) => super::mouse::update(state, event),
         Msg::Watch(notice) => super::watch::notice(state, notice),
         Msg::Returned { result, note } => {
@@ -763,7 +779,18 @@ fn apply_targets(state: &mut State, targets: Vec<crate::config::keys::Target>) -
 }
 pub(super) fn key_update(state: &mut State, key: KeyEvent) -> Vec<Effect> {
     state.bindings.screen = state.screen;
-    if state.bindings.user.bindings.is_empty() && state.bindings.mode.is_none() {
+    // Preserve legacy default dispatch for screen controls and text editors.
+    // Only the new tab keys and sequence prefix need the sequence resolver.
+    let tab_key = KeyMap::defaults()
+        .resolve(state.screen, key.into())
+        .is_some_and(Action::is_tab);
+    let tab_prefix = key.code == KeyCode::Char('z') && key.modifiers.is_empty();
+    if state.bindings.user.bindings.is_empty()
+        && state.bindings.mode.is_none()
+        && state.bindings.hint().is_none()
+        && !tab_key
+        && !tab_prefix
+    {
         return default_key_update(state, key);
     }
     if key.code == KeyCode::Esc && state.bindings.mode.is_some() {
@@ -880,6 +907,9 @@ fn default_key_update(state: &mut State, key: KeyEvent) -> Vec<Effect> {
 /// The sole application-level action dispatcher. Screen modules implement
 /// transitions in terms of actions, without knowing their configured keys.
 pub(super) fn apply(state: &mut State, action: Action) -> Vec<Effect> {
+    if action.is_tab() {
+        return vec![Effect::Tab(action)];
+    }
     if state.palette.open {
         return super::palette::apply(state, action).unwrap_or_default();
     }

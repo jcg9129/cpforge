@@ -75,7 +75,7 @@ leader = "ctrl-a"
         let keys = valid(&format!("[ui.keys.global]\nx = {name:?}"));
         assert_eq!(keys.bindings[0].target, Target::Action(*action));
     }
-    assert_eq!(key_actions::ACTIONS.len(), 55);
+    assert_eq!(key_actions::ACTIONS.len(), 62);
     for spec in key_actions::ACTIONS {
         let value = key_actions::text(spec.action);
         let keys = valid(&format!("[ui.keys.global]\nx = {value}"));
@@ -310,4 +310,42 @@ fn reference_action_table_cannot_drift() {
         .expect("UI action reference end marker")
         .0;
     assert_eq!(actual, table);
+}
+
+#[test]
+fn work_tab_settings_and_tab_number_ranges() {
+    for value in ["0", "10", "-1", "true", "'2'", "2.5"] {
+        error(
+            &format!("[ui.tabs]\nmax_running={value}"),
+            "ui.tabs.max_running",
+            "integer in 1..=9",
+        );
+    }
+    error("[ui]\nbell='yes'", "ui.bell", "boolean");
+    error(
+        "[ui.tabs]\nmax_running=2\nother=1",
+        "ui.tabs.other",
+        "unknown",
+    );
+    for n in 1..=9 {
+        valid(&format!(
+            "[ui]\nbell=true\n[ui.tabs]\nmax_running={n}\n[ui.keys.global]\nx={{action='tab_go',n={n}}}"
+        ));
+    }
+    for n in [0, 10, -1] {
+        error(
+            &format!("[ui.keys.global]\nx={{action='tab_go',n={n}}}"),
+            "ui.keys.global.x.n",
+            "1..9",
+        );
+    }
+    let merged = compose(&[], Platform::Linux);
+    assert_eq!(
+        merged.at(&["ui", "bell"]).and_then(EffectiveNode::boolean),
+        Some(false)
+    );
+    assert!(matches!(
+        merged.at(&["ui", "tabs", "max_running"]).unwrap().value,
+        EffectiveValue::Scalar(RawValue::Integer(2))
+    ));
 }

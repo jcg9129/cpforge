@@ -10,6 +10,7 @@ use ratatui::{Frame, layout::Rect, text::Line, widgets::Paragraph};
 use super::runner::{ProcessRunner, Request, RunnerEvent};
 use super::state::{Effect, Loaded, Msg, Screen, State};
 use super::theme::Theme;
+use super::work_tabs::{Delivery, TabId};
 use crate::watch::{POLL_INTERVAL, Watcher};
 
 #[derive(Clone, Debug)]
@@ -108,11 +109,11 @@ pub enum Notice {
 /// or joins happen in the update loop; Drop joins once the app has quit.
 #[derive(Debug)]
 pub(super) struct Polling {
-    commands: Sender<Option<Control>>,
+    commands: Sender<Option<(TabId, Control)>>,
     worker: Option<JoinHandle<()>>,
 }
 impl Polling {
-    pub(super) fn start(runner: ProcessRunner, messages: Sender<Msg>) -> io::Result<Self> {
+    pub(super) fn start(runner: ProcessRunner, messages: Sender<Delivery>) -> io::Result<Self> {
         let (commands, inbox) = mpsc::channel();
         let worker = thread::Builder::new()
             .name("cpf-ui-watch".into())
@@ -122,8 +123,8 @@ impl Polling {
             worker: Some(worker),
         })
     }
-    pub(super) fn send(&self, command: Control) {
-        let _ = self.commands.send(Some(command));
+    pub(super) fn send(&self, id: TabId, command: Control) {
+        let _ = self.commands.send(Some((id, command)));
     }
 }
 impl Drop for Polling {
@@ -192,27 +193,27 @@ impl Inputs {
         Ok(Some(Trigger::now(Some(&change), &self.root)))
     }
 }
-fn poll_loop(runner: ProcessRunner, commands: Receiver<Option<Control>>, messages: Sender<Msg>) {
-    let mut inputs: Option<Inputs> = None;
+fn poll_loop(
+    runner: ProcessRunner,
+    commands: Receiver<Option<(TabId, Control)>>,
+    messages: Sender<Delivery>,
+) {
+    let mut inputs: BTreeMap<TabId, Inputs> = BTreeMap::new();
+    let mut last_poll = std::time::Instant::now();
     loop {
-        let command = if inputs.is_some() {
-            match commands.recv_timeout(POLL_INTERVAL) {
-                Ok(command) => Some(command),
-                Err(mpsc::RecvTimeoutError::Timeout) => None,
-                Err(mpsc::RecvTimeoutError::Disconnected) => break,
-            }
+        let timeout = if inputs.is_empty() {
+            POLL_INTERVAL
         } else {
-            match commands.recv() {
-                Ok(command) => Some(command),
-                Err(_) => break,
-            }
+            POLL_INTERVAL.saturating_sub(last_poll.elapsed())
         };
-        if let Some(command) = command {
-            match command {
-                None => break,
-                Some(Control::Stop) => inputs = None,
-                Some(Control::Refresh { generation }) => {
-                    if let Some(current) = &mut inputs
+        match commands.recv_timeout(timeout) {
+            Ok(None) | Err(mpsc::RecvTimeoutError::Disconnected) => break,
+            Ok(Some((id, control))) => match control {
+                Control::Stop => {
+                    inputs.remove(&id);
+                }
+                Control::Refresh { generation } => {
+                    if let Some(current) = inputs.get_mut(&id)
                         && current.generation == generation
                     {
                         let notice = match current.refresh(&runner) {
@@ -222,20 +223,21 @@ fn poll_loop(runner: ProcessRunner, commands: Receiver<Option<Control>>, message
                             },
                             Err(error) => Notice::Failed { generation, error },
                         };
-                        let failed = matches!(&notice, Notice::Failed { .. });
-                        if messages.send(Msg::Watch(notice)).is_err() {
+                        let failed = matches!(notice, Notice::Failed { .. });
+                        if messages.send((Some(id), Msg::Watch(notice))).is_err() {
                             break;
                         }
                         if failed {
-                            inputs = None;
+                            inputs.remove(&id);
                         }
                     }
                 }
-                Some(Control::Start {
+                Control::Start {
                     generation,
                     problem,
-                }) => {
-                    inputs = match Inputs::load(&runner, generation, &problem) {
+                } => {
+                    inputs.remove(&id);
+                    let notice = match Inputs::load(&runner, generation, &problem) {
                         Ok(loaded) => {
                             let notice = Notice::Ready {
                                 generation,
@@ -244,26 +246,25 @@ fn poll_loop(runner: ProcessRunner, commands: Receiver<Option<Control>>, message
                                 zone: jiff::tz::TimeZone::try_system()
                                     .unwrap_or(jiff::tz::TimeZone::UTC),
                             };
-                            if messages.send(Msg::Watch(notice)).is_err() {
-                                break;
-                            }
-                            Some(loaded)
+                            inputs.insert(id, loaded);
+                            notice
                         }
-                        Err(error) => {
-                            if messages
-                                .send(Msg::Watch(Notice::Failed { generation, error }))
-                                .is_err()
-                            {
-                                break;
-                            }
-                            None
-                        }
+                        Err(error) => Notice::Failed { generation, error },
                     };
+                    if messages.send((Some(id), Msg::Watch(notice))).is_err() {
+                        break;
+                    }
                 }
-            }
+            },
+            Err(mpsc::RecvTimeoutError::Timeout) => {}
+        }
+        // Commands cannot starve polling, even while several tabs refresh.
+        if last_poll.elapsed() < POLL_INTERVAL {
             continue;
         }
-        if let Some(current) = &mut inputs {
+        last_poll = std::time::Instant::now();
+        let mut failed = Vec::new();
+        for (id, current) in &mut inputs {
             let generation = current.generation;
             let notice = match current.poll(&runner) {
                 Ok(Some(trigger)) => Some(Notice::Changed {
@@ -275,14 +276,16 @@ fn poll_loop(runner: ProcessRunner, commands: Receiver<Option<Control>>, message
                 Err(error) => Some(Notice::Failed { generation, error }),
             };
             if let Some(notice) = notice {
-                let failed = matches!(&notice, Notice::Failed { .. });
-                if messages.send(Msg::Watch(notice)).is_err() {
-                    break;
+                if matches!(notice, Notice::Failed { .. }) {
+                    failed.push(*id);
                 }
-                if failed {
-                    inputs = None;
+                if messages.send((Some(*id), Msg::Watch(notice))).is_err() {
+                    return;
                 }
             }
+        }
+        for id in failed {
+            inputs.remove(&id);
         }
     }
 }

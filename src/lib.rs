@@ -96,9 +96,9 @@ pub fn run(cli: Cli) -> Result<exit::ExitCode, Error> {
     }
     match cli.command {
         #[cfg(feature = "ui")]
-        Some(Command::Ui { ascii }) => {
+        Some(Command::Ui { ascii, reference }) => {
             return ui::run(
-                cli.problem,
+                reference.or(cli.problem),
                 cli.config,
                 cli.color == cli::Color::Never,
                 ascii,

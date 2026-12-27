@@ -8,6 +8,13 @@ pub enum Playback {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Action {
+    TabNext,
+    TabPrev,
+    TabGo { n: u8 },
+    TabAdd,
+    TabClose,
+    TabMoveLeft,
+    TabMoveRight,
     Palette,
     GuidedForm,
     Move { down: bool },
@@ -65,8 +72,28 @@ pub enum Action {
     Divergence,
 }
 impl Action {
+    pub const fn is_tab(self) -> bool {
+        matches!(
+            self,
+            Self::TabNext
+                | Self::TabPrev
+                | Self::TabGo { .. }
+                | Self::TabAdd
+                | Self::TabClose
+                | Self::TabMoveLeft
+                | Self::TabMoveRight
+        )
+    }
+
     pub const fn name(self) -> &'static str {
         match self {
+            Self::TabNext => "tab_next",
+            Self::TabPrev => "tab_prev",
+            Self::TabGo { .. } => "tab_go",
+            Self::TabAdd => "tab_add",
+            Self::TabClose => "tab_close",
+            Self::TabMoveLeft => "tab_move_left",
+            Self::TabMoveRight => "tab_move_right",
             Self::Palette => "palette",
             Self::GuidedForm => "guided_form",
             Self::Move { .. } => "move",
@@ -127,6 +154,13 @@ impl Action {
     #[cfg(any(feature = "ui", test))]
     pub const fn description(self) -> &'static str {
         match self {
+            Self::TabNext => "Next work tab",
+            Self::TabPrev => "Previous work tab",
+            Self::TabGo { .. } => "Select work tab (1–9)",
+            Self::TabAdd => "Add selected problem as a work tab",
+            Self::TabClose => "Close work tab",
+            Self::TabMoveLeft => "Move work tab left",
+            Self::TabMoveRight => "Move work tab right",
             Self::Palette => "Open command palette",
             Self::GuidedForm => "Open guided form for typed command",
             Self::Move { .. } => "Move selection / scroll detail",

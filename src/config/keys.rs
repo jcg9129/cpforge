@@ -151,8 +151,24 @@ pub(super) fn validate(ui: &mut RawNode) -> Vec<Diagnostic> {
         return vec![diagnostic(ui, "", "expected a table")];
     };
     for (name, value) in table {
-        if name != "keys" {
-            errors.push(diagnostic(value, "", "unknown UI setting"));
+        match name.as_str() {
+            "keys" => {}
+            "bell" if matches!(value.value, RawValue::Boolean(_)) => {}
+            "bell" => errors.push(diagnostic(value, "", "expected a boolean")),
+            "tabs" => {
+                if let Some(tabs) = value.table() {
+                    for (key, node) in tabs {
+                        if key != "max_running" {
+                            errors.push(diagnostic(node, "", "unknown UI tabs setting"));
+                        } else if !matches!(node.value, RawValue::Integer(1..=9)) {
+                            errors.push(diagnostic(node, "", "expected an integer in 1..=9"));
+                        }
+                    }
+                } else {
+                    errors.push(diagnostic(value, "", "expected a table"));
+                }
+            }
+            _ => errors.push(diagnostic(value, "", "unknown UI setting")),
         }
     }
     if let RawValue::Table(table) = &mut ui.value {
@@ -465,7 +481,10 @@ impl UserKeys {
                         && screens.iter().any(|screen| screen.name() == screen_scope)
                 }
             };
-            matches_scope && binding.keys == [key]
+            matches_scope
+                && (binding.keys == key.split_whitespace().collect::<Vec<_>>()
+                    || (key.contains(' ')
+                        && binding.keys == [key.split_whitespace().next().expect("default key")]))
         })
     }
     /// Effective concrete bindings, in help order, with user entries replacing
@@ -506,14 +525,14 @@ impl UserKeys {
             }
             for (key, action) in row.bindings {
                 if self.blocks_default(row.scope, key, screen_scope)
-                    || result
-                        .iter()
-                        .any(|binding: &EffectiveBinding| binding.keys == [*key])
+                    || result.iter().any(|binding: &EffectiveBinding| {
+                        binding.keys == key.split_whitespace().collect::<Vec<_>>()
+                    })
                 {
                     continue;
                 }
                 result.push(EffectiveBinding {
-                    keys: vec![(*key).into()],
+                    keys: key.split_whitespace().map(str::to_owned).collect(),
                     target: Target::Action(*action),
                     origin: None,
                 });
@@ -567,7 +586,7 @@ pub fn inspection(user: &UserKeys) -> BTreeMap<String, Vec<EffectiveBinding>> {
         for (key, action) in row.bindings {
             if !user.blocks_default(row.scope, key, "") {
                 global.push(EffectiveBinding {
-                    keys: vec![(*key).into()],
+                    keys: key.split_whitespace().map(str::to_owned).collect(),
                     target: Target::Action(*action),
                     origin: None,
                 });

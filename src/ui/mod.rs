@@ -33,13 +33,15 @@ mod transcript_state;
 mod transcript_view;
 mod view;
 mod watch;
+mod work_tabs;
 
 use std::io::{self, IsTerminal, Read};
 use std::path::PathBuf;
+#[cfg(test)]
+use std::sync::mpsc;
 use std::sync::{
     Arc,
     atomic::{AtomicBool, Ordering},
-    mpsc,
 };
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
@@ -55,7 +57,7 @@ use ratatui::{
         terminal::{EnterAlternateScreen, LeaveAlternateScreen, disable_raw_mode, enable_raw_mode},
     },
 };
-use runner::{JobRunner, ProcessRunner, Request, RunningJob};
+use runner::{ProcessRunner, Request};
 use state::{Effect, Loaded, Msg, State};
 
 /// Ratatui 0.30.2's convenience lifecycle functions write to stdout. Mirror
@@ -184,7 +186,7 @@ pub fn run(
         .into());
     }
     let cwd = std::env::current_dir().map_err(|e| Error::Workspace(e.to_string()))?;
-    let user_keys = bindings::load(&cwd, config.clone())?;
+    let settings = bindings::load_settings(&cwd, config.clone())?;
     let hook = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
         restore();
@@ -203,7 +205,7 @@ pub fn run(
         problem,
         no_color,
         ascii,
-        user_keys,
+        settings,
     );
     // poll/read may return EINTR before the next loop check. Owned handles have
     // already followed the same cleanup path when app returns an I/O error.
@@ -257,11 +259,11 @@ fn app(
     initial: Option<String>,
     no_color: bool,
     ascii: bool,
-    user_keys: crate::config::keys::UserKeys,
+    settings: bindings::Settings,
 ) -> io::Result<ExitCode> {
     let mut state =
         State::new(no_color || std::env::var_os("NO_COLOR").is_some_and(|value| !value.is_empty()));
-    state.bindings = bindings::Bindings::new(user_keys);
+    state.bindings = bindings::Bindings::new(settings.keys);
     state.ascii = theme::ascii_mode(ascii);
     state.truecolor = theme::truecolor(std::env::var("COLORTERM").ok().as_deref());
     // Docs already use the HTTP fixture build. Freeze only presentation time;
@@ -271,50 +273,84 @@ fn app(
         state.capture_live = std::env::var("CPF_UI_CAPTURE").ok().as_deref() == Some("1");
     }
     state.palette.config.clone_from(&runner.config);
-    let (messages, inbox) = mpsc::channel();
-    let (job_events, job_inbox) = mpsc::channel();
-    let mut workers = Workers::new();
-    let polling = watch::Polling::start(runner.clone(), messages.clone())?;
-    let mut job: Option<RunningJob> = None;
-    let mut effects = vec![Effect::LoadWorkspace];
-    let mut last_draw = Instant::now() - Duration::from_secs(1);
-    if let Some(id) = initial {
-        state.problem = Some(id.clone());
-        state.screen = state::Screen::Problem;
-        effects.push(Effect::LoadReport {
-            problem: id,
-            job: None,
+    let root = crate::workspace::find_optional_root(&runner.cwd)
+        .map_err(|error| io::Error::other(error.to_string()))?;
+    let recorded = root
+        .as_ref()
+        .is_some_and(|root| root.join(crate::storage::tabs::PATH).exists());
+    let record = root
+        .as_ref()
+        .map(|root| crate::storage::tabs::load(root))
+        .transpose()
+        .map_err(|error| io::Error::other(error.to_string()))?
+        .unwrap_or_default();
+    let mut shell = work_tabs::Shell::new(state, root.clone(), record, recorded);
+    shell.max_running = settings.max_running;
+    shell.bell = settings.bell;
+    let explicit_initial = initial.is_some();
+    if let Some(reference) = initial {
+        let entry = root
+            .as_ref()
+            .ok_or_else(|| io::Error::other("No workspace"))
+            .and_then(|root| {
+                crate::selection::resolve(root, &runner.cwd, Some(&reference))
+                    .map_err(|error| io::Error::other(error.to_string()))
+            })?;
+        shell.open_initial(crate::storage::tabs::Entry {
+            kind: crate::storage::tabs::Kind::Problem,
+            reference: entry.identity.to_string(),
+        });
+    } else if !recorded
+        && let Some(root) = &root
+        && let Ok(selected) = crate::selection::resolve(root, &runner.cwd, None)
+    {
+        shell.implicit_target(crate::storage::tabs::Entry {
+            kind: crate::storage::tabs::Kind::Problem,
+            reference: selected.identity.to_string(),
         });
     }
+    if recorded && !explicit_initial && shell.tabs.iter().any(|tab| tab.target.is_some()) {
+        // Restoring a saved current problem also restores its active selection.
+        shell.activate_current();
+    }
+    let polling = watch::Polling::start(runner.clone(), shell.messages.clone())?;
+    let publisher = work_tabs::Publisher::start(runner.clone(), root, shell.messages.clone());
+    let mut workspace_workers = Workers::new();
+    let mut last_draw = Instant::now() - Duration::from_secs(1);
     #[cfg(unix)]
     let mut exit = ExitCode::Success;
     #[cfg(not(unix))]
     let exit = ExitCode::Success;
-    while !state.quit {
+    while !shell.quit {
         #[cfg(unix)]
-        if let Some(code) = check_shutdown(&mut state, &SIGNALS) {
+        if let Some(code) = check_shutdown(shell.current_state(), &SIGNALS) {
             exit = code;
             break;
         }
-        for effect in effects.drain(..) {
+        while let Some((id, effect)) = shell.effects.pop_front() {
+            if shell.tab(id).is_none() {
+                continue;
+            }
             match effect {
-                Effect::Watch(command) => polling.send(command),
-                Effect::Start(request) => {
-                    if job.is_none() {
-                        match runner.start(request, job_events.clone()) {
-                            Ok(handle) => job = Some(handle),
-                            Err(error) => {
-                                let _ =
-                                    job_events.send(runner::RunnerEvent::Error(error.to_string()));
-                                let _ = job_events.send(runner::RunnerEvent::Exited {
-                                    code: None,
-                                    stderr: Default::default(),
-                                });
-                            }
+                Effect::Tab(action) => {
+                    let before: Vec<_> = shell.tabs.iter().map(|tab| tab.id).collect();
+                    shell.action(action);
+                    for owner in before {
+                        if shell.tab(owner).is_none() {
+                            polling.send(owner, watch::Control::Stop);
                         }
                     }
                 }
+                Effect::Watch(command) => polling.send(id, command),
+                Effect::Start(request) => shell.request(id, request, &runner),
+                Effect::Cancel => shell.cancel_effect(id),
                 Effect::Suspend(foreground) => {
+                    if let runner::Foreground::Console(request) = &foreground {
+                        if !shell.console_ready(id, request.clone()) {
+                            continue;
+                        }
+                        shell.begin_foreground(id);
+                    }
                     restore();
                     let (result, note) = match foreground {
                         runner::Foreground::Editor(path) => (
@@ -335,10 +371,8 @@ fn app(
                             "Console run returned; reloading status...",
                         ),
                     };
-                    // Ctrl-C in the foreground child also reaches the UI.
                     #[cfg(unix)]
                     SIGNALS.interrupt.store(false, Ordering::Relaxed);
-                    // Restore the UI even when the child failed to launch.
                     enable_raw_mode()?;
                     crossterm::execute!(
                         io::stderr(),
@@ -347,103 +381,49 @@ fn app(
                         Hide
                     )?;
                     terminal.clear()?;
-                    let _ = messages.send(Msg::Returned { result, note });
+                    shell.end_foreground(id);
+                    let _ = shell
+                        .messages
+                        .send((Some(id), Msg::Returned { result, note }));
                 }
-                Effect::Cancel => {
-                    if let Some(job) = &job {
-                        job.cancel();
+                Effect::LoadWorkspace => {
+                    if shell.begin_workspace_load() {
+                        let runner = runner.clone();
+                        let messages = shell.messages.clone();
+                        workspace_workers.start(move |stop| {
+                            let loaded = Loaded::Workspace(load_workspace(&runner, &stop));
+                            let _ = messages.send((None, Msg::DocumentLoaded(Box::new(loaded))));
+                        });
                     }
                 }
                 effect => {
                     let runner = runner.clone();
-                    let messages = messages.clone();
-                    workers.start(move |stop| {
-                        let loaded = match effect {
-                            Effect::History(work) => {
-                                Loaded::History(Box::new(history::load(&runner, work, &stop)))
-                            }
-                            Effect::Palette(work) => {
-                                Loaded::Palette(Box::new(palette::work(&runner, work, &stop)))
-                            }
-                            Effect::Flows(work) => {
-                                Loaded::Flows(Box::new(flows::work(&runner, *work, &stop)))
-                            }
-                            Effect::Stress(work) => {
-                                Loaded::Stress(Box::new(stress::execute(&runner, *work, &stop)))
-                            }
-                            Effect::LoadTranscript { key, job, session } => Loaded::Transcript {
-                                key,
-                                data: Box::new(transcript::Data::load(&runner.cwd, &job, &session)),
-                            },
-                            Effect::LoadEditorPath(problem) => {
-                                Loaded::EditorPath(editor_path(&runner, &problem, &stop))
-                            }
-                            Effect::Submit(problem) => Loaded::Submission(
-                                document(&runner, Request::submit(problem), &stop)
-                                    .and_then(|bytes| documents::submission(&bytes)),
-                            ),
-                            Effect::LoadDetail {
-                                key,
-                                job,
-                                test,
-                                tab,
-                            } => {
-                                let detail = crate::workspace::find_root(&runner.cwd)
-                                    .ok()
-                                    .filter(|_| crate::storage::job::JobId::parse(&job).is_ok())
-                                    .map(|root| {
-                                        details::Detail::load(
-                                            &root.join(".cpforge").join("runs").join(job),
-                                            &test,
-                                            tab,
-                                        )
-                                    })
-                                    .unwrap_or_default();
-                                Loaded::Detail {
-                                    key,
-                                    detail: Box::new(detail),
-                                }
-                            }
-                            Effect::LoadWorkspace => {
-                                Loaded::Workspace(load_workspace(&runner, &stop))
-                            }
-                            Effect::LoadReport { problem, job } => {
-                                let report = load_report(&runner, &problem, job.as_deref(), &stop);
-                                let notes =
-                                    load_notes(&runner, &problem, &stop).unwrap_or_else(|e| e);
-                                Loaded::Report {
-                                    problem,
-                                    report,
-                                    notes,
-                                }
-                            }
-                            _ => return,
-                        };
-                        let _ = messages.send(Msg::DocumentLoaded(Box::new(loaded)));
-                    });
+                    let messages = shell.messages.clone();
+                    if let Some(tab) = shell.tab(id) {
+                        tab.workers.start(move |stop| {
+                            let loaded = load_effect(&runner, effect, &stop);
+                            let _ =
+                                messages.send((Some(id), Msg::DocumentLoaded(Box::new(loaded))));
+                        });
+                    }
                 }
             }
         }
-        // Bound each batch so a busy event stream cannot starve keyboard input.
-        for _ in 0..128 {
-            let Ok(event) = job_inbox.try_recv() else {
-                break;
-            };
-            let exited = matches!(&event, runner::RunnerEvent::Exited { .. });
-            effects.extend(state::update(&mut state, Msg::Runner(event)));
-            if exited {
-                job.take();
-            }
+        shell.flush_publications(&publisher);
+        if shell.quit {
+            break;
         }
-        for _ in 0..16 {
-            let Ok(msg) = inbox.try_recv() else {
-                break;
-            };
-            effects.extend(state::update(&mut state, msg));
+        shell.drain_events();
+        shell.admit(&runner);
+        for _ in 0..shell.take_bells() {
+            use std::io::Write;
+            io::stderr().write_all(b"\x07")?;
+            io::stderr().flush()?;
         }
-        if state.dirty && last_draw.elapsed() >= Duration::from_millis(34) {
-            terminal.draw(|frame| view::view(&mut state, frame))?;
-            state.dirty = false;
+        if shell.tabs.iter().any(|tab| tab.state.dirty)
+            && last_draw.elapsed() >= Duration::from_millis(34)
+        {
+            terminal.draw(|frame| shell.draw(frame))?;
             last_draw = Instant::now();
         }
         if event::poll(Duration::from_millis(10))? {
@@ -454,15 +434,72 @@ fn app(
                 _ => None,
             };
             if let Some(msg) = msg {
-                effects.extend(state::update(&mut state, msg));
+                let before: Vec<_> = shell.tabs.iter().map(|tab| tab.id).collect();
+                shell.input(msg);
+                for id in before {
+                    if shell.tab(id).is_none() {
+                        polling.send(id, watch::Control::Stop);
+                    }
+                }
             }
         }
-        effects.extend(state::update(&mut state, Msg::Tick));
+        if !shell.quit {
+            shell.tick();
+        }
     }
-    // Owned handles kill/reap children and stop metadata before leaving raw mode.
-    drop(job);
+    shell.flush_publications(&publisher);
+    // Owned handles kill/reap every tab's children and metadata workers.
+    drop(shell);
     drop(polling);
+    drop(publisher);
     Ok(exit)
+}
+
+fn load_effect(runner: &ProcessRunner, effect: Effect, stop: &AtomicBool) -> Loaded {
+    match effect {
+        Effect::History(work) => Loaded::History(Box::new(history::load(runner, work, stop))),
+        Effect::Palette(work) => Loaded::Palette(Box::new(palette::work(runner, work, stop))),
+        Effect::Flows(work) => Loaded::Flows(Box::new(flows::work(runner, *work, stop))),
+        Effect::Stress(work) => Loaded::Stress(Box::new(stress::execute(runner, *work, stop))),
+        Effect::LoadTranscript { key, job, session } => Loaded::Transcript {
+            key,
+            data: Box::new(transcript::Data::load(&runner.cwd, &job, &session)),
+        },
+        Effect::LoadEditorPath(problem) => Loaded::EditorPath(editor_path(runner, &problem, stop)),
+        Effect::Submit(problem) => Loaded::Submission(
+            document(runner, Request::submit(problem), stop)
+                .and_then(|bytes| documents::submission(&bytes)),
+        ),
+        Effect::LoadDetail {
+            key,
+            job,
+            test,
+            tab,
+        } => {
+            let detail = crate::workspace::find_root(&runner.cwd)
+                .ok()
+                .filter(|_| crate::storage::job::JobId::parse(&job).is_ok())
+                .map(|root| {
+                    details::Detail::load(&root.join(".cpforge").join("runs").join(job), &test, tab)
+                })
+                .unwrap_or_default();
+            Loaded::Detail {
+                key,
+                detail: Box::new(detail),
+            }
+        }
+        Effect::LoadWorkspace => Loaded::Workspace(load_workspace(runner, stop)),
+        Effect::LoadReport { problem, job } => {
+            let report = load_report(runner, &problem, job.as_deref(), stop);
+            let notes = load_notes(runner, &problem, stop).unwrap_or_else(|e| e);
+            Loaded::Report {
+                problem,
+                report,
+                notes,
+            }
+        }
+        _ => unreachable!("shell effect sent to document worker"),
+    }
 }
 
 fn editor_path(

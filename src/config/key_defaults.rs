@@ -42,7 +42,12 @@ impl Row {
         let mut labels: Vec<String> = self
             .bindings
             .iter()
-            .map(|(key, _)| key.parse::<Key>().expect("default key").label())
+            .map(|(key, _)| {
+                key.split_whitespace()
+                    .map(|part| part.parse::<Key>().expect("default key").label())
+                    .collect::<Vec<_>>()
+                    .join(" ")
+            })
             .collect();
         if self.compact {
             for (a, b) in [
@@ -1382,5 +1387,67 @@ const DEFAULTS: &[Row] = &[
         label: "review/back",
         description: Some("Review argv / run / back to form"),
         bindings: &[("enter", Action::Accept), ("esc", Action::Back)],
+    },
+    Row {
+        scope: Scope::Global,
+        screen: None,
+        text_hint: "",
+        prefix: "",
+        suffix: "",
+        compact: false,
+        label: "work tabs",
+        description: Some("Next / previous work tab"),
+        bindings: &[
+            ("alt-right", Action::TabNext),
+            ("alt-left", Action::TabPrev),
+            ("z t", Action::TabNext),
+            ("z T", Action::TabPrev),
+        ],
+    },
+    Row {
+        scope: Scope::Global,
+        screen: None,
+        text_hint: "",
+        prefix: "",
+        suffix: "",
+        compact: false,
+        label: "select work tab",
+        description: None,
+        bindings: &[
+            ("alt-1", Action::TabGo { n: 1 }),
+            ("alt-2", Action::TabGo { n: 2 }),
+            ("alt-3", Action::TabGo { n: 3 }),
+            ("alt-4", Action::TabGo { n: 4 }),
+            ("alt-5", Action::TabGo { n: 5 }),
+            ("alt-6", Action::TabGo { n: 6 }),
+            ("alt-7", Action::TabGo { n: 7 }),
+            ("alt-8", Action::TabGo { n: 8 }),
+            ("alt-9", Action::TabGo { n: 9 }),
+        ],
+    },
+    Row {
+        scope: Scope::Global,
+        screen: None,
+        text_hint: "",
+        prefix: "",
+        suffix: "",
+        compact: false,
+        label: "add / close work tab",
+        description: Some("Add / close work tab"),
+        bindings: &[("ctrl-n", Action::TabAdd), ("ctrl-w", Action::TabClose)],
+    },
+    Row {
+        scope: Scope::Global,
+        screen: None,
+        text_hint: "",
+        prefix: "",
+        suffix: "",
+        compact: false,
+        label: "move work tab",
+        description: Some("Move work tab left / right"),
+        bindings: &[
+            ("alt-shift-left", Action::TabMoveLeft),
+            ("alt-shift-right", Action::TabMoveRight),
+        ],
     },
 ];

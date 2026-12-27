@@ -958,3 +958,51 @@ mod tests {
         );
     }
 }
+
+/// Controlled child boundary for shell tests. It uses the same RunningJob
+/// cancellation sender as process children, without spawning a program.
+#[cfg(test)]
+pub(super) mod fake {
+    use super::*;
+    use std::cell::RefCell;
+
+    #[derive(Debug, Default)]
+    pub struct Runner {
+        requests: RefCell<Vec<Request>>,
+        events: RefCell<Vec<mpsc::Sender<RunnerEvent>>>,
+        controls: RefCell<Vec<mpsc::Receiver<Control>>>,
+    }
+    impl JobRunner for Runner {
+        fn start(
+            &self,
+            request: Request,
+            events: mpsc::Sender<RunnerEvent>,
+        ) -> io::Result<RunningJob> {
+            let (control, inbox) = mpsc::channel();
+            self.requests.borrow_mut().push(request);
+            self.events.borrow_mut().push(events);
+            self.controls.borrow_mut().push(inbox);
+            Ok(RunningJob {
+                control,
+                worker: None,
+            })
+        }
+    }
+    impl Runner {
+        pub fn events(&self, n: usize) -> mpsc::Sender<RunnerEvent> {
+            self.events.borrow()[n].clone()
+        }
+        pub fn problems(&self) -> Vec<Option<String>> {
+            self.requests
+                .borrow()
+                .iter()
+                .map(|request| request.problem.clone())
+                .collect()
+        }
+        pub fn cancelled(&self, n: usize) -> bool {
+            self.controls.borrow()[n]
+                .try_iter()
+                .any(|control| matches!(control, Control::Cancel))
+        }
+    }
+}

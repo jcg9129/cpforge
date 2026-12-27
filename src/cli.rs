@@ -41,6 +41,9 @@ pub enum Command {
     /// Open the full-screen terminal interface
     #[cfg(feature = "ui")]
     Ui {
+        /// Open this problem's work tab
+        #[arg(value_name = "REF", conflicts_with = "problem")]
+        reference: Option<String>,
         /// Use plain ASCII terminal symbols
         #[arg(long)]
         ascii: bool,
@@ -1496,8 +1499,17 @@ mod tests {
             (vec!["cpf", "ui", "--ascii"], true),
         ] {
             let cli = Cli::try_parse_from(args).unwrap();
-            assert!(matches!(cli.command, Some(Command::Ui { ascii }) if ascii == expected));
+            assert!(matches!(cli.command, Some(Command::Ui { ascii, .. }) if ascii == expected));
         }
+    }
+    #[cfg(feature = "ui")]
+    #[test]
+    fn ui_accepts_a_problem_reference_without_shadowing_global_selection() {
+        let cli = Cli::try_parse_from(["cpf", "ui", "local:p", "--ascii"]).unwrap();
+        assert!(
+            matches!(cli.command, Some(Command::Ui { reference: Some(reference), ascii: true }) if reference == "local:p")
+        );
+        assert!(Cli::try_parse_from(["cpf", "--problem", "a", "ui", "b"]).is_err());
     }
     #[test]
     fn shared_query_flags_accept_expressions_and_query_only_search() {

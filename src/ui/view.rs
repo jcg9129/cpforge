@@ -344,6 +344,10 @@ fn help(state: &State, frame: &mut Frame<'_>, area: Rect, theme: Theme) {
 
 pub fn view(state: &mut State, frame: &mut Frame<'_>) {
     let area = frame.area();
+    view_in(state, frame, area);
+}
+
+pub(super) fn view_in(state: &mut State, frame: &mut Frame<'_>, area: Rect) {
     state.size = (area.width, area.height);
     if state.screen != Screen::Problem || area.width < 20 || area.height < 8 {
         state.record_detail_viewport(0, 0);

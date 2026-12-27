@@ -17,6 +17,34 @@ impl Spec {
 
 pub const ACTIONS: &[Spec] = &[
     Spec {
+        action: Action::TabNext,
+        parameter: None,
+    },
+    Spec {
+        action: Action::TabPrev,
+        parameter: None,
+    },
+    Spec {
+        action: Action::TabGo { n: 1 },
+        parameter: Some(("n", "1..9")),
+    },
+    Spec {
+        action: Action::TabAdd,
+        parameter: None,
+    },
+    Spec {
+        action: Action::TabClose,
+        parameter: None,
+    },
+    Spec {
+        action: Action::TabMoveLeft,
+        parameter: None,
+    },
+    Spec {
+        action: Action::TabMoveRight,
+        parameter: None,
+    },
+    Spec {
         action: Action::SelectAll,
         parameter: None,
     },
@@ -289,7 +317,15 @@ pub fn parse(name: &str, table: Option<&RawNode>) -> Result<Action, (String, Str
             .get(param)
             .ok_or_else(|| (param.into(), "missing action parameter".into()))?;
         let invalid = || (param.into(), format!("expected {kind}"));
-        if param == "columns" {
+        if param == "n" {
+            let RawValue::Integer(n) = value.value else {
+                return Err(invalid());
+            };
+            if !(1..=9).contains(&n) {
+                return Err(invalid());
+            }
+            action = Action::TabGo { n: n as u8 };
+        } else if param == "columns" {
             let RawValue::Integer(columns) = value.value else {
                 return Err(invalid());
             };
@@ -328,6 +364,7 @@ pub fn parse(name: &str, table: Option<&RawNode>) -> Result<Action, (String, Str
 
 pub fn text(action: Action) -> String {
     let value = match action {
+        Action::TabGo { n } => Some(("n", n.to_string())),
         Action::Move { down } | Action::SelectTest { down } | Action::Page { down } => {
             Some(("down", down.to_string()))
         }

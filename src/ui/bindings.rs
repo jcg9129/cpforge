@@ -172,6 +172,20 @@ pub fn load(
     cwd: &std::path::Path,
     config_path: Option<std::path::PathBuf>,
 ) -> Result<UserKeys, crate::error::Error> {
+    Ok(load_settings(cwd, config_path)?.keys)
+}
+
+#[derive(Debug)]
+pub struct Settings {
+    pub keys: UserKeys,
+    pub max_running: usize,
+    pub bell: bool,
+}
+
+pub fn load_settings(
+    cwd: &std::path::Path,
+    config_path: Option<std::path::PathBuf>,
+) -> Result<Settings, crate::error::Error> {
     use crate::config::{self, ConfigRequest, Environment};
     let loaded = config::load_config(&ConfigRequest {
         current_dir: cwd.into(),
@@ -201,5 +215,22 @@ pub fn load(
     {
         crate::stderrln!("cpf: warning: {diagnostic}");
     }
-    Ok(config::keys::effective(loaded.merged()).0)
+    let max_running = loaded
+        .merged()
+        .at(&["ui", "tabs", "max_running"])
+        .and_then(|node| match node.value {
+            config::EffectiveValue::Scalar(config::RawValue::Integer(n)) => usize::try_from(n).ok(),
+            _ => None,
+        })
+        .unwrap_or(2);
+    let bell = loaded
+        .merged()
+        .at(&["ui", "bell"])
+        .and_then(config::EffectiveNode::boolean)
+        .unwrap_or(false);
+    Ok(Settings {
+        keys: config::keys::effective(loaded.merged()).0,
+        max_running,
+        bell,
+    })
 }

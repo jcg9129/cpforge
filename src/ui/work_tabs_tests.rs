@@ -1,0 +1,688 @@
+use super::*;
+use crate::ui::runner::fake;
+use ratatui::{
+    Terminal,
+    backend::TestBackend,
+    crossterm::event::{KeyEvent, KeyModifiers, MouseEvent},
+};
+
+fn entry(name: &str) -> Entry {
+    Entry {
+        kind: Kind::Problem,
+        reference: format!("local:{name}"),
+    }
+}
+fn shell(names: &[&str]) -> Shell {
+    let mut record = Tabs::default();
+    for name in names {
+        record.add(entry(name)).unwrap();
+    }
+    let mut shell = Shell::new(State::new(true), None, record, !names.is_empty());
+    shell.effects.clear();
+    shell
+}
+fn press(shell: &mut Shell, key: KeyCode) {
+    shell.input(Msg::Key(KeyEvent::new(key, KeyModifiers::NONE)));
+}
+fn begin(shell: &mut Shell, runner: &fake::Runner, id: TabId) {
+    let tab = shell.tab(id).unwrap();
+    let problem = tab.target.as_ref().unwrap().reference.clone();
+    let effects = tab.state.start_tests(Request::tests(problem, &[]), &[]);
+    for effect in effects {
+        if let Effect::Start(request) = effect {
+            shell.request(id, request, runner);
+        }
+    }
+}
+fn finish(runner: &fake::Runner, n: usize, code: i32) {
+    runner
+        .events(n)
+        .send(RunnerEvent::Exited {
+            code: Some(code),
+            stderr: Default::default(),
+        })
+        .unwrap();
+}
+fn report(problem: &str) -> Msg {
+    Msg::DocumentLoaded(Box::new(Loaded::Report {
+        problem: problem.into(),
+        report: Ok(Some(Box::new(documents::Report {
+            problem: problem.into(),
+            job: "job-owned".into(),
+            verdict: "passed".into(),
+            ..Default::default()
+        }))),
+        notes: "owned notes".into(),
+    }))
+}
+#[test]
+fn moved_and_closed_tabs_keep_runner_and_document_ownership() {
+    let runner = fake::Runner::default();
+    let mut shell = shell(&["a", "b", "c"]);
+    let a = shell.current;
+    let b = shell.tabs[1].id;
+    let c = shell.tabs[2].id;
+    begin(&mut shell, &runner, a);
+    shell.action(Action::TabMoveRight);
+    assert_eq!(shell.tabs[1].id, a);
+    shell.close(b);
+    runner
+        .events(0)
+        .send(RunnerEvent::Error("owned error".into()))
+        .unwrap();
+    shell.drain_events();
+    assert_eq!(shell.tab(a).unwrap().state.note, "owned error");
+    assert_ne!(shell.tab(c).unwrap().state.note, "owned error");
+    shell.deliver(Some(a), report("local:a"));
+    assert!(shell.tab(a).unwrap().state.reports.contains_key("local:a"));
+    assert!(shell.tab(c).unwrap().state.reports.is_empty());
+    shell.deliver(
+        Some(a),
+        Msg::Returned {
+            result: Err("a editor failed".into()),
+            note: "returned",
+        },
+    );
+    assert_eq!(shell.tab(a).unwrap().state.note, "a editor failed");
+    assert_ne!(shell.tab(c).unwrap().state.note, "a editor failed");
+    let old = a;
+    shell.close(a);
+    shell.deliver(Some(old), report("local:a"));
+    let new = shell.insert(entry("d"), None);
+    assert!(new > old);
+    shell.deliver(Some(old), Msg::TabNotice("late".into()));
+    assert_ne!(shell.tab(new).unwrap().state.note, "late");
+}
+#[test]
+fn background_completion_posts_badge_notice_and_optional_bell() {
+    for bell in [false, true] {
+        let runner = fake::Runner::default();
+        let mut shell = shell(&["a", "b"]);
+        shell.bell = bell;
+        let a = shell.current;
+        begin(&mut shell, &runner, a);
+        shell.action(Action::TabNext);
+        finish(&runner, 0, 0);
+        shell.drain_events();
+        assert_eq!(shell.tab(a).unwrap().badge(), "✓");
+        assert_eq!(shell.notice.as_deref(), Some("tab 1 a: passed"));
+        assert_eq!(shell.take_bells(), usize::from(bell));
+        assert_eq!(shell.take_bells(), 0);
+        press(&mut shell, KeyCode::Null);
+        assert!(shell.notice.is_none());
+    }
+}
+#[test]
+fn cap_and_fifo_survive_reordering_and_queued_cancellation() {
+    let runner = fake::Runner::default();
+    let mut shell = shell(&["a", "b", "c", "d"]);
+    shell.max_running = 1;
+    let ids: Vec<_> = shell.tabs.iter().map(|tab| tab.id).collect();
+    for id in &ids {
+        begin(&mut shell, &runner, *id);
+    }
+    assert_eq!(runner.problems(), [Some("local:a".into())]);
+    assert_eq!(shell.tab(ids[1]).unwrap().badge(), "queued");
+    shell.action(Action::TabMoveRight);
+    finish(&runner, 0, 0);
+    shell.drain_events();
+    shell.admit(&runner);
+    assert_eq!(
+        runner.problems(),
+        [Some("local:a".into()), Some("local:b".into())]
+    );
+    shell.cancel_effect(ids[2]);
+    assert!(!shell.tab(ids[2]).unwrap().queued);
+    finish(&runner, 1, 0);
+    shell.drain_events();
+    shell.admit(&runner);
+    assert_eq!(
+        runner.problems().last().unwrap().as_deref(),
+        Some("local:d")
+    );
+    assert_eq!(runner.problems().len(), 3);
+}
+#[test]
+fn close_and_quit_require_one_confirmation_and_cancel_every_owner() {
+    let runner = fake::Runner::default();
+    let mut shell = shell(&["a", "b", "c"]);
+    shell.max_running = 1;
+    let a = shell.current;
+    let b = shell.tabs[1].id;
+    begin(&mut shell, &runner, a);
+    begin(&mut shell, &runner, b);
+    shell.action(Action::TabClose);
+    assert_eq!(shell.confirm, Some(Confirmation::Close(a)));
+    press(&mut shell, KeyCode::Esc);
+    assert!(shell.tab(a).is_some());
+    shell.action(Action::TabClose);
+    press(&mut shell, KeyCode::Enter);
+    assert!(runner.cancelled(0));
+    assert!(shell.tab(a).is_none());
+    shell.select(b);
+    shell.action(Action::TabClose);
+    assert_eq!(shell.confirm, Some(Confirmation::Close(b)));
+    press(&mut shell, KeyCode::Enter);
+    assert!(shell.queue.is_empty());
+    assert!(shell.tab(b).is_none());
+
+    let mut shell = self::shell(&["a", "b", "c"]);
+    let ids: Vec<_> = shell.tabs.iter().map(|tab| tab.id).collect();
+    for id in &ids {
+        begin(&mut shell, &runner, *id);
+    }
+    press(&mut shell, KeyCode::Char('q'));
+    assert_eq!(shell.confirm, Some(Confirmation::Quit));
+    assert!(!shell.quit);
+    press(&mut shell, KeyCode::Enter);
+    assert!(shell.quit);
+    assert!(shell.queue.is_empty());
+    assert!(runner.cancelled(1));
+    assert!(runner.cancelled(2));
+}
+#[test]
+fn one_workspace_load_broadcasts_even_when_initiating_tab_closes() {
+    let mut shell = shell(&["a", "b"]);
+    assert!(shell.begin_workspace_load());
+    assert!(!shell.begin_workspace_load());
+    let first = shell.current;
+    shell.close(first);
+    let problems = vec![documents::Problem {
+        id: "local:new".into(),
+        name: "new".into(),
+        ..Default::default()
+    }];
+    shell.deliver(
+        None,
+        Msg::DocumentLoaded(Box::new(Loaded::Workspace(Ok(problems)))),
+    );
+    assert!(!shell.workspace_loading);
+    assert_eq!(shell.current_state().problems[0].id, "local:new");
+    assert!(
+        shell
+            .effects
+            .iter()
+            .any(|(_, effect)| matches!(effect, Effect::LoadWorkspace))
+    );
+    let mut shell = self::shell(&["a", "b", "c"]);
+    shell.deliver(
+        None,
+        Msg::DocumentLoaded(Box::new(Loaded::Workspace(Err("all tabs".into())))),
+    );
+    assert!(shell.tabs.iter().all(|tab| tab.state.note == "all tabs"));
+}
+#[test]
+fn watch_messages_use_the_owner_even_with_identical_generations() {
+    let mut shell = shell(&["a", "b"]);
+    let a = shell.current;
+    let b = shell.tabs[1].id;
+    for tab in &mut shell.tabs {
+        state::apply(&mut tab.state, Action::Watch);
+    }
+    shell.select(b);
+    shell
+        .messages
+        .send((
+            Some(a),
+            Msg::Watch(super::super::watch::Notice::Failed {
+                generation: 1,
+                error: "a watch failed".into(),
+            }),
+        ))
+        .unwrap();
+    shell.drain_events();
+    assert!(shell.tab(a).unwrap().state.note.contains("a watch failed"));
+    assert!(!shell.tab(b).unwrap().state.note.contains("a watch failed"));
+}
+#[test]
+fn one_implicit_tab_uses_the_exact_existing_view() {
+    for ascii in [false, true] {
+        let mut shell = shell(&[]);
+        shell.current_state().ascii = ascii;
+        let mut state = State::new(true);
+        state.ascii = ascii;
+        let mut before = Terminal::new(TestBackend::new(100, 30)).unwrap();
+        let mut after = Terminal::new(TestBackend::new(100, 30)).unwrap();
+        before
+            .draw(|frame| super::super::view::view(&mut state, frame))
+            .unwrap();
+        after.draw(|frame| shell.draw(frame)).unwrap();
+        assert_eq!(before.backend().buffer(), after.backend().buffer());
+        assert!(shell.publications.is_empty());
+        assert!(shell.hits.is_empty());
+    }
+}
+#[test]
+fn narrow_bar_keeps_current_visible_and_mouse_hits_follow_tabs() {
+    let mut shell = shell(&["a_very_long_problem_name", "another_long_problem_name", "c"]);
+    shell.action(Action::TabGo { n: 3 });
+    for tab in &mut shell.tabs {
+        tab.state.ascii = true;
+        tab.finished = Some("passed".into());
+    }
+    for width in [1, 9, 20, 42, 100] {
+        let mut terminal = Terminal::new(TestBackend::new(width, 20)).unwrap();
+        terminal.draw(|frame| shell.draw(frame)).unwrap();
+        let text = super::super::test_support::buffer_text(terminal.backend().buffer());
+        assert!(text.is_ascii());
+        assert!(shell.hits.iter().any(|(_, id)| *id == shell.current));
+        if width >= 9 {
+            assert!(text.lines().next().unwrap().contains("3 c OK"));
+        }
+    }
+    let mut terminal = Terminal::new(TestBackend::new(120, 25)).unwrap();
+    terminal.draw(|frame| shell.draw(frame)).unwrap();
+    let (rect, id) = shell.hits[0];
+    shell.input(Msg::Mouse(MouseEvent {
+        kind: MouseEventKind::Down(MouseButton::Left),
+        column: rect.x,
+        row: rect.y,
+        modifiers: KeyModifiers::NONE,
+    }));
+    assert_eq!(shell.current, id);
+}
+#[test]
+fn all_tabs_receive_resize_and_keep_their_own_navigation() {
+    let mut shell = shell(&["a", "b"]);
+    shell.tabs[0].state.filter = "tag:dp".into();
+    shell.tabs[1].state.detail_scroll = 15;
+    shell.input(Msg::Resize(91, 28));
+    assert!(shell.tabs.iter().all(|tab| tab.state.size == (91, 27)));
+    shell.action(Action::TabNext);
+    assert_eq!(shell.current_state().detail_scroll, 15);
+    shell.action(Action::TabPrev);
+    assert_eq!(shell.current_state().filter, "tag:dp");
+}
+#[test]
+fn shell_record_uses_w5a_order_current_duplicates_and_limit() {
+    let mut shell = shell(&["a", "b", "c"]);
+    shell.action(Action::TabGo { n: 2 });
+    shell.action(Action::TabMoveRight);
+    let record = shell.record().unwrap();
+    assert_eq!(record.current(), Some(3));
+    assert_eq!(record.entry(3).unwrap(), &entry("b"));
+    shell.action(Action::TabAdd);
+    assert_eq!(shell.tabs.len(), 3);
+    shell.close(shell.tabs[0].id);
+    let record = shell.record().unwrap();
+    assert_eq!(record.entries().len(), 2);
+    assert_eq!(
+        record.entry(record.current().unwrap()).unwrap(),
+        &entry("b")
+    );
+    let restored = Shell::new(State::new(true), None, record.clone(), true);
+    assert_eq!(restored.record().unwrap(), record);
+}
+#[test]
+fn tab_keys_sequences_rebinding_and_text_reservation() {
+    let mut shell = shell(&["a", "b"]);
+    press(&mut shell, KeyCode::Char('z'));
+    press(&mut shell, KeyCode::Char('t'));
+    assert!(
+        shell
+            .effects
+            .iter()
+            .any(|(_, effect)| matches!(effect, Effect::Tab(Action::TabNext)))
+    );
+    shell.effects.clear();
+    shell.current_state().filtering = true;
+    press(&mut shell, KeyCode::Char('z'));
+    press(&mut shell, KeyCode::Char('t'));
+    assert_eq!(shell.current_state().filter, "zt");
+    assert!(
+        !shell
+            .effects
+            .iter()
+            .any(|(_, effect)| matches!(effect, Effect::Tab(_)))
+    );
+    let (keys, diagnostics) = crate::config::key_tests::configured(
+        "[ui.keys.global]\nx={action='tab_go',n=2}",
+        crate::config::Platform::Linux,
+    );
+    assert!(diagnostics.is_empty());
+    shell.current_state().filtering = false;
+    shell.current_state().bindings = super::super::bindings::Bindings::new(keys);
+    press(&mut shell, KeyCode::Char('x'));
+    assert!(
+        shell
+            .effects
+            .iter()
+            .any(|(_, effect)| matches!(effect, Effect::Tab(Action::TabGo { n: 2 })))
+    );
+}
+
+#[derive(Debug)]
+struct Workspace(PathBuf);
+impl Workspace {
+    fn new() -> Self {
+        let mut random = [0; 8];
+        getrandom::fill(&mut random).unwrap();
+        let path = std::env::current_dir().unwrap().join(format!(
+            ".cpf-ui-tabs-test-{:016x}",
+            u64::from_le_bytes(random)
+        ));
+        std::fs::create_dir(&path).unwrap();
+        let fixture = Self(path);
+        fixture.write("cpforge.toml", "schema=1\n");
+        fixture.write(".cpforge/layout.toml", "schema=1\nlayout='flat'\n");
+        for name in ["a", "b", "c"] {
+            fixture.write(
+                &format!("problems/{name}/problem.toml"),
+                &format!("schema=1\n[problem]\nid='local:{name}'\n"),
+            );
+        }
+        fixture
+    }
+    fn write(&self, path: &str, text: &str) {
+        let path = self.0.join(path);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+    }
+}
+impl Drop for Workspace {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+#[test]
+fn publisher_flushes_the_last_w5a_snapshot_before_exit() {
+    let workspace = Workspace::new();
+    let mut shell = shell(&["a", "b", "c"]);
+    shell.root = Some(workspace.0.clone());
+    let publisher = Publisher::start(
+        ProcessRunner {
+            cwd: workspace.0.clone(),
+            config: None,
+        },
+        Some(workspace.0.clone()),
+        shell.messages.clone(),
+    );
+    // These are record-only moves: no switch child or hook is involved.
+    shell.action(Action::TabMoveRight);
+    shell.action(Action::TabMoveRight);
+    shell.flush_publications(&publisher);
+    drop(publisher);
+    let saved = tabs::load(&workspace.0).unwrap();
+    assert_eq!(saved, shell.record().unwrap());
+    let restored = Shell::new(
+        State::new(true),
+        Some(workspace.0.clone()),
+        saved.clone(),
+        true,
+    );
+    assert_eq!(restored.record().unwrap(), saved);
+    assert_eq!(
+        restored.tabs[restored.current_index()].target.as_ref(),
+        Some(&entry("a"))
+    );
+}
+
+#[test]
+fn initial_selection_promotes_only_when_added_and_full_tabs_keep_saved_targets() {
+    let mut shell = shell(&[]);
+    shell.open_initial(entry("a"));
+    assert!(!shell.recorded);
+    assert!(shell.publications.iter().all(|work| work.record.is_none()));
+    shell.current_state().detail_scroll = 17;
+    shell.action(Action::TabAdd);
+    assert!(shell.recorded);
+    assert_eq!(shell.current_state().detail_scroll, 17);
+    assert_eq!(shell.record().unwrap().entries(), &[entry("a")]);
+
+    let mut shell = self::shell(&["a", "b", "c", "d", "e", "f", "g", "h", "i"]);
+    let original = shell.record().unwrap();
+    shell.open_initial(entry("overflow"));
+    assert_eq!(shell.tabs.len(), 9);
+    assert_eq!(
+        shell.current_state().problem.as_deref(),
+        Some("local:overflow")
+    );
+    assert!(shell.notice.as_ref().unwrap().contains("limit is 9"));
+    assert_eq!(shell.record().unwrap(), original);
+}
+
+#[test]
+fn missing_startup_targets_are_dropped_with_a_notice_and_contests_keep_member_scope() {
+    let workspace = Workspace::new();
+    workspace.write(
+        "contests/round/contest.toml",
+        "schema=1\n[[problem]]\nid='local:a'\nlabel='a'\n[[problem]]\nid='local:b'\nlabel='b'\n",
+    );
+    let mut record = Tabs::default();
+    record.add(entry("removed")).unwrap();
+    record
+        .add(Entry {
+            kind: Kind::Contest,
+            reference: "round".into(),
+        })
+        .unwrap();
+    record.set_current(2).unwrap();
+    let mut shell = Shell::new(State::new(true), Some(workspace.0.clone()), record, true);
+    assert_eq!(shell.tabs.len(), 1);
+    assert!(shell.notice.as_ref().unwrap().contains("removed"));
+    let problems = ["a", "b", "c"]
+        .into_iter()
+        .map(|name| documents::Problem {
+            id: format!("local:{name}"),
+            name: name.into(),
+            ..Default::default()
+        })
+        .collect();
+    shell.deliver(
+        None,
+        Msg::DocumentLoaded(Box::new(Loaded::Workspace(Ok(problems)))),
+    );
+    let state = shell.current_state();
+    assert_eq!(
+        state
+            .rows()
+            .iter()
+            .filter(|row| matches!(row, state::WorkspaceRow::Problem(_)))
+            .count(),
+        2
+    );
+    let effects = state::apply(state, Action::Open);
+    assert_eq!(state.screen, Screen::Problem);
+    assert!(matches!(
+        state.problem.as_deref(),
+        Some("local:a" | "local:b")
+    ));
+    assert!(
+        effects
+            .iter()
+            .any(|effect| matches!(effect, Effect::LoadReport { .. }))
+    );
+    state::apply(state, Action::Back);
+    assert_eq!(state.screen, Screen::Workspace);
+    assert_eq!(
+        state
+            .rows()
+            .iter()
+            .filter(|row| matches!(row, state::WorkspaceRow::Problem(_)))
+            .count(),
+        2
+    );
+}
+
+#[test]
+fn queued_stress_cancel_and_background_counterexample_follow_the_normal_job_path() {
+    let runner = fake::Runner::default();
+    let mut shell = shell(&["a", "b", "c"]);
+    shell.max_running = 1;
+    let a = shell.current;
+    let b = shell.tabs[1].id;
+    begin(&mut shell, &runner, a);
+    begin(&mut shell, &runner, b);
+    shell.tab(b).unwrap().state.stress.running = true;
+    shell.cancel_effect(b);
+    let tab = shell.tab(b).unwrap();
+    assert!(!tab.queued && !tab.state.active && !tab.state.stress.running);
+    shell.tab(a).unwrap().state.stress.running = true;
+    shell
+        .tab(a)
+        .unwrap()
+        .state
+        .stress
+        .live
+        .classes
+        .insert("candidate_failure".into(), 1);
+    shell.action(Action::TabGo { n: 3 });
+    finish(&runner, 0, 3);
+    shell.drain_events();
+    assert_eq!(shell.tab(a).unwrap().badge(), "counterexample");
+    assert!(
+        shell
+            .notice
+            .as_ref()
+            .unwrap()
+            .contains("counterexample found")
+    );
+}
+
+#[test]
+fn closing_the_last_tab_returns_to_the_workspace_and_clears_the_record() {
+    let runner = fake::Runner::default();
+    let mut shell = shell(&["a"]);
+    let id = shell.current;
+    begin(&mut shell, &runner, id);
+    shell.action(Action::TabClose);
+    press(&mut shell, KeyCode::Enter);
+    assert!(!shell.quit);
+    assert_eq!(shell.tabs.len(), 1);
+    assert_ne!(shell.current, id);
+    assert!(shell.tabs[0].target.is_none());
+    assert_eq!(shell.tabs[0].state.screen, Screen::Workspace);
+    assert!(runner.cancelled(0));
+    assert!(
+        shell
+            .publications
+            .back()
+            .unwrap()
+            .record
+            .as_ref()
+            .unwrap()
+            .entries()
+            .is_empty()
+    );
+}
+
+#[test]
+fn console_runs_share_fifo_admission_and_can_be_cancelled_before_suspension() {
+    let runner = fake::Runner::default();
+    let mut shell = shell(&["a", "b", "c"]);
+    shell.max_running = 1;
+    let a = shell.current;
+    let b = shell.tabs[1].id;
+    let c = shell.tabs[2].id;
+    begin(&mut shell, &runner, a);
+    let console = Request {
+        problem: Some("local:b".into()),
+        args: vec!["run".into()],
+    };
+    shell.tab(b).unwrap().state.busy = true;
+    assert!(!shell.console_ready(b, console.clone()));
+    begin(&mut shell, &runner, c);
+    finish(&runner, 0, 0);
+    shell.drain_events();
+    shell.admit(&runner);
+    assert_eq!(shell.running_count(), 1);
+    assert_eq!(runner.problems().len(), 1);
+    assert!(shell.effects.iter().any(|(id, effect)| *id == b
+        && matches!(
+            effect,
+            Effect::Suspend(super::super::runner::Foreground::Console(_))
+        )));
+    assert!(shell.console_ready(b, console));
+    shell.cancel_effect(b);
+    assert!(!shell.tab(b).unwrap().state.busy);
+    assert!(
+        !shell
+            .effects
+            .iter()
+            .any(|(id, effect)| *id == b && matches!(effect, Effect::Suspend(_)))
+    );
+    shell.admit(&runner);
+    assert_eq!(
+        runner.problems().last().unwrap().as_deref(),
+        Some("local:c")
+    );
+}
+
+#[test]
+fn recovered_background_report_updates_the_pending_count_without_another_bell() {
+    let runner = fake::Runner::default();
+    let mut shell = shell(&["a", "b"]);
+    shell.bell = true;
+    let a = shell.current;
+    begin(&mut shell, &runner, a);
+    shell.tab(a).unwrap().state.live.job = "owned-job".into();
+    shell.action(Action::TabNext);
+    finish(&runner, 0, 0);
+    shell.drain_events();
+    assert_eq!(shell.take_bells(), 1);
+    let value = crate::report::wire::read::read_json(include_bytes!(
+        "../report/wire/fixtures/batch_scored_report.json"
+    ))
+    .unwrap();
+    let mut report = documents::Report::parse(&value).unwrap();
+    report.problem = "local:a".into();
+    report.job = "owned-job".into();
+    let total = report.tests.len();
+    let passed = report
+        .tests
+        .iter()
+        .filter(|test| test.verdict == "passed")
+        .count();
+    shell.deliver(
+        Some(a),
+        Msg::DocumentLoaded(Box::new(Loaded::Report {
+            problem: "local:a".into(),
+            report: Ok(Some(Box::new(report.clone()))),
+            notes: String::new(),
+        })),
+    );
+    assert_eq!(
+        shell.notice.as_deref(),
+        Some(format!("tab 1 a: {passed}/{total} passed").as_str())
+    );
+    assert_eq!(shell.take_bells(), 0);
+    press(&mut shell, KeyCode::Null);
+    shell.deliver(
+        Some(a),
+        Msg::DocumentLoaded(Box::new(Loaded::Report {
+            problem: "local:a".into(),
+            report: Ok(Some(Box::new(report))),
+            notes: String::new(),
+        })),
+    );
+    assert!(shell.notice.is_none());
+}
+
+#[test]
+fn foreground_return_keeps_its_owner_and_marks_console_completion() {
+    let mut shell = shell(&["a", "b"]);
+    let a = shell.current;
+    shell.tab(a).unwrap().state.busy = true;
+    assert!(shell.console_ready(
+        a,
+        Request {
+            problem: Some("local:a".into()),
+            args: vec!["run".into()]
+        }
+    ));
+    shell.begin_foreground(a);
+    shell.action(Action::TabNext);
+    shell.end_foreground(a);
+    shell.deliver(
+        Some(a),
+        Msg::Returned {
+            result: Err("console failed".into()),
+            note: "returned",
+        },
+    );
+    assert_eq!(shell.tab(a).unwrap().badge(), "✗");
+    assert!(!shell.tab(a).unwrap().state.busy);
+    assert_ne!(shell.current_state().note, "console failed");
+    assert_eq!(shell.notice.as_deref(), Some("tab 1 a: failed"));
+}

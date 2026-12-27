@@ -202,10 +202,12 @@ impl Default for KeyMap {
         let bindings = groups
             .iter()
             .flat_map(|row| {
-                row.bindings.iter().map(move |(key, action)| Binding {
-                    scope: row.scope,
-                    key: key.parse().expect("default key"),
-                    action: *action,
+                row.bindings.iter().filter_map(move |(key, action)| {
+                    Some(Binding {
+                        scope: row.scope,
+                        key: key.parse().ok()?,
+                        action: *action,
+                    })
                 })
             })
             .collect();
@@ -254,6 +256,10 @@ impl KeyMap {
             context,
             Context::Screen(_) | Context::StressControl | Context::Help
         );
+        // Preserve exact modified bindings before the legacy modifier fallback.
+        if let Some(action) = lookup(key, global) {
+            return Some(action);
+        }
         let mut candidate = key;
         candidate.modifiers.remove(
             KeyModifiers::ALT | KeyModifiers::SUPER | KeyModifiers::HYPER | KeyModifiers::META,

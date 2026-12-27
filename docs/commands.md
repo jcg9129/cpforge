@@ -577,6 +577,58 @@ ASCII mode is automatic on `TERM=linux` and with a non-UTF-8 (or unset) locale;
 locale precedence is `LC_ALL`, `LC_CTYPE`, then `LANG`. `COLORTERM=truecolor`
 or `COLORTERM=24bit` enables subtle RGB selection and verdict backgrounds.
 
+## Work tabs
+
+`cpf ui [<problem>]` restores the ordered problem and contest tabs in
+`.cpforge/tabs.toml`, using the same record as `cpf tabs`. With no record it
+opens one implicit tab, without writing the record until you add a tab. An
+explicit problem selects its existing tab, or adds one if fewer than nine are
+open. At the limit it opens the problem temporarily in the current tab and
+shows a notice, preserving the saved targets.
+
+Each tab remembers its screen, selection, filter, scroll, detail tab and logs
+for this session. A contest tab shows only its members; Enter opens a member
+inside the tab, and Back returns to that member list. Adding, closing,
+reordering and selecting tabs saves the record. Selecting a problem tab also
+updates the active link and runs `on_switch`, through the same switch path as
+`cpf tabs go`; hook errors appear as notices.
+
+Two or more tabs show a top bar with running/stress, queued, passed, failed,
+counterexample and missing badges. The current tab stays visible when space is
+short; click a tab to select it. A single tab retains the existing layout.
+Jobs continue in other tabs. A background completion posts one footer line
+until the next key; `[ui] bell = true` also rings the terminal bell (default
+`false`). `[ui.tabs] max_running = 2` limits simultaneous job tabs to two
+(range 1–9). Further jobs wait FIFO with a `queued` badge; cancelling a queued
+job removes it. Each admitted child retains its own `--jobs` setting. Watches
+belong to their tabs, and a workspace refresh updates every tab.
+
+Closing the last tab clears the record and returns to the implicit workspace
+tab; only quitting leaves the UI. Tabs whose problem or contest no longer
+exists are left out when the UI opens (with a notice) and are removed from the
+record the next time the UI saves it.
+
+Closing a tab with a running or queued job asks for confirmation. Quitting with
+jobs asks once and lists the affected tabs; Enter cancels them all and exits,
+Esc keeps the UI open. Jobs stop with the UI. Editors and console runs suspend
+the entire interface while background children continue.
+
+| Keys | Action |
+|---|---|
+| Alt-1 … Alt-9 | Select work tab 1–9 (`tab_go { n }`) |
+| Alt-Right / Alt-Left | Next / previous work tab (`tab_next`, `tab_prev`) |
+| `z t` / `z T` | Next / previous work tab sequences |
+| Ctrl-N | Add selected workspace problem, or shown problem (`tab_add`) |
+| Ctrl-W | Close current work tab (`tab_close`) |
+| Alt-Shift-Left / Alt-Shift-Right | Move current work tab left / right |
+
+These actions are rebindable in `[ui.keys]` and listed in help. Ctrl-N avoids
+the existing stress-control Ctrl-T test action. The `z` sequences avoid the
+transcript's `g` first-event action. Text editors retain printable characters,
+including sequence prefixes and Alt-number characters.
+
+## Screens and controls
+
 Click a row to select it and focus its pane. The wheel scrolls the pane under
 its pointer; clicking a tab selects it. Drag the vertical list/detail divider
 to resize it between 25% and 75%; the width lasts for this UI session. Below
@@ -705,6 +757,13 @@ The table is checked against the Rust catalogue by unit tests and
 <!-- ui-actions:start -->
 | Action | Parameters | String shorthand | Description |
 |---|---|---|---|
+| `tab_next` | — | `"tab_next"` | Next work tab |
+| `tab_prev` | — | `"tab_prev"` | Previous work tab |
+| `tab_go` | n: 1..9 | `{ action = "tab_go", n = 1 }` | Select work tab (1–9) |
+| `tab_add` | — | `"tab_add"` | Add selected problem as a work tab |
+| `tab_close` | — | `"tab_close"` | Close work tab |
+| `tab_move_left` | — | `"tab_move_left"` | Move work tab left |
+| `tab_move_right` | — | `"tab_move_right"` | Move work tab right |
 | `select_all` | — | `"select_all"` | Select all tasks |
 | `select_none` | — | `"select_none"` | Select no tasks |
 | `palette` | — | `"palette"` | Open command palette |
