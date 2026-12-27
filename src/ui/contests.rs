@@ -201,10 +201,11 @@ impl Picker {
 pub(crate) fn run(session: Session) -> Result<ExitCode, Error> {
     use super::{
         CrosstermBackend, EnterAlternateScreen, Event, Hide, Restore, Terminal, bindings,
-        crossterm, enable_raw_mode, event, io, mpsc, restore, runner, ui_error,
+        crossterm, enable_raw_mode, event, io, restore, runner, ui_error,
     };
     #[cfg(unix)]
     use super::{SIGNALS, SignalHandlers};
+    use std::sync::mpsc;
     use std::time::{Duration, Instant};
     let cwd = std::env::current_dir().map_err(|error| Error::Workspace(error.to_string()))?;
     let bindings = bindings::Bindings::new(bindings::load(&cwd, session.config.clone())?);
