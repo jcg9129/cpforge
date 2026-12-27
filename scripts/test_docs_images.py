@@ -626,8 +626,10 @@ class BookTests(unittest.TestCase):
             stress = tomllib.loads((work / 'problems/atcoder/abc086_a/problem.toml').read_text())['stress']
             self.assertEqual(stress['generator']['deadline_s'], 60)
         self.assertEqual(item['steps'][-1]['keys'], '\x1b3')
-        self.assertIn('stress 1', item['steps'][-1]['contains'])
+        # Recorded results only: a live stress search would not render deterministically.
+        self.assertIn('1068 ✓', item['steps'][-1]['contains'])
         self.assertIn('1/1 ✓', item['steps'][-1]['contains'])
+        self.assertFalse(any('stress' in step.get('wait', '') for step in item['steps']))
 
     def test_quick_start_preserves_workspace_and_fetched_metadata(self):
         chapter = (images.ROOT / 'book/src/quick-start.md').read_text()
