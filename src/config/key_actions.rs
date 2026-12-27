@@ -8,7 +8,7 @@ pub struct Spec {
     pub parameter: Option<(&'static str, &'static str)>,
 }
 impl Spec {
-    #[cfg(any(feature = "ui", test))]
+    #[cfg(test)]
     pub fn parameters(self) -> String {
         self.parameter
             .map_or_else(|| "—".into(), |(name, kind)| format!("{name}: {kind}"))

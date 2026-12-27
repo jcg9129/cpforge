@@ -386,8 +386,9 @@ fn read_table(scope: &str, table: &RawNode, result: &mut UserKeys, errors: &mut 
 
 /// W4b canonical text grammar; independent of the optional terminal dependency.
 pub fn valid_key(mut text: &str) -> bool {
+    // Modifiers may come in any order (`alt-ctrl-q` = `ctrl-alt-q`), as the
+    // terminal key parser accepts and normalises them; each at most once.
     let mut modifiers = [false; 3];
-    let mut previous = 0;
     for _ in 0..3 {
         let Some((index, prefix)) = ["ctrl-", "alt-", "shift-"]
             .iter()
@@ -396,11 +397,10 @@ pub fn valid_key(mut text: &str) -> bool {
         else {
             break;
         };
-        if modifiers[index] || index < previous {
+        if modifiers[index] {
             return false;
         }
         modifiers[index] = true;
-        previous = index;
         text = &text[prefix.len()..];
     }
     let mut chars = text.chars();
