@@ -20,6 +20,13 @@ use crate::storage::tabs::{self, Entry, Kind, Tabs, Target};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) struct TabId(u64);
+#[cfg(test)]
+impl TabId {
+    /// Lets tests of other UI modules tag watch controls with a tab.
+    pub(super) fn for_test(id: u64) -> Self {
+        Self(id)
+    }
+}
 
 /// None is reserved for the single shared workspace load. Every other reply
 /// carries an owner, including notices from polling and suspended foregrounds.
@@ -373,7 +380,11 @@ impl Shell {
         if !self.tabs.iter().any(|tab| tab.id == id) {
             return;
         }
-        self.current_state().bindings.clear_pending();
+        // The previous tab may just have been closed.
+        let previous = self.current;
+        if let Some(tab) = self.tab(previous) {
+            tab.state.bindings.clear_pending();
+        }
         self.current = id;
         self.current_state().dirty = true;
         self.hits.clear();

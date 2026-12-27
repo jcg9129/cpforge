@@ -560,7 +560,8 @@ fn default_aliases_and_modifiers_keep_their_meanings() {
         Some(Action::LastStderr)
     );
     assert_eq!(
-        KeyMap::defaults().resolve(Screen::Stress, "ctrl-n".parse().unwrap()),
+        // Ctrl-N is the global tab_add; any other unbound Ctrl key falls through.
+        KeyMap::defaults().resolve(Screen::Stress, "ctrl-y".parse().unwrap()),
         None
     );
     assert_eq!(

@@ -744,30 +744,38 @@ fn poller_start_stable_change_stop_and_join_have_real_time_bounds() {
     let directory = Directory::new();
     let (messages, inbox) = mpsc::channel();
     let polling = Polling::start(directory.runner(), messages).unwrap();
-    polling.send(Control::Start {
-        generation: 1,
-        problem: "local:p".into(),
-    });
-    let ready = inbox.recv_timeout(Duration::from_secs(5)).unwrap();
+    let tab = super::super::work_tabs::TabId::for_test(7);
+    polling.send(
+        tab,
+        Control::Start {
+            generation: 1,
+            problem: "local:p".into(),
+        },
+    );
+    let (owner, ready) = inbox.recv_timeout(Duration::from_secs(5)).unwrap();
+    assert_eq!(owner, Some(tab));
     assert!(matches!(ready, Msg::Watch(Notice::Ready { generation: 1, files, .. }) if files >= 6));
     fs::write(
         directory.0.join("problems").join("p").join("solution.py"),
         "print(123456)\n",
     )
     .unwrap();
-    let changed = inbox.recv_timeout(Duration::from_secs(5)).unwrap();
+    let (_, changed) = inbox.recv_timeout(Duration::from_secs(5)).unwrap();
     assert!(matches!(
         changed,
         Msg::Watch(Notice::Changed { generation: 1, .. })
     ));
-    polling.send(Control::Stop);
+    polling.send(tab, Control::Stop);
     // An immediate subsequent start must baseline afresh and remain joined on quit.
-    polling.send(Control::Start {
-        generation: 2,
-        problem: "local:p".into(),
-    });
+    polling.send(
+        tab,
+        Control::Start {
+            generation: 2,
+            problem: "local:p".into(),
+        },
+    );
     assert!(matches!(
-        inbox.recv_timeout(Duration::from_secs(5)).unwrap(),
+        inbox.recv_timeout(Duration::from_secs(5)).unwrap().1,
         Msg::Watch(Notice::Ready { generation: 2, .. })
     ));
     let start = Instant::now();
@@ -781,12 +789,16 @@ fn poller_reports_load_errors_and_can_be_joined() {
     let directory = Directory::new();
     let (messages, inbox) = mpsc::channel();
     let polling = Polling::start(directory.runner(), messages).unwrap();
-    polling.send(Control::Start {
-        generation: 4,
-        problem: "local:missing".into(),
-    });
+    let tab = super::super::work_tabs::TabId::for_test(7);
+    polling.send(
+        tab,
+        Control::Start {
+            generation: 4,
+            problem: "local:missing".into(),
+        },
+    );
     assert!(matches!(
-        inbox.recv_timeout(Duration::from_secs(5)).unwrap(),
+        inbox.recv_timeout(Duration::from_secs(5)).unwrap().1,
         Msg::Watch(Notice::Failed { generation: 4, .. })
     ));
     bounded_drop(polling);

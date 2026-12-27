@@ -488,10 +488,13 @@ fn missing_startup_targets_are_dropped_with_a_notice_and_contests_keep_member_sc
         state.problem.as_deref(),
         Some("local:a" | "local:b")
     ));
+    // The selection preview has already requested the member's report.
+    let opened = state.problem.clone().unwrap();
     assert!(
-        effects
-            .iter()
-            .any(|effect| matches!(effect, Effect::LoadReport { .. }))
+        state.pending.contains(&opened)
+            || effects
+                .iter()
+                .any(|effect| matches!(effect, Effect::LoadReport { .. }))
     );
     state::apply(state, Action::Back);
     assert_eq!(state.screen, Screen::Workspace);

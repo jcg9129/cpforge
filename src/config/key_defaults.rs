@@ -57,18 +57,36 @@ impl Row {
                 ("Left", "Right"),
                 ("PgUp", "PgDn"),
                 ("Ctrl-Up", "Ctrl-Down"),
+                ("Alt-Left", "Alt-Right"),
+                ("Alt-Shift-Left", "Alt-Shift-Right"),
             ] {
                 if let Some(i) = labels
                     .windows(2)
                     .position(|pair| pair[0] == a && pair[1] == b)
                 {
-                    let second = if a.starts_with("Ctrl-") {
-                        b.strip_prefix("Ctrl-").unwrap_or(b)
-                    } else {
-                        b
-                    };
+                    let modifiers = ["Alt-Shift-", "Ctrl-", "Alt-"];
+                    let second = modifiers
+                        .iter()
+                        .find(|m| a.starts_with(*m))
+                        .and_then(|m| b.strip_prefix(*m))
+                        .unwrap_or(b);
                     labels[i] = format!("{a}/{second}");
                     labels.remove(i + 1);
+                }
+            }
+            // A run such as Alt-1 … Alt-9 reads as one range.
+            if labels.len() >= 3 {
+                let first = &labels[0];
+                let prefix = first.trim_end_matches(|c: char| c.is_ascii_digit());
+                let numbered = labels.iter().enumerate().all(|(i, label)| {
+                    label
+                        .strip_prefix(prefix)
+                        .and_then(|n| n.parse::<usize>().ok())
+                        == first[prefix.len()..].parse::<usize>().ok().map(|n| n + i)
+                });
+                if numbered && !prefix.is_empty() && prefix.len() < first.len() {
+                    let last = &labels[labels.len() - 1][prefix.len()..];
+                    labels = vec![format!("{first}..{last}")];
                 }
             }
         }
@@ -1394,14 +1412,12 @@ const DEFAULTS: &[Row] = &[
         text_hint: "",
         prefix: "",
         suffix: "",
-        compact: false,
+        compact: true,
         label: "work tabs",
-        description: Some("Next / previous work tab"),
+        description: Some("Previous / next work tab"),
         bindings: &[
-            ("alt-right", Action::TabNext),
             ("alt-left", Action::TabPrev),
-            ("z t", Action::TabNext),
-            ("z T", Action::TabPrev),
+            ("alt-right", Action::TabNext),
         ],
     },
     Row {
@@ -1411,6 +1427,17 @@ const DEFAULTS: &[Row] = &[
         prefix: "",
         suffix: "",
         compact: false,
+        label: "work tab sequences",
+        description: Some("Previous / next work tab"),
+        bindings: &[("z T", Action::TabPrev), ("z t", Action::TabNext)],
+    },
+    Row {
+        scope: Scope::Global,
+        screen: None,
+        text_hint: "",
+        prefix: "",
+        suffix: "",
+        compact: true,
         label: "select work tab",
         description: None,
         bindings: &[
@@ -1442,7 +1469,7 @@ const DEFAULTS: &[Row] = &[
         text_hint: "",
         prefix: "",
         suffix: "",
-        compact: false,
+        compact: true,
         label: "move work tab",
         description: Some("Move work tab left / right"),
         bindings: &[
