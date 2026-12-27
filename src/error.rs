@@ -34,6 +34,7 @@ impl FailureClass {
 #[derive(Debug)]
 pub enum Error {
     Cli(Box<clap::Error>),
+    Query(String),
     Config(String),
     Workspace(String),
     Partial(String),
@@ -46,7 +47,7 @@ pub enum Error {
 impl Error {
     pub fn class(&self) -> FailureClass {
         match self {
-            Self::Cli(_) => FailureClass::Usage,
+            Self::Cli(_) | Self::Query(_) => FailureClass::Usage,
             Self::Config(_) => FailureClass::Config,
             Self::Workspace(_) => FailureClass::Workspace,
             Self::Partial(_) => FailureClass::Partial,
@@ -75,7 +76,8 @@ impl fmt::Display for Error {
                 let message = error.to_string();
                 formatter.write_str(message.strip_prefix("error: ").unwrap_or(&message))
             }
-            Self::Config(message)
+            Self::Query(message)
+            | Self::Config(message)
             | Self::Workspace(message)
             | Self::Partial(message)
             | Self::Site(message)

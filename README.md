@@ -83,7 +83,8 @@ Early development. The following commands are implemented:
   Fetch creates a placeholder after flag or terminal approval, with zero requests.
 - Organisation: `ls`, `ls --contests`, `ls --archived`, workspace and
   archive `search` with `--root`, `tag`, `untag`, `mark`, `notes`, and
-  `status` with filters.
+  `status` with filters. Shared fuzzy queries (`-q`, UI `/`, switch picker)
+  combine words, fields, negation, parentheses and OR with stable ranking.
 - Archiving: conservative problem and contest snapshots, cleanup with
   trash, quarantine or deletion, exports with `--cleanup keep`, recovery
   with `--resume` and `--close`, and `restore`.

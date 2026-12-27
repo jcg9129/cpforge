@@ -111,7 +111,7 @@ fetches from the URL.
 With no reference, `cpf switch` opens a full-screen picker when stdin and
 stderr are terminals and the `ui` feature is built. Rows show identity, title
 and status, ordered by latest run or fetch activity, then name. Type to filter
-identity, title and tags; Up/Down moves, Enter selects through the normal switch
+with the shared query syntax (words, `tag:dp`, `-status:solved`, `OR`); Up/Down moves, Enter selects through the normal switch
 path, and Esc/q cancels with the existing cancellation status (6), leaving the
 selection unchanged. Without terminals or the feature, it fails with usage
 status 2: `cpf switch needs a problem reference`, followed by accepted forms.
@@ -1937,7 +1937,7 @@ not be written.
 ```
 cpf ls [<filters>] [--json]
 cpf ls --contests [--tag <t>]... [--site <s>]... [--json]
-cpf search <term>... [<filters>] [--no-notes] [--no-archives] [--root <dir>]... [--json]
+cpf search [<term>...] [<filters>] [--no-notes] [--no-archives] [--root <dir>]... [--json]
 ```
 
 `cpf ls` lists every problem with its workflow status, tags, title, dates
@@ -1962,7 +1962,7 @@ broken problems are always reported, never hidden behind "no matches".
 ```
 cpf ls --archived [<filters>] [--root <dir>]... [--json]
 cpf ls --archived --contests [--tag <t>]... [--site <s>]... [--root <dir>]... [--json]
-cpf search <term>... [<filters>] [--no-notes] [--no-archives] [--root <dir>]... [--json]
+cpf search [<term>...] [<filters>] [--no-notes] [--no-archives] [--root <dir>]... [--json]
 ```
 
 `cpf ls --archived` lists the snapshots in the archive roots instead of
@@ -1999,8 +1999,68 @@ up to 16 matching notes line numbers per hit, findings, `incomplete_reasons`,
 
 Filters are the same for `ls`, `status` and `search`:
 
+`-q, --query <query>` accepts one query string. Quote it for your shell:
+
+```sh
+cpf ls --query 'tag:dp,greedy -status:solved'
+cpf status -q '(tag:dp | tag:graphs) site:codeforces'
+cpf search -q 'title:"two sum"'
+cpf search sum --query 'site:local -tag:archived'
+```
+
+Plain words fuzzy-match the problem name/key, title and tags: letters must
+appear in order, ignoring Unicode case. Space-separated words must all match.
+Consecutive letters, word starts and exact substrings score higher. Results
+with words (including `title:` values) sort by total score, keeping the previous
+order for ties. Field-only queries keep the normal order.
+
+The full grammar is:
+
+```text
+query   := or
+or      := and (("OR" | "|") and)*
+and     := unary unary*
+unary   := "-" unary | atom
+atom    := "(" or ")" | field | word
+field   := name ":" values
+values  := value ("," value)*
+value   := bare | '"' quoted '"'
+word    := bare | '"' quoted '"'
+```
+
+NOT (`-`) binds most tightly, then AND (juxtaposition), then OR. `OR` is a
+keyword only as an entire uppercase token; `|` means the same thing.
+Parentheses group expressions. Put no spaces around `:`. A quoted value can
+contain spaces; inside quotes, `\"` escapes a quote and `\\` a backslash.
+Quoted text still uses fuzzy word matching, rather than requiring a phrase.
+
+| Field | Match |
+|---|---|
+| `tag:` | exact tag, ignoring ASCII case |
+| `status:` | workflow status, including custom values and implicit `new`; valid status tokens follow the same rule as `--status` |
+| `site:` | site token, or `local` |
+| `contest:` | membership by contest name/key |
+| `name:` | exact problem name/key or identity |
+| `title:` | fuzzy words against the title alone |
+| `solved:`, `created:`, `updated:` | local-day ranges, with the same syntax as the date flags below |
+| `archived:` | archive-day range, meaningful in `ls --archived` and `search` |
+
+Comma-separated field values mean any of them: `tag:dp,greedy` matches either
+tag, and `-tag:dp,greedy` matches neither. `-word` excludes a fuzzy match.
+Every existing filter flag and every positional `search` term combines with
+the query by AND; positional terms continue to search metadata and notes.
+`search` accepts a query without positional terms.
+
+Malformed queries fail without evaluating a prefix, with exit 2 and
+`query:<column>: <message>` (1-based character columns), also in the usual
+JSON error document. The workspace `/` filter and `cpf switch` picker use
+this same syntax. An invalid edit shows its error while retaining the last
+valid results. Contest headings in the workspace match plain words in their
+name, or appear when a member matches.
+
 | Flag | Keeps problems |
 |---|---|
+| `-q, --query <query>` | matching the shared query above |
 | `--status <s>` | with that workflow status (repeat for any of several) |
 | `--tag <t>` | with that tag (repeat: all of them) |
 | `--site <s>` | from that site (`local`, `atcoder`, `cses`, `codeforces`, `kattis`, `yukicoder`, `dmoj`, `timus`, `poj`, `hackerrank`, `hackerearth`, `algotester`, `ecnu`, `infoarena`, `dotcpp`, `koistudy`, `aceptaelreto`, `jutge`, `laptrinhonline`, `mcpt`, `husc`, `librarychecker`, `projecteuler`, `qoj`, `ucup`, `uoj`, `usaco`, `aoj`, `loj`, `luogu`, `quera`, `szkopul`, `boj`, `spoj`, `eolymp`, `ojuz`, `tioj`, `ntucpc`, `nthu`, `nzoi`, `toph`, `matcom`, `codechef`, `zerojudge`, `informatics`; repeat for any) |
@@ -2013,6 +2073,13 @@ A range is a day `2026-11-24`, `2026-11-01..2026-11-24` (inclusive),
 system setting); times are stored in UTC and converted, so a problem
 solved at 00:30 local time counts for that local day, also across DST
 changes. Different flags must all match.
+
+The JSON writers use `ls`/`status` schema 3 and `search` schema 2. They
+include `query` (null when absent) and an integer `score` on each result row
+when the query contains fuzzy words. With OR, the best matching branch
+contributes its score; negation contributes zero. The `ls` problem rows also
+include `date_only`, naming stored date fields that represent days rather
+than instants, so UI filters preserve local-day semantics.
 
 These commands only read: no lock, no file created. They start no program,
 so they work the same on Linux, macOS and Windows, as do `tag`, `untag`,

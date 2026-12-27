@@ -1,4 +1,4 @@
-//! Schema-1 search document, with counters and ordered incompleteness reasons.
+//! Schema-2 search document, with counters and ordered incompleteness reasons.
 use super::value::*;
 use crate::search::Results;
 
@@ -8,10 +8,12 @@ pub(crate) fn encode_search(
     notes: bool,
     archives: bool,
     result: &Results,
+    query: Option<&str>,
 ) -> Vec<u8> {
     encode(&obj([
-        ("schema", n(1)),
+        ("schema", n(2)),
         ("document", s("search")),
+        ("query", opt(query, s)),
         ("platform", s(platform)),
         ("terms", array(terms, s)),
         ("notes", b(notes)),
@@ -19,15 +21,18 @@ pub(crate) fn encode_search(
         (
             "hits",
             array(&result.hits, |hit| {
-                obj([
-                    ("problem", s(&hit.problem)),
-                    ("origin", s(hit.origin)),
-                    ("fields", array(&hit.fields, |field| s(*field))),
-                    ("notes_lines", array(&hit.notes_lines, |line| n(*line))),
-                    ("notes_lines_dropped", n(hit.notes_lines_dropped)),
-                    ("notes_truncated", b(hit.notes_truncated)),
-                    ("snapshot", opt(hit.snapshot.as_ref(), super::ls::snapshot)),
-                ])
+                with_score(
+                    obj([
+                        ("problem", s(&hit.problem)),
+                        ("origin", s(hit.origin)),
+                        ("fields", array(&hit.fields, |field| s(*field))),
+                        ("notes_lines", array(&hit.notes_lines, |line| n(*line))),
+                        ("notes_lines_dropped", n(hit.notes_lines_dropped)),
+                        ("notes_truncated", b(hit.notes_truncated)),
+                        ("snapshot", opt(hit.snapshot.as_ref(), super::ls::snapshot)),
+                    ]),
+                    hit.score,
+                )
             }),
         ),
         ("findings", array(&result.findings, super::ls::source)),
@@ -47,6 +52,7 @@ mod tests {
     fn search_document_vectors() {
         let mut result = Results {
             hits: vec![Hit {
+                score: None,
                 problem: "local:p".into(),
                 origin: "active",
                 fields: vec!["tags", "notes"],
@@ -63,7 +69,7 @@ mod tests {
         };
         let terms = vec!["DP".into()];
         assert_eq!(
-            encode_search("unix", &terms, true, true, &result),
+            encode_search("unix", &terms, true, true, &result, None),
             include_bytes!("fixtures/search.json")
         );
         let mut archived = result.clone();
@@ -78,7 +84,7 @@ mod tests {
         archived.entries = 20;
         archived.bytes_read = 1024;
         assert_eq!(
-            encode_search("unix", &terms, true, true, &archived),
+            encode_search("unix", &terms, true, true, &archived, None),
             include_bytes!("fixtures/search_archived.json")
         );
         result.hits[0].notes_truncated = true;
@@ -93,7 +99,7 @@ mod tests {
         result.entries = 100_000;
         result.bytes_read = 67_108_864;
         assert_eq!(
-            encode_search("unix", &terms, true, true, &result),
+            encode_search("unix", &terms, true, true, &result, None),
             include_bytes!("fixtures/search_incomplete.json")
         );
     }

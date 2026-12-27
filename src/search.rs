@@ -24,6 +24,7 @@ pub(super) const REASONS: [&str; 5] = [
 
 #[derive(Clone, Debug)]
 pub(crate) struct Hit {
+    pub score: Option<i64>,
     pub problem: String,
     pub origin: &'static str,
     pub fields: Vec<&'static str>,
@@ -93,7 +94,7 @@ fn run_reader(
 }
 
 fn deliver(
-    args: SearchArgs,
+    mut args: SearchArgs,
     config: Option<PathBuf>,
     listing: Option<crate::cli::ListArgs>,
 ) -> Result<ExitCode, Error> {
@@ -102,9 +103,13 @@ fn deliver(
     if args.json {
         delivery.preflight()?;
     }
+    let prepared = args.filters.prepare();
+    let ranked = args.filters.ranked();
+    args.filters.query_archived = true;
     let cancel = CancelState::new();
     let signals = crate::cancel_signals::CancelSignals::install(cancel.clone())
         .map_err(|error| Error::Workspace(format!("cannot listen for cancellation: {error}")))?;
+    let query_text = args.filters.query.clone();
     let terms = args.terms.clone();
     let notes = !args.no_notes;
     let json = args.json;
@@ -118,6 +123,7 @@ fn deliver(
         .name("cpf-search".into())
         .spawn(move || {
             let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                prepared?;
                 let root = crate::workspace_commands::root()?;
                 reader::inspect(&root, &args, config, contest_mode, &stopping, &published)
             }));
@@ -144,15 +150,35 @@ fn deliver(
     if cancel.cancellation().is_some() {
         results.reasons[4] = true;
     }
+    if ranked {
+        results
+            .hits
+            .sort_by_key(|hit| std::cmp::Reverse(hit.score.unwrap_or(0)));
+        results
+            .snapshots
+            .sort_by_key(|summary| std::cmp::Reverse(summary.score.unwrap_or(0)));
+    }
     let outcome = match result {
         Ok(()) => {
             if json && contest_mode.is_some() && results.no_roots {
                 crate::stderrln!("no roots are configured");
             }
             let bytes = if let Some(contests) = contest_mode {
-                wire::encode_archived_ls(transport::platform(), contests, &results)
+                wire::encode_archived_ls(
+                    transport::platform(),
+                    contests,
+                    &results,
+                    query_text.as_deref(),
+                )
             } else {
-                wire::encode_search(transport::platform(), &terms, notes, archives, &results)
+                wire::encode_search(
+                    transport::platform(),
+                    &terms,
+                    notes,
+                    archives,
+                    &results,
+                    query_text.as_deref(),
+                )
             };
             crate::storage::crash::barrier("search.stdout");
             let delivered = if json {
@@ -317,6 +343,7 @@ pub(crate) fn match_problem(
         }
     }
     matched.iter().all(|found| *found).then_some(Hit {
+        score: None,
         problem: identity,
         origin: "active",
         fields: names,

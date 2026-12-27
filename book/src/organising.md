@@ -16,6 +16,20 @@ by default. Use `cpf untag . practice` to remove a tag. `cpf search sum`
 searches metadata and notes. `cpf notes --path` locates notes; `cpf notes` creates them
 when absent. Filters also cover site, contest, status and dates.
 
+Use `-q` to combine fuzzy words and field expressions:
+
+```sh
+cpf ls -q 'tag:dp,greedy -status:solved'
+cpf ls -q '(tag:dp | tag:graphs) site:codeforces'
+cpf ls -q 'title:"two sum"'
+```
+
+Spaces mean AND, `OR` or `|` means either, `-` excludes a match, and
+parentheses group expressions. Words match letters in order and rank the
+results. Queries combine with the other flags. The terminal UI's `/` filter
+and the switch picker accept the same syntax; invalid edits display an error
+and keep the previous results.
+
 Group local problems in a contest with `cpf add other --contest warmup
 --label B --language cpp`. Fetching a supported contest creates membership
 automatically. `cpf ls --contests` lists contests. `cpf switch warmup/B`

@@ -369,10 +369,11 @@ pub(crate) fn matches(
     zone: &jiff::tz::TimeZone,
 ) -> bool {
     let identity = problem.selected.identity.to_string();
-    (filters.status.is_empty()
-        || problem
-            .status()
-            .is_some_and(|status| filters.status.iter().any(|wanted| wanted == status)))
+    crate::query::problem_score(filters, problem, contests, zone).is_some()
+        && (filters.status.is_empty()
+            || problem
+                .status()
+                .is_some_and(|status| filters.status.iter().any(|wanted| wanted == status)))
         && tags_match(
             filters,
             organisation::tags(problem.fields().and_then(|fields| fields.get("tags"))),

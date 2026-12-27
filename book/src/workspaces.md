@@ -79,7 +79,7 @@ All these references select existing problems; they never download anything.
 A missing supported URL suggests `cpf fetch <url>`.
 
 Run `cpf switch` alone in a terminal to open the picker. Type part of an identity,
-title or tag to filter; Up/Down moves, Enter selects, and Esc/q cancels without
+title or tag, or a query such as `tag:dp -status:solved`, to filter; Up/Down moves, Enter selects, and Esc/q cancels without
 changing the saved selection. The list starts with the most recent run or fetch.
 The picker needs a build with the `ui` feature; scripts should pass a reference.
 

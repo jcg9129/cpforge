@@ -19,6 +19,7 @@ pub(crate) struct Snapshot {
 }
 #[derive(Clone, Debug)]
 pub(crate) struct Summary {
+    pub score: Option<i64>,
     pub snapshot: Snapshot,
     pub value: serde_json::Value,
 }
@@ -277,8 +278,11 @@ impl Visitor for ArchiveVisitor<'_, '_> {
         let mut hit = None;
         let mut truncated = false;
         let mut listing = None;
-        if let Some(summary) = completed {
+        if let Some(mut summary) = completed {
             if summary.matches(&self.args.filters, self.zone) {
+                if self.args.filters.ranked() {
+                    summary.score = summary.query_score(&self.args.filters, self.zone);
+                }
                 if let Some(contests) = self.contests {
                     if contests == (summary.snapshot.kind == "contest") {
                         listing = Some(summary);
@@ -295,6 +299,7 @@ impl Visitor for ArchiveVisitor<'_, '_> {
                     };
                     hit = search::match_problem(&problem, notes.as_deref(), truncated, self.terms)
                         .map(|mut hit| {
+                            hit.score = summary.score;
                             hit.origin = "snapshot";
                             hit.snapshot = Some(summary.snapshot);
                             hit
@@ -395,6 +400,7 @@ impl ArchiveVisitor<'_, '_> {
             return Ok(None);
         }
         let summary = Summary {
+            score: None,
             snapshot: Snapshot {
                 id: sid.into(),
                 kind: if sid.starts_with("c-") {
@@ -470,9 +476,41 @@ impl Summary {
             })
             .collect()
     }
+    fn query_score(&self, filters: &crate::cli::Filters, zone: &jiff::tz::TimeZone) -> Option<i64> {
+        if let Some(problem) = self.problem() {
+            return crate::query::problem_score(filters, &problem, &self.contests(), zone);
+        }
+        let Some(query) = &filters.parsed_query else {
+            return Some(0);
+        };
+        let name = self.value["dir"].as_str().unwrap_or("");
+        let identity = self.value["identity"].as_str().unwrap_or("local:");
+        let mut item = crate::query::Item::new(&format!("{name} {identity}"));
+        item.set("name", [name.to_owned(), identity.to_owned()]);
+        item.set(
+            "site",
+            [identity.split(':').next().unwrap_or("local").to_owned()],
+        );
+        item.set(
+            "tag",
+            self.value["tags"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|v| v.as_str().map(str::to_owned)),
+        );
+        item.set(
+            "archived",
+            self.value["archived_at"].as_str().map(str::to_owned),
+        );
+        query.score(&item, zone)
+    }
     fn matches(&self, filters: &crate::cli::Filters, zone: &jiff::tz::TimeZone) -> bool {
         if let Some(problem) = self.problem() {
             return read::matches(filters, &problem, &self.contests(), zone);
+        }
+        if self.query_score(filters, zone).is_none() {
+            return false;
         }
         let mut document = toml_edit::DocumentMut::new();
         let mut tags = toml_edit::Array::new();

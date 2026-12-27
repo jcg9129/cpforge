@@ -10,8 +10,8 @@ configuration-origin file/key/position evidence (execution contract §2).
 The job-report envelope is unchanged.
 Schema 1 includes every gate-2 addition (Appendix A); §4.17 lists the
 complete job-report schema-2 delta. Fetch uses schema 3 (C42, 2026-12-22),
-retaining schema-1/2 readers; status and ls use schema 2
-(2026-12-20; §6.1), retaining schema-1 readers. Normative for the `report` module, the
+retaining schema-1/2 readers; status and ls use schema 3, search schema 2
+(W4a, 2026-12-27; §6.1), retaining earlier readers. Normative for the `report` module, the
 result derivation in `jobs`, and the process exit status of every `cpf`
 command. It is the **report transport** and **report schema** that the
 other contracts refer to: execution contract §§6.2, 6.4, 8, 9; storage
@@ -2772,8 +2772,8 @@ code through; the child's status is in the report and the stderr summary
 - Raw `cpf run` rejects `--json` and `--events` (E §8.1): 2.
 - `--json` with `--events`: 2 (decision D4).
 
-**`status` document** (workspace design §3.2, §3.3), schema 2,
-§3 encoding: `{"schema":2,"document":"status","platform":…,"problems":
+**`status` document** (workspace design §3.2, §3.3), schema 3,
+§3 encoding: `{"schema":3,"document":"status","platform":…,"query":string?,"problems":
 [Problem]}`, one entry per selected problem in selection order. It is not
 persisted, and its lists are workspace-sized, not capped (as for
 `config_show`). A selection or workspace failure writes the §4.12 `error`
@@ -2876,8 +2876,8 @@ documents are not persisted, their lists are workspace-sized and uncapped
 except where a cap is stated; a selection or workspace failure writes the
 §4.12 `error` document with `command` `ls`, `search` or `notes`.
 
-**`ls` document**: `{"schema":2,"document":"ls",
-"platform":…,"kind":token,"problems":[LsProblem],"contests":[LsContest],
+**`ls` document**: `{"schema":3,"document":"ls",
+"platform":…,"query":string?,"kind":token,"problems":[LsProblem],"contests":[LsContest],
 "invalid":[Source]}`. `kind` is `problems` (`contests` empty) or
 `contests` (`problems` empty), in S §5.9.7 order. Every `ls` kind
 (`problems`, `contests`, `archived`, `archived_contests`) declares schema 2.
@@ -2908,8 +2908,8 @@ Readers accept schema 1 without `LsProblem.fetch` and schema 2 with it.
 | `unresolved`, `invalid` | `u32` | members not resolvable; members with an invalid status |
 | `findings` | `[OrgFinding]` | an invalid `tags` |
 
-**`search` document**: `{"schema":1,"document":
-"search","platform":…,"terms":[string; ≤16],"notes":bool,"hits":[Hit],
+**`search` document**: `{"schema":2,"document":
+"search","query":string?,"platform":…,"terms":[string; ≤16],"notes":bool,"hits":[Hit],
 "findings":[Source],"incomplete":bool,"incomplete_reasons":[token; ≤5],
 "entries":u32,"bytes_read":u64}`. `notes` is false with `--no-notes`;
 `incomplete` is true iff `incomplete_reasons` is non-empty (S §5.9.8
@@ -2919,6 +2919,25 @@ and B at the end. `Hit`: `{problem: pident, origin: token, fields: [token;
 bool}`; `fields` lists the matched fields in the order `identity`,
 `title`, `url`, `tags`, `status`, `notes`; `notes_lines` keeps the first 16
 matching lines. Hits are bounded by E.
+
+**W4a query extension (2026-12-27).** `ls`/`status` schema 3 and `search`
+schema 2 require `query: string?`, the supplied query text or null. A query
+with fuzzy words (including title values or negated words) adds `score: i64`
+to every result row (`LsProblem`, `LsContest`, status problem, or `Hit`);
+scores are nonnegative integers. Queries without words omit `score`.
+AND adds scores; OR uses the greatest matching branch score; NOT contributes
+zero. Descending score order is stable. Existing filters and search terms
+combine by AND. Invalid queries write the usual usage error with exit 2 and
+`query:<1-based character column>: <message>`; no partial evaluation occurs.
+Readers accept `ls`/`status` schemas 1–3 and `search` schemas 1–2.
+
+Schema-3 `LsProblem` also requires `date_only: [token]`, in field order
+`created_at`, `updated_at`, `solved_at`, `archived_at`, containing exactly the
+valid stored date-only fields. Their existing normalized `time?` members
+stay unchanged. UI query evaluation uses this provenance to recover a local
+day instead of interpreting its normalized midnight as an instant. Earlier
+schemas omit this provenance. Archive snapshot and active rows use the same
+rules. Field tables are extensible; W4a implements problem fields only.
 
 **`notes` document**: `{"schema":1,"document":
 "notes","platform":…,"problem":pident,"path":ns,"state":token}`; `path` is

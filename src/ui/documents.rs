@@ -28,7 +28,8 @@ pub fn nullable_text(v: &Value) -> Result<Option<&str>> {
 }
 pub fn envelope(v: &Value, kind: &str) -> Result<()> {
     if !(read::read_u32(member(v, "schema")?).map_err(|e| e.to_string())? == 1
-        || matches!(kind, "job_report" | "fetch" | "status" | "ls") && v["schema"] == 2
+        || matches!(kind, "job_report" | "fetch" | "status" | "ls" | "search") && v["schema"] == 2
+        || matches!(kind, "status" | "ls") && v["schema"] == 3
         || kind == "fetch" && (v["schema"] == 3 || v["schema"] == 4))
         || text(member(v, "document")?)? != kind
         || !matches!(text(member(v, "platform")?)?, "unix" | "windows")
@@ -36,6 +37,7 @@ pub fn envelope(v: &Value, kind: &str) -> Result<()> {
         return Err(format!("unsupported {kind} document"));
     }
     read::validate_fetch_extensions(v).map_err(|e| e.to_string())?;
+    read::validate_query_extensions(v).map_err(|e| e.to_string())?;
     Ok(())
 }
 
@@ -62,11 +64,47 @@ pub struct Problem {
     pub contests: Vec<String>,
     pub tags: Vec<String>,
     pub workflow: String,
+    pub workflow_invalid: bool,
     pub verdict: String,
     pub comparison: String,
     pub finished: String,
+    pub created: Option<String>,
+    pub updated: Option<String>,
+    pub solved: Option<String>,
 }
 impl Problem {
+    pub(crate) fn query_item(&self) -> crate::query::Item {
+        let title = self.title.as_deref().unwrap_or("");
+        let native = self
+            .id
+            .split_once(':')
+            .map_or(self.id.as_str(), |(_, name)| name);
+        let key = crate::names::ProblemIdentity::parse(&self.id)
+            .map_or_else(|_| native.to_owned(), |id| id.name().to_string());
+        let mut item = crate::query::Item::new(&format!(
+            "{key} {} {title} {}",
+            self.id,
+            self.tags.join(" ")
+        ));
+        item.title(title);
+        item.set("name", [self.id.clone(), key, native.to_owned()]);
+        item.set("tag", self.tags.clone());
+        item.set("site", [self.site.clone()]);
+        item.set("contest", self.contests.clone());
+        item.set(
+            "status",
+            (!self.workflow_invalid).then(|| self.workflow.clone()),
+        );
+        for (field, value) in [
+            ("created", &self.created),
+            ("updated", &self.updated),
+            ("solved", &self.solved),
+        ] {
+            item.set(field, value.iter().cloned());
+        }
+        item
+    }
+
     pub fn edited(&self) -> bool {
         matches!(
             self.comparison.as_str(),
@@ -93,6 +131,20 @@ pub fn listing(bytes: &[u8]) -> Result<Vec<Problem>> {
                     .map(|v| text(v).map(str::to_owned))
                     .collect()
             };
+            let date = |field: &str| {
+                let value = p[field].as_str()?;
+                let date_only = p["date_only"]
+                    .as_array()
+                    .is_some_and(|fields| fields.iter().any(|name| name.as_str() == Some(field)));
+                Some(
+                    if date_only {
+                        value.get(..10).unwrap_or(value)
+                    } else {
+                        value
+                    }
+                    .to_owned(),
+                )
+            };
             Ok(Problem {
                 site: id.split(':').next().unwrap_or("local").to_owned(),
                 id,
@@ -104,8 +156,12 @@ pub fn listing(bytes: &[u8]) -> Result<Vec<Problem>> {
                     .map(text)
                     .transpose()?
                     .map(str::to_owned),
+                created: date("created_at"),
+                updated: date("updated_at"),
+                solved: date("solved_at"),
                 contests: strings("contests")?,
                 tags: strings("tags")?,
+                workflow_invalid: member(p, "effective_status")?.is_null(),
                 workflow: nullable_text(member(p, "effective_status")?)?
                     .unwrap_or("unknown")
                     .into(),
@@ -645,6 +701,39 @@ mod tests {
         assert!(report.tests[0].failed());
         assert_eq!(report.tests[0].run.wall_us, Some(2));
         assert!(report.scores[0].contains("12.5/100"));
+    }
+
+    #[test]
+    fn query_listing_retains_date_only_days_and_accepts_prior_schemas() {
+        let bytes = include_bytes!("../report/wire/fixtures/ls.json");
+        let problem = listing(bytes).unwrap().remove(0);
+        let query = crate::query::Query::problems("created:2026-11-24").unwrap();
+        let zone = jiff::tz::TimeZone::posix("EST5EDT,M3.2.0,M11.1.0").unwrap();
+        assert_eq!(query.score(&problem.query_item(), &zone), Some(0));
+        assert_eq!(
+            crate::query::Query::problems("title:local")
+                .unwrap()
+                .score(&problem.query_item(), &zone),
+            None
+        );
+        let mut document = read::read_json(bytes).unwrap();
+        for schema in [1, 2, 3] {
+            document["schema"] = schema.into();
+            if schema == 1 {
+                document["problems"][0]
+                    .as_object_mut()
+                    .unwrap()
+                    .remove("fetch");
+            } else {
+                document["problems"][0]["fetch"] = serde_json::Value::Null;
+            }
+            assert!(listing(&serde_json::to_vec(&document).unwrap()).is_ok());
+        }
+        document["query"] = 1.into();
+        assert!(listing(&serde_json::to_vec(&document).unwrap()).is_err());
+        document["query"] = serde_json::Value::Null;
+        document["problems"][0]["score"] = (-1).into();
+        assert!(listing(&serde_json::to_vec(&document).unwrap()).is_err());
     }
 
     #[test]

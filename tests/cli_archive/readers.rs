@@ -889,3 +889,28 @@ fn archive_search_never_runs_enabled_hooks() {
     );
     assert_no_jobs_or_hooks(&f, sequence);
 }
+
+#[test]
+fn query_uses_frozen_fields_and_archive_dates_in_list_and_search() {
+    let f = Fixture::new();
+    roots(&f, &[]);
+    f.write("problems/p/problem.toml", "schema=1\n[problem]\nid='local:p'\ntitle='Frozen title'\ntags=['DP']\ncreated_at='2026-11-23'\n[config]\nlanguage='cpp'\n");
+    export(&f, &f.archive.0, "local/{problem_id}");
+    f.write(
+        "problems/p/problem.toml",
+        "schema=1\n[problem]\nid='local:p'\ntitle='Changed title'\ntags=['changed']\n",
+    );
+    let query = "title:frozen tag:dp created:2026-11-23 archived:2026-11-23..";
+    for args in [
+        vec!["ls", "--archived", "-q", query, "--json"],
+        vec!["search", "-q", query, "--json"],
+    ] {
+        let value = json_unchanged(&f, f.command(&args));
+        let key = if args[0] == "ls" { "problems" } else { "hits" };
+        let rows = value[key].as_array().unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0]["origin"], "snapshot");
+        assert!(rows[0]["score"].as_i64().unwrap() > 0);
+        assert_eq!(value["query"], query);
+    }
+}

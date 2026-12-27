@@ -16,7 +16,11 @@ fn ranges(filters: &Filters) -> [(&str, Option<&str>); 4] {
 /// Resolve once, before evaluating any candidate. No date filter means no
 /// system lookup and no warning, even when the environment's TZ is invalid.
 pub(crate) fn zone(filters: &Filters) -> TimeZone {
-    if !filters.has_dates() {
+    zone_for_dates(filters.has_dates())
+}
+
+pub(crate) fn zone_for_dates(has_dates: bool) -> TimeZone {
+    if !has_dates {
         return TimeZone::UTC;
     }
     match discover() {
@@ -94,6 +98,10 @@ fn local_date(text: &str, zone: &TimeZone) -> Option<Date> {
             .ok()
             .map(|instant| zone.to_datetime(instant).date())
     }
+}
+
+pub(crate) fn matches_value(text: &str, range: &str, zone: &TimeZone) -> bool {
+    local_date(text, zone).is_some_and(|date| in_range(date, range))
 }
 
 fn in_range(date: Date, range: &str) -> bool {

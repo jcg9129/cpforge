@@ -93,9 +93,11 @@ pub fn read_document_kind(bytes: &[u8]) -> Result<crate::report::DocumentKind> {
         || (schema == Some(2)
             && matches!(
                 value["document"].as_str(),
-                Some("job_report" | "fetch" | "status" | "ls")
+                Some("job_report" | "fetch" | "status" | "ls" | "search")
             ));
-    let supported = supported || (matches!(schema, Some(3 | 4)) && value["document"] == "fetch");
+    let supported = supported
+        || (matches!(schema, Some(3 | 4)) && value["document"] == "fetch")
+        || (schema == Some(3) && matches!(value["document"].as_str(), Some("status" | "ls")));
     if !supported
         || !matches!(
             value.get("platform").and_then(serde_json::Value::as_str),
@@ -105,6 +107,7 @@ pub fn read_document_kind(bytes: &[u8]) -> Result<crate::report::DocumentKind> {
         return Err(Error("unsupported document envelope"));
     }
     validate_fetch_extensions(&value)?;
+    validate_query_extensions(&value)?;
     let kind = enumeration(member(&value, "document")?)?;
     if kind == crate::report::DocumentKind::JobReport {
         super::playback::envelope(&value)?;
@@ -771,6 +774,62 @@ pub(super) fn validate_comparator(v: &serde_json::Value) -> Result<()> {
     job::comparator(v)
 }
 
+/// Query documents retain the earlier schemas and validate the new typed slots.
+pub(crate) fn validate_query_extensions(value: &serde_json::Value) -> Result<()> {
+    let kind = value["document"].as_str().unwrap_or("");
+    let schema = value["schema"].as_u64();
+    if !(matches!(kind, "ls" | "status") && schema == Some(3)
+        || kind == "search" && schema == Some(2))
+    {
+        return Ok(());
+    }
+    let query = member(value, "query")?;
+    if !query.is_null() {
+        string(query)?;
+    }
+    for key in if kind == "search" {
+        &["hits"][..]
+    } else if kind == "ls" {
+        &["problems", "contests"][..]
+    } else {
+        &["problems"][..]
+    } {
+        for row in member(value, key)?
+            .as_array()
+            .ok_or(Error("expected result rows"))?
+        {
+            if let Some(score) = row.get("score") {
+                if score.as_i64().is_none_or(|score| score < 0) {
+                    return Err(Error("invalid query score"));
+                }
+            }
+            if let Some(fields) = row.get("date_only") {
+                let mut seen = BTreeSet::new();
+                for field in fields
+                    .as_array()
+                    .ok_or(Error("invalid date-only provenance"))?
+                {
+                    let field = string(field)?;
+                    if !matches!(
+                        field,
+                        "created_at" | "updated_at" | "solved_at" | "archived_at"
+                    ) || !seen.insert(field)
+                    {
+                        return Err(Error("invalid date-only provenance"));
+                    }
+                    if row[field]
+                        .as_str()
+                        .is_none_or(|text| !crate::organisation::timestamp_valid(text))
+                    {
+                        return Err(Error("invalid date-only value"));
+                    }
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
 /// Fetch schema 4 adds site I/O; schema 3 adds saved-page provenance.
 /// Schema 1 must omit them; unknown future tokens are never guessed by readers.
 pub(crate) fn validate_fetch_extensions(value: &serde_json::Value) -> Result<()> {
@@ -781,7 +840,10 @@ pub(crate) fn validate_fetch_extensions(value: &serde_json::Value) -> Result<()>
     let version = member(value, "schema")?
         .as_u64()
         .ok_or(Error("invalid schema"))?;
-    if !(matches!(version, 1 | 2) || (matches!(version, 3 | 4) && kind == "fetch")) {
+    if !(matches!(version, 1 | 2)
+        || (version == 3 && matches!(kind, "status" | "ls"))
+        || (matches!(version, 3 | 4) && kind == "fetch"))
+    {
         return Err(Error("unsupported schema"));
     }
     let problems = member(value, "problems")?
@@ -909,7 +971,7 @@ pub(crate) fn validate_fetch_extensions(value: &serde_json::Value) -> Result<()>
                     true,
                     &["fetched", "not_fetched", "unknown"],
                 )?;
-                if version == 2
+                if version >= 2
                     && (problem["origin"] == "snapshot"
                         || problem["problem"]
                             .as_str()
@@ -918,7 +980,7 @@ pub(crate) fn validate_fetch_extensions(value: &serde_json::Value) -> Result<()>
                 {
                     return Err(Error("local or snapshot fetch state"));
                 }
-                if version == 2
+                if version >= 2
                     && problem["origin"] == "active"
                     && problem["problem"]
                         .as_str()

@@ -45,6 +45,7 @@ mod organisation_dates;
 mod organisation_read;
 pub mod process;
 pub mod progress;
+pub mod query;
 pub mod report;
 mod search;
 pub mod selection;

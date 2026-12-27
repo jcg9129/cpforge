@@ -670,6 +670,63 @@ fn traverse(
             });
         }
     }
+    if args
+        .filters
+        .parsed_query
+        .as_ref()
+        .is_some_and(|query| query.uses_field("contest"))
+    {
+        let inventory = match budget.inventory(root, "contests")? {
+            Ok(value) => value,
+            Err(error) => return Ok(Err(error)),
+        };
+        for entry in &inventory.entries {
+            budget.stopped()?;
+            if let Err(finding) = inventory.validate(entry, "contests") {
+                publish(budget, None, vec![finding], false, None);
+                continue;
+            }
+            let directory = Path::new("contests").join(&entry.name);
+            let path = directory.join("contest.toml");
+            let document = match budget.file(root, &path, false)?.document(&path, true) {
+                Ok(document) => document,
+                Err(finding) => {
+                    publish(budget, None, vec![finding], false, None);
+                    continue;
+                }
+            };
+            if let Err(message) =
+                crate::selection::contest_binding_at(root, &root.join(&directory), &document)
+            {
+                publish(
+                    budget,
+                    None,
+                    vec![source(&path, "identity_mismatch", message)],
+                    false,
+                    None,
+                );
+                continue;
+            }
+            let name = document
+                .get("contest")
+                .and_then(|item| item.get("id"))
+                .and_then(toml_edit::Item::as_str)
+                .and_then(|id| crate::names::ContestIdentity::parse(id).ok())
+                .map_or_else(
+                    || {
+                        Path::new(&entry.name)
+                            .file_name()
+                            .expect("contest name")
+                            .to_string_lossy()
+                            .into_owned()
+                    },
+                    |id| id.directory().to_string(),
+                );
+            if !contests.iter().any(|contest| contest.name == name) {
+                contests.push(Contest { name, document });
+            }
+        }
+    }
     let terms = args
         .terms
         .iter()
@@ -734,7 +791,12 @@ fn traverse(
         } else {
             notes(budget.file(root, &path, true)?, &path, &mut findings)
         };
-        let hit = match_problem(&problem, notes.as_deref(), truncated, &terms);
+        let mut hit = match_problem(&problem, notes.as_deref(), truncated, &terms);
+        if let Some(hit) = &mut hit {
+            hit.score = args.filters.ranked().then(|| {
+                crate::query::problem_score(&args.filters, &problem, &contests, zone).unwrap_or(0)
+            });
+        }
         publish(budget, hit, findings, truncated, None);
     }
     Ok(Ok(()))

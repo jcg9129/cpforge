@@ -3204,3 +3204,155 @@ fn both_layouts_scan_tag_search_and_report_actual_finding_paths() {
         assert!(stdout.contains(&native), "{stdout}");
     }
 }
+
+#[test]
+fn query_filters_rank_and_combine_on_ls_status_and_search() {
+    let w = Workspace::new();
+    w.write(
+        "problems/p/problem.toml",
+        "schema=1\n[problem]\nid='local:p'\ntitle='deep'\ntags=['DP']\n",
+    );
+    w.write(
+        "problems/q/problem.toml",
+        "schema=1\n[problem]\nid='local:q'\ntitle='dp'\ntags=['DP','greedy']\nstatus='wa'\n",
+    );
+    w.write(
+        "contests/c/contest.toml",
+        "schema=1\n[[problem]]\nid='local:q'\n",
+    );
+    for command in ["ls", "status", "search"] {
+        let output = w.unchanged(&[command, "--query", "title:dp", "--json"], 0);
+        let value = document(&output);
+        let key = if command == "search" {
+            "hits"
+        } else {
+            "problems"
+        };
+        let rows = value[key].as_array().unwrap();
+        assert_eq!(value["schema"], if command == "search" { 2 } else { 3 });
+        assert_eq!(value["query"], "title:dp");
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[0]["problem"], "local:q");
+        assert_eq!(rows[1]["problem"], "local:p");
+        assert!(rows[0]["score"].as_i64().unwrap() > rows[1]["score"].as_i64().unwrap());
+        assert!(cpforge::report::wire::read::read_document_kind(&output.stdout).is_ok());
+        let output = w.unchanged(
+            &[
+                command,
+                "-q",
+                "(tag:dp | tag:graphs) -status:wa",
+                "--site",
+                "local",
+                "--json",
+            ],
+            0,
+        );
+        let value = document(&output);
+        let rows = value[key].as_array().unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0]["problem"], "local:p");
+        assert!(rows[0].get("score").is_none());
+        let value =
+            document(&w.unchanged(&[command, "--query", "contest:c status:wa", "--json"], 0));
+        assert_eq!(value[key][0]["problem"], "local:q");
+        let value = document(&w.unchanged(
+            &[command, "--query", "tag:dp", "--tag", "greedy", "--json"],
+            0,
+        ));
+        assert_eq!(value[key][0]["problem"], "local:q");
+    }
+    let value = document(&w.unchanged(
+        &[
+            "search",
+            "deep",
+            "--query",
+            "tag:dp",
+            "--no-notes",
+            "--no-archives",
+            "--json",
+        ],
+        0,
+    ));
+    assert_eq!(value["hits"].as_array().unwrap().len(), 1);
+    assert_eq!(value["hits"][0]["problem"], "local:p");
+    let value = document(&w.unchanged(&["search", "deep", "-q", "status:wa", "--json"], 0));
+    assert!(value["hits"].as_array().unwrap().is_empty());
+    for args in [
+        vec!["ls", "--json"],
+        vec!["status", "--all", "--json"],
+        vec!["search", "deep", "--json"],
+    ] {
+        let value = document(&w.unchanged(&args, 0));
+        assert!(value["query"].is_null());
+    }
+}
+
+#[test]
+fn query_errors_are_usage_errors_with_columns_in_text_and_json() {
+    let w = Workspace::new();
+    for command in ["ls", "status", "search"] {
+        for (query, expected) in [
+            ("tag:", "query:5: empty value"),
+            ("(sum", "query:1: unbalanced parenthesis"),
+            ("sum OR", "query:5: stray or trailing OR"),
+            ("site:local unknown:x", "query:12: unknown field"),
+            ("solved:2026-02-30", "query:8: invalid date range"),
+            ("status:5", "query:8: unknown status"),
+        ] {
+            for json in [false, true] {
+                let mut args = vec![command, "--query", query];
+                if json {
+                    args.push("--json");
+                }
+                let output = w.unchanged(&args, 2);
+                assert!(
+                    String::from_utf8_lossy(&output.stderr).contains(expected),
+                    "{args:?}: {output:?}"
+                );
+                if json {
+                    let value = document(&output);
+                    assert_eq!(value["document"], "error");
+                    assert_eq!(value["command"], command);
+                    assert_eq!(value["class"], "usage");
+                    assert_eq!(value["exit"], 2);
+                    assert!(
+                        value["error"]["message"]
+                            .as_str()
+                            .unwrap()
+                            .contains(expected)
+                    );
+                } else {
+                    assert!(output.stdout.is_empty());
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn query_date_fields_match_existing_flags_across_local_day_boundaries() {
+    let w = Workspace::new();
+    for &(rules, stored, day) in local_days::POSIX_CASES {
+        w.write("problems/p/problem.toml", format!("schema=1\n[problem]\nid='local:p'\nsolved_at='{stored}'\ncreated_at='{stored}'\nupdated_at='{stored}'\n"));
+        for command in ["ls", "status", "search"] {
+            let query = format!("solved:{day} created:{day} updated:{day}");
+            let output = w
+                .command(&[command, "--query", &query, "--json"])
+                .env("TZ", rules)
+                .output()
+                .unwrap();
+            assert!(output.status.success(), "{rules}: {stored}: {output:?}");
+            let value = document(&output);
+            let key = if command == "search" {
+                "hits"
+            } else {
+                "problems"
+            };
+            assert_eq!(
+                value[key].as_array().unwrap().len(),
+                1,
+                "{rules}: {stored}: {query}"
+            );
+        }
+    }
+}

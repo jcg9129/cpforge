@@ -68,6 +68,7 @@ pub struct State {
     pub problem: Option<String>,
     pub filter: String,
     pub filtering: bool,
+    accepted_filter: String,
     pub help: bool,
     pub live: Box<Live>,
     /// Freeze display-only live timing for guide captures in fixture builds.
@@ -130,6 +131,7 @@ impl State {
             problem: None,
             filter: String::new(),
             filtering: false,
+            accepted_filter: String::new(),
             help: false,
             live: Box::default(),
             #[cfg(any(test, feature = "http-test-hooks"))]
@@ -163,31 +165,52 @@ impl State {
             flows: Box::default(),
         }
     }
+    pub fn filter_error(&self) -> Option<crate::query::Error> {
+        crate::query::Query::problems(&self.filter).err()
+    }
+    fn accept_filter(&mut self) {
+        if self.filter_error().is_none() {
+            self.accepted_filter.clone_from(&self.filter);
+        }
+    }
     pub fn rows(&self) -> Vec<WorkspaceRow> {
-        let filter = self.filter.to_lowercase();
-        let mut contests: BTreeMap<String, Vec<usize>> = BTreeMap::new();
+        let query = crate::query::Query::problems(&self.filter).unwrap_or_else(|_| {
+            crate::query::Query::problems(&self.accepted_filter).expect("accepted query")
+        });
+        let zone = crate::organisation_dates::zone_for_dates(query.has_dates);
+        let mut contests: BTreeMap<String, Vec<(usize, i64)>> = BTreeMap::new();
         for (i, p) in self.problems.iter().enumerate() {
-            if !format!("{} {} {}", p.name, p.id, p.tags.join(" "))
-                .to_lowercase()
-                .contains(&filter)
-            {
-                continue;
-            }
+            let score = query.score(&p.query_item(), &zone);
             let names = if p.contests.is_empty() {
                 vec!["Local".into()]
             } else {
                 p.contests.clone()
             };
             for name in names {
-                contests.entry(name).or_default().push(i);
+                if let Some(score) = score.or_else(|| query.plain_score(&name)) {
+                    contests.entry(name).or_default().push((i, score));
+                }
             }
         }
+        let mut groups = contests.into_iter().collect::<Vec<_>>();
+        if query.has_words {
+            for (_, members) in &mut groups {
+                members.sort_by_key(|(_, score)| std::cmp::Reverse(*score));
+            }
+            groups.sort_by_key(|(_, members)| {
+                std::cmp::Reverse(members.iter().map(|(_, score)| *score).max().unwrap_or(0))
+            });
+        }
         let mut rows = Vec::new();
-        for (contest, problems) in contests {
+        for (contest, problems) in groups {
             let collapsed = self.collapsed.contains(&contest);
             rows.push(WorkspaceRow::Contest(contest));
             if !collapsed {
-                rows.extend(problems.into_iter().map(WorkspaceRow::Problem));
+                rows.extend(
+                    problems
+                        .into_iter()
+                        .map(|(index, _)| WorkspaceRow::Problem(index)),
+                );
             }
         }
         rows
@@ -747,6 +770,11 @@ pub(super) fn key_update(state: &mut State, key: KeyEvent) -> Vec<Effect> {
             }
             _ => return Vec::new(),
         }
+        state.accept_filter();
+        if state.filter_error().is_some() {
+            state.dirty = true;
+            return Vec::new();
+        }
         state.selected = state
             .rows()
             .iter()
@@ -923,6 +951,7 @@ pub(super) fn key_update(state: &mut State, key: KeyEvent) -> Vec<Effect> {
         KeyCode::Esc => {
             state.screen = Screen::Workspace;
             state.filter.clear();
+            state.accept_filter();
         }
         KeyCode::Down | KeyCode::Char('j') | KeyCode::Up | KeyCode::Char('k') => {
             let down = matches!(code, KeyCode::Down | KeyCode::Char('j'));
@@ -1424,6 +1453,44 @@ mod tests {
         assert!(effects.iter().any(|effect| matches!(
             effect, Effect::LoadReport { problem: id, job: Some(_) } if id == &problem
         )));
+    }
+
+    #[test]
+    fn workspace_query_filters_rank_contests_and_keep_previous_rows_on_error() {
+        let mut state = workspace();
+        state.problems.push(doc::Problem {
+            id: "local:other".into(),
+            name: "deep".into(),
+            title: Some("deep".into()),
+            site: "local".into(),
+            workflow: "solved".into(),
+            tags: vec!["graphs".into()],
+            contests: vec!["Other".into()],
+            ..doc::Problem::default()
+        });
+        key(&mut state, KeyCode::Char('/'));
+        for ch in "tag:dp -status:solved".chars() {
+            key(&mut state, KeyCode::Char(ch));
+        }
+        assert!(state.filter_error().is_none());
+        assert_eq!(state.rows().len(), 2);
+        assert_eq!(state.selected_problem().unwrap().id, "local:p");
+        let before = format!("{:?}", state.rows());
+        for ch in " |".chars() {
+            key(&mut state, KeyCode::Char(ch));
+        }
+        let failure = state.filter_error().unwrap();
+        assert_eq!(failure.column, 23);
+        assert_eq!(format!("{:?}", state.rows()), before);
+        key(&mut state, KeyCode::Esc);
+        assert_eq!(state.rows().len(), 4);
+        state.filter = "Other".into();
+        assert_eq!(state.rows().len(), 2);
+        assert!(matches!(&state.rows()[0], WorkspaceRow::Contest(name) if name == "Other"));
+        state.filter = "(tag:dp | tag:graphs) site:local".into();
+        assert_eq!(state.rows().len(), 4);
+        state.filter = "title:deep".into();
+        assert_eq!(state.rows().len(), 2);
     }
 
     #[test]

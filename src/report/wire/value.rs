@@ -64,6 +64,12 @@ pub(crate) fn n(value: u32) -> Value {
 pub(super) fn i(value: i32) -> Value {
     Number(i64::from(value))
 }
+pub(crate) fn with_score(mut row: Value, score: Option<i64>) -> Value {
+    if let (Value::Object(members), Some(score)) = (&mut row, score) {
+        members.push(("score", Value::Number(score)));
+    }
+    row
+}
 pub(crate) fn b(value: bool) -> Value {
     Bool(value)
 }
@@ -213,7 +219,9 @@ pub(crate) fn document(
             "schema",
             n(if name == "fetch" {
                 4
-            } else if matches!(name, "job_report" | "status" | "ls") {
+            } else if matches!(name, "status" | "ls") {
+                3
+            } else if name == "job_report" {
                 2
             } else {
                 1

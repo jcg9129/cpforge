@@ -20,7 +20,7 @@ struct Row {
     identity: String,
     title: String,
     status: String,
-    tags: Vec<String>,
+    item: crate::query::Item,
     activity: String,
     name: String,
 }
@@ -28,6 +28,7 @@ struct Row {
 struct Picker {
     rows: Vec<Row>,
     filter: String,
+    accepted_filter: String,
     selected: usize,
 }
 #[derive(Debug, PartialEq, Eq)]
@@ -39,6 +40,7 @@ enum Action {
 impl Picker {
     fn load(root: &Path) -> Result<Self, Error> {
         let (problems, _) = crate::organisation_read::problems(root)?;
+        let (contests, _) = crate::organisation_read::contests(root)?;
         let mut rows = Vec::new();
         for problem in problems {
             let identity = &problem.selected.identity;
@@ -47,8 +49,8 @@ impl Picker {
                 .and_then(|f| f.get("title"))
                 .and_then(toml_edit::Item::as_str)
                 .unwrap_or("");
-            let tags =
-                crate::organisation::tags(fields.and_then(|f| f.get("tags"))).unwrap_or_default();
+            let mut item = crate::query::problem_item(&problem, &contests);
+            item.set("archived", std::iter::empty::<String>());
             let fact = storage::facts::fact_path(
                 identity.name(),
                 &Identifier::new(storage::facts::SOLUTION_TARGET).expect("target"),
@@ -68,7 +70,7 @@ impl Picker {
             rows.push(Row {
                 identity: identity.to_string(),
                 title: title.into(),
-                tags,
+                item,
                 status: problem.status().unwrap_or("unknown").into(),
                 activity,
                 name: identity.name().to_string(),
@@ -85,18 +87,19 @@ impl Picker {
         })
     }
     fn visible(&self) -> Vec<&Row> {
-        let filter = self.filter.to_lowercase();
-        self.rows
+        let query = crate::query::Query::problems(&self.filter).unwrap_or_else(|_| {
+            crate::query::Query::problems(&self.accepted_filter).expect("accepted query")
+        });
+        let zone = crate::organisation_dates::zone_for_dates(query.has_dates);
+        let mut rows = self
+            .rows
             .iter()
-            .filter(|row| {
-                row.identity.to_lowercase().contains(&filter)
-                    || row.title.to_lowercase().contains(&filter)
-                    || row
-                        .tags
-                        .iter()
-                        .any(|tag| tag.to_lowercase().contains(&filter))
-            })
-            .collect()
+            .filter_map(|row| query.score(&row.item, &zone).map(|score| (row, score)))
+            .collect::<Vec<_>>();
+        if query.has_words {
+            rows.sort_by_key(|(_, score)| std::cmp::Reverse(*score));
+        }
+        rows.into_iter().map(|(row, _)| row).collect()
     }
     fn key(&mut self, key: KeyEvent) -> Action {
         if key.kind == KeyEventKind::Release {
@@ -130,6 +133,9 @@ impl Picker {
             }
             _ => {}
         }
+        if crate::query::Query::problems(&self.filter).is_ok() {
+            self.accepted_filter.clone_from(&self.filter);
+        }
         Action::Continue
     }
     fn draw(&self, frame: &mut Frame<'_>) {
@@ -141,7 +147,11 @@ impl Picker {
         ])
         .split(frame.area());
         frame.render_widget(
-            Paragraph::new(format!("Filter: {}", clean(&self.filter))).block(
+            Paragraph::new(match crate::query::Query::problems(&self.filter) {
+                Ok(_) => format!("Filter: {}", clean(&self.filter)),
+                Err(error) => format!("Filter: {}  {error}", clean(&self.filter)),
+            })
+            .block(
                 Block::default()
                     .title("Select problem")
                     .borders(Borders::ALL)
@@ -174,8 +184,10 @@ impl Picker {
             &mut state,
         );
         frame.render_widget(
-            Paragraph::new("Type to filter · Up/Down move · Enter select · Esc/q cancel")
-                .style(theme.dim()),
+            Paragraph::new(
+                "Type query (tag:dp, OR, -word) · Up/Down move · Enter select · Esc/q cancel",
+            )
+            .style(theme.dim()),
             areas[2],
         );
     }
@@ -243,7 +255,13 @@ mod tests {
                     identity: "local:sum".into(),
                     title: "Sum".into(),
                     status: "new".into(),
-                    tags: vec!["math".into()],
+                    item: {
+                        let mut item = crate::query::Item::new("local:sum Sum math");
+                        item.title("Sum");
+                        item.set("tag", ["math".into()]);
+                        item.set("status", ["new".into()]);
+                        item
+                    },
                     activity: String::new(),
                     name: "sum".into(),
                 },
@@ -251,7 +269,13 @@ mod tests {
                     identity: "cses:1068".into(),
                     title: "Weird Algorithm".into(),
                     status: "solved".into(),
-                    tags: vec!["intro".into()],
+                    item: {
+                        let mut item = crate::query::Item::new("cses:1068 Weird Algorithm intro");
+                        item.title("Weird Algorithm");
+                        item.set("tag", ["intro".into()]);
+                        item.set("status", ["solved".into()]);
+                        item
+                    },
                     activity: String::new(),
                     name: "1068".into(),
                 },
@@ -339,6 +363,29 @@ mod tests {
                 .collect::<Vec<_>>(),
             ["local:c", "local:b", "local:a", "local:d"]
         );
+    }
+
+    #[test]
+    fn query_fields_ranking_and_invalid_input_preserve_previous_results() {
+        let mut picker = picker();
+        picker.rows[0].item = crate::query::Item::new("deep");
+        picker.rows[1].item = crate::query::Item::new("dp");
+        for ch in "dp".chars() {
+            picker.key(key(KeyCode::Char(ch)));
+        }
+        let visible = picker.visible();
+        assert_eq!(visible.len(), 2);
+        assert_eq!(visible[0].identity, "cses:1068");
+        for ch in " |".chars() {
+            picker.key(key(KeyCode::Char(ch)));
+        }
+        assert_eq!(picker.visible()[0].identity, "cses:1068");
+        let mut field_picker = self::picker();
+        for ch in "tag:intro -status:new".chars() {
+            field_picker.key(key(KeyCode::Char(ch)));
+        }
+        assert_eq!(field_picker.visible().len(), 1);
+        assert_eq!(field_picker.visible()[0].identity, "cses:1068");
     }
 
     #[test]

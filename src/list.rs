@@ -71,11 +71,13 @@ fn deliver(args: ListArgs) -> Result<ExitCode, Error> {
 }
 
 fn inspect(args: &ListArgs) -> Result<(Vec<u8>, String), Error> {
-    let zone = crate::organisation_dates::zone(&args.filters);
+    let mut filters = args.filters.clone();
+    filters.prepare()?;
+    let zone = crate::organisation_dates::zone(&filters);
     let root = crate::workspace_commands::root()?;
     let (problems, mut problem_invalid) = read::problems(&root)?;
     let (mut contests, mut contest_invalid) = read::contests(&root)?;
-    read::validate_contests(&args.filters, &contests, &contest_invalid)?;
+    read::validate_contests(&filters, &contests, &contest_invalid)?;
     let mut findings = Vec::new();
     for problem in &problems {
         if !args.contests {
@@ -115,14 +117,45 @@ fn inspect(args: &ListArgs) -> Result<(Vec<u8>, String), Error> {
             ));
         }
     }
-    let selected = if args.contests {
-        contests.retain(|contest| read::matches_contest(&args.filters, contest));
+    let mut selected = if args.contests {
+        contests.retain(|contest| read::matches_contest(&filters, contest));
         Vec::new()
     } else {
         problems
             .iter()
-            .filter(|problem| read::matches(&args.filters, problem, &contests, &zone))
+            .filter(|problem| read::matches(&filters, problem, &contests, &zone))
             .collect::<Vec<_>>()
+    };
+    if args.contests {
+        contests.retain(|contest| contest_score(&filters, contest, &problems, &zone).is_some());
+        if filters.ranked() {
+            contests.sort_by_cached_key(|contest| {
+                std::cmp::Reverse(contest_score(&filters, contest, &problems, &zone).unwrap_or(0))
+            });
+        }
+    } else if filters.ranked() {
+        selected.sort_by_cached_key(|problem| {
+            std::cmp::Reverse(
+                crate::query::problem_score(&filters, problem, &contests, &zone).unwrap_or(0),
+            )
+        });
+    }
+    let scores = if filters.ranked() {
+        if args.contests {
+            contests
+                .iter()
+                .map(|contest| contest_score(&filters, contest, &problems, &zone).unwrap_or(0))
+                .collect::<Vec<_>>()
+        } else {
+            selected
+                .iter()
+                .map(|problem| {
+                    crate::query::problem_score(&filters, problem, &contests, &zone).unwrap_or(0)
+                })
+                .collect()
+        }
+    } else {
+        Vec::new()
     };
     // Invalid source entries are never filtered out. Problem failures only
     // affect derived counts in contest mode, where they are unresolved.
@@ -139,6 +172,10 @@ fn inspect(args: &ListArgs) -> Result<(Vec<u8>, String), Error> {
         &contests,
         &problems,
         &invalid,
+        wire::QueryOutput {
+            text: filters.query.as_deref(),
+            scores: &scores,
+        },
     )
     .map_err(|error| Error::Internal(error.to_string()))?;
     let mut output = String::new();
@@ -234,4 +271,52 @@ fn problem_row_with_fetch(
         read::timestamp(fields, "archived_at").unwrap_or_default()
     );
     output
+}
+
+fn contest_score(
+    filters: &crate::cli::Filters,
+    contest: &read::Contest,
+    problems: &[read::Problem],
+    zone: &jiff::tz::TimeZone,
+) -> Option<i64> {
+    let Some(query) = &filters.parsed_query else {
+        return Some(0);
+    };
+    let mut item = crate::query::Item::new(&contest.name);
+    item.set("name", [contest.name.clone()]);
+    item.set(
+        "tag",
+        organisation::tags(contest.document.get("tags")).unwrap_or_default(),
+    );
+    item.set(
+        "site",
+        [contest
+            .identity()
+            .unwrap_or("local:")
+            .split(':')
+            .next()
+            .unwrap_or("local")
+            .to_owned()],
+    );
+    query
+        .score(&item, zone)
+        .into_iter()
+        .chain(
+            problems
+                .iter()
+                .filter(|problem| {
+                    contest
+                        .members()
+                        .contains(&problem.selected.identity.to_string().as_str())
+                })
+                .filter_map(|problem| {
+                    crate::query::problem_score(
+                        filters,
+                        problem,
+                        std::slice::from_ref(contest),
+                        zone,
+                    )
+                }),
+        )
+        .max()
 }

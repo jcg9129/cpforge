@@ -467,6 +467,13 @@ pub struct TagArgs {
 // Shared problem filters. Empty filters preserve the existing status path.
 #[derive(Clone, Debug, Default, Args)]
 pub struct Filters {
+    /// Filter with words, fields, negation, parentheses and OR
+    #[arg(short = 'q', long, value_name = "QUERY", allow_hyphen_values = true)]
+    pub query: Option<String>,
+    #[arg(skip)]
+    pub(crate) parsed_query: Option<crate::query::Query>,
+    #[arg(skip)]
+    pub(crate) query_archived: bool,
     /// Keep any of these workflow statuses (repeatable)
     #[arg(long, value_parser = status_name)]
     pub status: Vec<String>,
@@ -493,15 +500,33 @@ pub struct Filters {
     pub archived_in: Option<String>,
 }
 impl Filters {
+    pub(crate) fn prepare(&mut self) -> Result<(), crate::error::Error> {
+        self.parsed_query = self
+            .query
+            .as_deref()
+            .map(crate::query::Query::problems)
+            .transpose()?;
+        Ok(())
+    }
+    pub(crate) fn ranked(&self) -> bool {
+        self.parsed_query
+            .as_ref()
+            .is_some_and(|query| query.has_words)
+    }
+
     pub fn has_dates(&self) -> bool {
-        self.created.is_some()
+        self.parsed_query
+            .as_ref()
+            .is_some_and(|query| query.has_dates)
+            || self.created.is_some()
             || self.updated.is_some()
             || self.solved.is_some()
             || self.archived_in.is_some()
     }
 
     pub fn is_empty(&self) -> bool {
-        self.status.is_empty()
+        self.query.is_none()
+            && self.status.is_empty()
             && self.tag.is_empty()
             && self.site.is_empty()
             && self.contest.is_empty()
@@ -532,8 +557,8 @@ pub struct ListArgs {
 
 #[derive(Debug, Args)]
 pub struct SearchArgs {
-    /// Terms that must all match metadata or notes (1 to 16)
-    #[arg(required = true, num_args = 1..=16, value_parser = nonempty_term, value_name = "TERM")]
+    /// Terms that must all match metadata or notes (1 to 16; optional with --query)
+    #[arg(required_unless_present = "query", num_args = 1..=16, value_parser = nonempty_term, value_name = "TERM")]
     pub terms: Vec<String>,
     #[command(flatten)]
     pub filters: Filters,
@@ -890,7 +915,7 @@ fn fetch_selection(reference: &str) -> (bool, bool) {
         _ => (false, false),
     }
 }
-fn date_range(value: &str) -> Result<String, String> {
+pub(crate) fn date_range(value: &str) -> Result<String, String> {
     fn day(s: &str) -> bool {
         let b = s.as_bytes();
         if b.len() != 10
@@ -1384,5 +1409,27 @@ mod tests {
             let cli = Cli::try_parse_from(args).unwrap();
             assert!(matches!(cli.command, Some(Command::Ui { ascii }) if ascii == expected));
         }
+    }
+    #[test]
+    fn shared_query_flags_accept_expressions_and_query_only_search() {
+        for command in ["ls", "status", "search"] {
+            for flag in ["-q", "--query"] {
+                let cli =
+                    Cli::try_parse_from(["cpf", command, flag, "-tag:dp status:new", "--json"])
+                        .unwrap();
+                let filters = match cli.command.unwrap() {
+                    Command::Ls(args) => args.filters,
+                    Command::Status { filters, .. } => filters,
+                    Command::Search(args) => {
+                        assert!(args.terms.is_empty());
+                        args.filters
+                    }
+                    _ => unreachable!(),
+                };
+                assert_eq!(filters.query.as_deref(), Some("-tag:dp status:new"));
+                assert!(!filters.is_empty());
+            }
+        }
+        assert!(Cli::try_parse_from(["cpf", "search"]).is_err());
     }
 }

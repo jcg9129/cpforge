@@ -88,7 +88,7 @@ fn inspect(
         Err(error) => return Err(error),
     };
     if json {
-        let bytes = wire::encode_status(transport::platform(), &statuses)
+        let bytes = wire::encode_status(transport::platform(), &statuses, filters.query.as_deref())
             .map_err(|e| Error::Internal(e.to_string()))?;
         delivery.document(&bytes)?;
     } else {
@@ -115,6 +115,9 @@ fn statuses(
     config_path: Option<PathBuf>,
     filters: &crate::cli::Filters,
 ) -> Result<Vec<ProblemStatus>, Error> {
+    let mut prepared = filters.clone();
+    prepared.prepare()?;
+    let filters = &prepared;
     let zone = crate::organisation_dates::zone(filters);
     let cwd = std::env::current_dir().map_err(|e| Error::Workspace(e.to_string()))?;
     let root = crate::workspace_commands::root()?;
@@ -125,9 +128,14 @@ fn statuses(
             .map(|problem| problem_status(&root, &cwd, problem, config_path.clone(), None))
             .collect();
     }
-    // Contests are read only for `--contest`, the one filter that needs them;
+    // Membership filters (the flag or query field) are the only reason to read contests;
     // a contest that cannot be used is then reported, never skipped silently.
-    let contests = if filters.contest.is_empty() {
+    let contests = if filters.contest.is_empty()
+        && !filters
+            .parsed_query
+            .as_ref()
+            .is_some_and(|q| q.uses_field("contest"))
+    {
         Vec::new()
     } else {
         let (contests, invalid) = crate::organisation_read::contests(&root)?;
@@ -149,7 +157,7 @@ fn statuses(
             Ok(crate::organisation_read::Problem { selected, document })
         })
         .collect::<Result<Vec<_>, Error>>()?;
-    candidates
+    let mut matched = candidates
         .iter()
         .filter(|candidate| {
             let matched = crate::organisation_read::matches(filters, candidate, &contests, &zone);
@@ -165,14 +173,28 @@ fn statuses(
             }
             matched
         })
+        .collect::<Vec<_>>();
+    if filters.ranked() {
+        matched.sort_by_cached_key(|candidate| {
+            std::cmp::Reverse(
+                crate::query::problem_score(filters, candidate, &contests, &zone).unwrap_or(0),
+            )
+        });
+    }
+    matched
+        .into_iter()
         .map(|candidate| {
-            problem_status(
+            let mut status = problem_status(
                 &root,
                 &cwd,
                 &candidate.selected,
                 config_path.clone(),
                 Some(&candidate.document),
-            )
+            )?;
+            status.score = filters.ranked().then(|| {
+                crate::query::problem_score(filters, candidate, &contests, &zone).unwrap_or(0)
+            });
+            Ok(status)
         })
         .collect()
 }
@@ -311,6 +333,7 @@ fn problem_status(
         .and_then(Item::as_str)
         .map(str::to_owned);
     let mut result = ProblemStatus {
+        score: None,
         problem: problem.identity.to_string(),
         tags,
         user_status,
@@ -832,6 +855,7 @@ mod tests {
         ] {
             for judge in ["none", "unchanged", "changed", "unknown"] {
                 let status = ProblemStatus {
+                    score: None,
                     problem: "local:A".into(),
                     tags: vec![],
                     user_status: None,

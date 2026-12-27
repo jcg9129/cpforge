@@ -42,7 +42,7 @@ pub fn entries(screen: Screen) -> Vec<Entry> {
             ("Enter / l / Right", "open", "Open problem / fold contest"),
             ("h / Left / Space", "fold", "Fold contest"),
             ("t", "test", "Run tests"),
-            ("/", "filter", "Filter names and tags"),
+            ("/", "filter (query)", "Words, tag:dp, -status:solved, OR"),
             ("e", "edit", "Edit solution"),
             ("r", "refresh", "Refresh workspace"),
         ],

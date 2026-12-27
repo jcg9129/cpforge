@@ -1,4 +1,4 @@
-//! Schema-2 active problem and contest listings.
+//! Schema-3 active problem and contest listings.
 use super::native::{native_bytes, ns};
 use super::value::*;
 use crate::organisation::{self, Finding};
@@ -86,6 +86,22 @@ fn problem(value: &Problem, contests: &[Contest], active: bool) -> Value {
             opt(read::timestamp(fields, "archived_at"), s),
         ),
         (
+            "date_only",
+            array(
+                ["created_at", "updated_at", "solved_at", "archived_at"]
+                    .into_iter()
+                    .filter(|name| {
+                        fields
+                            .and_then(|fields| fields.get(name))
+                            .and_then(toml_edit::Item::as_str)
+                            .is_some_and(|text| {
+                                text.len() == 10 && organisation::timestamp_valid(text)
+                            })
+                    }),
+                s,
+            ),
+        ),
+        (
             "contests",
             array(
                 contests
@@ -128,6 +144,12 @@ fn contest(value: &Contest, problems: &[Problem]) -> Value {
     ])
 }
 
+#[derive(Debug, Default)]
+pub(crate) struct QueryOutput<'a> {
+    pub text: Option<&'a str>,
+    pub scores: &'a [i64],
+}
+
 pub(crate) fn encode_ls(
     platform: &str,
     contest_mode: bool,
@@ -135,24 +157,37 @@ pub(crate) fn encode_ls(
     contests: &[Contest],
     all_problems: &[Problem],
     invalid: &[Source],
+    query: QueryOutput<'_>,
 ) -> Result<Vec<u8>> {
     Ok(encode(&document(
         "ls",
         platform,
         vec![
+            ("query", opt(query.text, s)),
             (
                 "kind",
                 s(if contest_mode { "contests" } else { "problems" }),
             ),
             (
                 "problems",
-                array(problems, |value| problem(value, contests, true)),
+                array(problems.iter().enumerate(), |(index, value)| {
+                    with_score(
+                        problem(value, contests, true),
+                        query.scores.get(index).copied(),
+                    )
+                }),
             ),
             (
                 "contests",
-                array(contests.iter().filter(|_| contest_mode), |value| {
-                    contest(value, all_problems)
-                }),
+                array(
+                    contests.iter().filter(|_| contest_mode).enumerate(),
+                    |(index, value)| {
+                        with_score(
+                            contest(value, all_problems),
+                            query.scores.get(index).copied(),
+                        )
+                    },
+                ),
             ),
             ("invalid", array(invalid, source)),
         ],
@@ -176,6 +211,7 @@ pub(crate) fn encode_archived_ls(
     platform: &str,
     contests: bool,
     results: &crate::search::Results,
+    query: Option<&str>,
 ) -> Vec<u8> {
     let rows = || {
         array(&results.snapshots, |summary| {
@@ -216,12 +252,13 @@ pub(crate) fn encode_archived_ls(
                     }
                 }
             }
-            row
+            with_score(row, summary.score)
         })
     };
     encode(&obj([
-        ("schema", n(2)),
+        ("schema", n(3)),
         ("document", s("ls")),
+        ("query", opt(query, s)),
         ("platform", s(platform)),
         (
             "kind",
@@ -274,7 +311,16 @@ mod tests {
             document: "schema=1\n[[problem]]\nid='cses:1'\n".parse().unwrap(),
         };
         assert_eq!(
-            encode_ls("unix", false, &[&problem], &[contest], &[], &[]).unwrap(),
+            encode_ls(
+                "unix",
+                false,
+                &[&problem],
+                &[contest],
+                &[],
+                &[],
+                QueryOutput::default()
+            )
+            .unwrap(),
             include_bytes!("fixtures/ls_placeholder.json")
         );
     }
@@ -296,7 +342,16 @@ mod tests {
             document: "schema = 1\ntags = ['rated']\n[[problem]]\nid = 'local:p'\n[[problem]]\nid = 'local:missing'\n".parse().unwrap(),
         };
         assert_eq!(
-            encode_ls("unix", false, &[&problem], &[contest], &[], &[]).unwrap(),
+            encode_ls(
+                "unix",
+                false,
+                &[&problem],
+                &[contest],
+                &[],
+                &[],
+                QueryOutput::default()
+            )
+            .unwrap(),
             include_bytes!("fixtures/ls.json")
         );
         let contest = Contest {
@@ -304,7 +359,16 @@ mod tests {
             document: "schema = 1\ntags = ['rated']\n[[problem]]\nid = 'local:p'\n[[problem]]\nid = 'local:missing'\n".parse().unwrap(),
         };
         assert_eq!(
-            encode_ls("unix", true, &[], &[contest], &[problem], &[]).unwrap(),
+            encode_ls(
+                "unix",
+                true,
+                &[],
+                &[contest],
+                &[problem],
+                &[],
+                QueryOutput::default()
+            )
+            .unwrap(),
             include_bytes!("fixtures/ls_contests.json")
         );
         let invalid = Problem {
@@ -335,7 +399,16 @@ mod tests {
             },
         ];
         assert_eq!(
-            encode_ls("unix", false, &[&invalid], &[], &[], &sources).unwrap(),
+            encode_ls(
+                "unix",
+                false,
+                &[&invalid],
+                &[],
+                &[],
+                &sources,
+                QueryOutput::default()
+            )
+            .unwrap(),
             include_bytes!("fixtures/ls_invalid_fields.json")
         );
     }
@@ -350,6 +423,7 @@ mod tests {
         .unwrap();
         let mut results = crate::search::Results::default();
         results.snapshots.push(Summary {
+            score: None,
             snapshot: Snapshot {
                 id: sid.into(),
                 kind: "problem",
@@ -360,7 +434,7 @@ mod tests {
             value,
         });
         assert_eq!(
-            encode_archived_ls("unix", false, &results),
+            encode_archived_ls("unix", false, &results, None),
             include_bytes!("fixtures/ls_archived.json")
         );
         let summary = &mut results.snapshots[0];
@@ -378,7 +452,7 @@ mod tests {
         summary.value["tags"] = serde_json::json!(["rated"]);
         summary.value["members"] = 2.into();
         assert_eq!(
-            encode_archived_ls("unix", true, &results),
+            encode_archived_ls("unix", true, &results, None),
             include_bytes!("fixtures/ls_archived_contests.json")
         );
     }

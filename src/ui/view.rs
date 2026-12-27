@@ -165,7 +165,11 @@ fn header(state: &State, frame: &mut Frame<'_>, area: Rect, theme: Theme) {
     } else if state.screen == Screen::Problem && state.history.shown.is_some() {
         ("historical job | read-only".into(), theme.warning())
     } else if state.filtering || !state.filter.is_empty() {
-        (format!("/ {}", doc::clean(&state.filter)), theme.accent())
+        let line = match state.filter_error() {
+            Some(error) => format!("/ {}  {error}", doc::clean(&state.filter)),
+            None => format!("/ {}", doc::clean(&state.filter)),
+        };
+        (line, theme.accent())
     } else if state.active {
         ("running".into(), theme.running())
     } else if problem.is_some_and(|p| p.edited()) {
