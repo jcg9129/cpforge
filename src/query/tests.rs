@@ -1,7 +1,7 @@
 use super::*;
 use jiff::tz::TimeZone;
-#[path = "../../tests/support/local_days.rs"]
-mod local_days;
+// The shared date cases are loaded once, by the organisation date tests.
+use crate::organisation_dates::tests::cases as local_days;
 
 fn sample() -> Item {
     let mut item = Item::new("abc400_a Two Sum DP greedy");

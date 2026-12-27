@@ -1,7 +1,7 @@
 use super::*;
 
 #[path = "../tests/support/local_days.rs"]
-mod cases;
+pub(crate) mod cases;
 
 fn check(zone: &TimeZone, stored: &str, range: &str, expected: bool) {
     let document: toml_edit::DocumentMut = format!("[problem]\nsolved_at = '{stored}'\n")

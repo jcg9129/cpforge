@@ -127,4 +127,4 @@ pub(crate) fn matches(filters: &Filters, fields: Option<&Item>, zone: &TimeZone)
 
 #[cfg(test)]
 #[path = "organisation_dates_tests.rs"]
-mod tests;
+pub(crate) mod tests;
