@@ -42,7 +42,7 @@ pub enum Command {
     #[cfg(feature = "ui")]
     Ui {
         /// Open this problem's work tab
-        #[arg(value_name = "REF", conflicts_with = "problem")]
+        #[arg(value_name = "REF")]
         reference: Option<String>,
         /// Use plain ASCII terminal symbols
         #[arg(long)]
@@ -1085,6 +1085,10 @@ impl Cli {
             }) if self.problem.is_some() => {
                 Some("an edit operand cannot be combined with --problem")
             }
+            #[cfg(feature = "ui")]
+            Some(Command::Ui {
+                reference: Some(_), ..
+            }) if self.problem.is_some() => Some("a ui operand cannot be combined with --problem"),
             Some(
                 Command::Notes {
                     reference: Some(reference),
@@ -1509,7 +1513,9 @@ mod tests {
         assert!(
             matches!(cli.command, Some(Command::Ui { reference: Some(reference), ascii: true }) if reference == "local:p")
         );
-        assert!(Cli::try_parse_from(["cpf", "--problem", "a", "ui", "b"]).is_err());
+        // The global selector is checked with the other cross-command surfaces.
+        let both = Cli::try_parse_from(["cpf", "--problem", "a", "ui", "b"]).unwrap();
+        assert!(both.validate_surfaces().is_err());
     }
     #[test]
     fn shared_query_flags_accept_expressions_and_query_only_search() {
