@@ -55,7 +55,7 @@ Bindings belong in your user file, including an explicit `--config` replacement.
 A workspace `cpforge.toml` cannot set `ui`. A command binding such as
 `"ctrl-x" = { command = "my-check" }` runs your resolved `[commands.my-check]`
 entry for the selected problem through the command palette. See the
-[full action reference](../../docs/commands.md#configurable-ui-keys) for action
+[full action reference](https://github.com/jcg9129/cpforge/blob/main/docs/commands.md#configurable-ui-keys) for action
 parameters, convenience names and platform overlays.
 
 ## Inspect a test
