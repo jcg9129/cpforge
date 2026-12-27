@@ -670,7 +670,7 @@ The table is checked against the Rust catalogue by unit tests and
 | `open` | — | `"open"` | Open problem / fold contest |
 | `fold` | — | `"fold"` | Fold contest |
 | `run_tests` | failed: bool | `{ action = "run_tests", failed = false }` | Run tests |
-| `filter` | — | `"filter"` | Words, tag:dp, -status:solved, OR |
+| `filter` | — | `"filter"` | Filter (query: words, tag:dp, -status:solved, OR) |
 | `edit` | — | `"edit"` | Edit solution |
 | `refresh` | — | `"refresh"` | Refresh workspace |
 | `stage_submit` | — | `"stage_submit"` | Prepare and test stage submission |
@@ -715,7 +715,7 @@ The table is checked against the Rust catalogue by unit tests and
 | `next_marker` | — (alias) | `{ action = "marker", previous = false }` | Next / previous gap or marker |
 | `prev_field` | — (alias) | `{ action = "field", previous = true }` | Choose form field |
 | `next_field` | — (alias) | `{ action = "field", previous = false }` | Choose form field |
-| `run_failed_tests` | — (alias) | `{ action = "run_tests", failed = true }` | Run tests |
+| `run_failed_tests` | — (alias) | `{ action = "run_tests", failed = true }` | Run failed tests |
 | `recall_previous` | — (alias) | `{ action = "recall", previous = true }` | Recall command history |
 | `recall_next` | — (alias) | `{ action = "recall", previous = false }` | Recall command history |
 <!-- ui-actions:end -->

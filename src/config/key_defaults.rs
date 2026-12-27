@@ -228,7 +228,7 @@ const DEFAULTS: &[Row] = &[
         suffix: "",
         compact: false,
         label: "filter (query)",
-        description: Some("Words, tag:dp, -status:solved, OR"),
+        description: Some("Filter (query: words, tag:dp, -status:solved, OR)"),
         bindings: &[("/", Action::Filter)],
     },
     Row {

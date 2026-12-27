@@ -226,7 +226,7 @@ fn run_command(
                             .map_err(|error| Error::Internal(error.to_string()))?;
                     delivery.document(&bytes)?;
                 } else {
-                    print_human(&keys_text(&loaded))?;
+                    print_human(&keys_text(&loaded, false))?;
                 }
                 return Ok(status);
             }
@@ -247,7 +247,7 @@ fn run_command(
         }
         ConfigCommand::Check { tools } => {
             if !invalid {
-                print_human(&keys_text(&loaded))?;
+                print_human(&keys_text(&loaded, true))?;
             }
             if tools && !invalid {
                 print_human(&tool_lines(&loaded, &request, selected.as_ref()))?;
@@ -1614,13 +1614,22 @@ fn probe_text(probe: &Result<(), String>) -> &str {
     }
 }
 
-fn keys_text(loaded: &LoadedConfig) -> String {
+fn keys_text(loaded: &LoadedConfig, user_only: bool) -> String {
     let (user, _) = config::keys::effective(loaded.merged());
     let mut output = String::new();
     if let Some(leader) = &user.leader {
         let _ = writeln!(output, "ui.keys.leader = {leader:?} # user");
     }
     for (scope, bindings) in config::keys::inspection(&user) {
+        // `config check` lists only the user's own bindings; `config show
+        // ui.keys` lists the effective map including defaults.
+        let bindings: Vec<_> = bindings
+            .into_iter()
+            .filter(|binding| !user_only || binding.origin.is_some())
+            .collect();
+        if bindings.is_empty() {
+            continue;
+        }
         let _ = writeln!(output, "\n[ui.keys.{scope}]");
         for binding in bindings {
             let key = toml_edit::Key::new(binding.keys.join(" ")).to_string();

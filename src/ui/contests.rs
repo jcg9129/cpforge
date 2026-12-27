@@ -148,7 +148,33 @@ impl Picker {
                     )
                 )
             })
-            .map(|binding| format!("{} {}", binding.text(), binding.target.label()))
+            .fold(
+                Vec::<(String, Vec<String>)>::new(),
+                |mut groups, binding| {
+                    // Short words for the footer; several keys for one action share
+                    // one entry (`r / ctrl-r refresh`).
+                    let label = match &binding.target {
+                        crate::config::keys::Target::Action(action) => match action {
+                            super::actions::Action::Open => "open",
+                            super::actions::Action::Back => "back",
+                            super::actions::Action::ToggleValue => "toggle",
+                            super::actions::Action::SelectAll => "select all",
+                            super::actions::Action::SelectNone => "select none",
+                            super::actions::Action::Refresh => "refresh",
+                            _ => "",
+                        },
+                        _ => "",
+                    }
+                    .to_owned();
+                    match groups.iter_mut().find(|(known, _)| *known == label) {
+                        Some((_, keys)) => keys.push(binding.text()),
+                        None => groups.push((label, vec![binding.text()])),
+                    }
+                    groups
+                },
+            )
+            .into_iter()
+            .map(|(label, keys)| format!("{} {label}", keys.join(" / ")))
             .collect::<Vec<_>>()
             .join(" · ");
         let mut footer = self.bindings.hint().unwrap_or_else(|| {
