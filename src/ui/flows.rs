@@ -1,4 +1,5 @@
 //! Guided workflows, admission and asynchronous work. No engine calls or spawns.
+use super::actions::{Action, Context, KeyMap};
 use std::{io::Read, sync::atomic::AtomicBool};
 
 use clap::Parser;
@@ -256,8 +257,65 @@ pub fn text_focused(state: &State) -> bool {
             .is_some_and(|form| !form.reviewing)
             || confirmation_shown(state))
 }
+/// Preserve text-editor precedence, including confirmation phrases.
 pub fn key(state: &mut State, key: KeyEvent) -> Option<Vec<Effect>> {
-    if state.flows.stage && state.screen == Screen::Live && key.code == KeyCode::Esc {
+    if state.screen != Screen::Guided {
+        return None;
+    }
+    if KeyMap::defaults().resolve(state.screen, key.into()) == Some(Action::Interrupt) {
+        return None;
+    }
+    if text_focused(state) {
+        if key.code == KeyCode::Esc {
+            return Some(super::state::apply(state, Action::Back));
+        }
+        if key.code == KeyCode::Enter {
+            return Some(super::state::apply(state, Action::Accept));
+        }
+    }
+    state.dirty = true;
+    if let Some(form) = &mut state.flows.form {
+        if !form.reviewing && matches!(key.code, KeyCode::Char(_) | KeyCode::Backspace) {
+            form.input(key);
+            return Some(Vec::new());
+        }
+        let context = if form.reviewing {
+            Context::FormReview
+        } else {
+            Context::Form
+        };
+        let action = KeyMap::defaults().resolve_context(context, key.into());
+        if action.is_none() && !form.reviewing {
+            form.validate_focused();
+        }
+        return Some(action.map_or_else(Vec::new, |action| super::state::apply(state, action)));
+    }
+    let confirming = confirmation_shown(state);
+    if let Some(confirm) = state.flows.archive.as_mut().filter(|_| confirming) {
+        match key.code {
+            KeyCode::Char(c)
+                if !key.modifiers.contains(KeyModifiers::CONTROL) && confirm.typed.len() < 64 =>
+            {
+                confirm.typed.push(c);
+                return Some(Vec::new());
+            }
+            KeyCode::Backspace => {
+                confirm.typed.pop();
+                return Some(Vec::new());
+            }
+            _ => {}
+        }
+    }
+    Some(
+        KeyMap::defaults()
+            .resolve(state.screen, key.into())
+            .filter(|action| *action != Action::Palette || !text_focused(state))
+            .map_or_else(Vec::new, |action| super::state::apply(state, action)),
+    )
+}
+
+pub fn apply(state: &mut State, action: Action) -> Option<Vec<Effect>> {
+    if state.flows.stage && state.screen == Screen::Live && action == Action::Back {
         state.screen = state.flows.previous;
         state.dirty = true;
         return Some(Vec::new());
@@ -265,11 +323,11 @@ pub fn key(state: &mut State, key: KeyEvent) -> Option<Vec<Effect>> {
     if state.screen != Screen::Guided {
         return None;
     }
-    if key.code == KeyCode::Char('c') && key.modifiers.contains(KeyModifiers::CONTROL) {
+    if action == Action::Interrupt {
         return None;
     }
     state.dirty = true;
-    if key.code == KeyCode::Esc {
+    if action == Action::Back {
         if let Some(form) = state.flows.form.as_mut().filter(|f| f.reviewing) {
             form.reviewing = false;
             form.scroll = 0;
@@ -279,12 +337,12 @@ pub fn key(state: &mut State, key: KeyEvent) -> Option<Vec<Effect>> {
         }
         return Some(Vec::new());
     }
-    if key.code == KeyCode::Char('?') && !text_focused(state) {
+    if action == Action::Help && !text_focused(state) {
         state.help = true;
         return Some(Vec::new());
     }
     if let Some(form) = &mut state.flows.form {
-        if key.code == KeyCode::Enter {
+        if action == Action::Accept {
             match form.argv() {
                 Err(error) => {
                     if let Some(index) = form.fields.iter().position(|f| f.error.is_some()) {
@@ -322,48 +380,51 @@ pub fn key(state: &mut State, key: KeyEvent) -> Option<Vec<Effect>> {
                 }
             }
         } else {
-            form.key(key);
+            form.apply(action);
         }
         return Some(Vec::new());
     }
     let running = state.flows.running;
     let confirming = confirmation_shown(state);
-    if let Some(confirm) = state.flows.archive.as_mut().filter(|_| confirming) {
-        match key.code {
-            KeyCode::Char(c)
-                if !key.modifiers.contains(KeyModifiers::CONTROL) && confirm.typed.len() < 64 =>
-            {
-                confirm.typed.push(c)
+    if action == Action::Accept
+        && !running
+        && let Some(confirm) = state.flows.archive.as_mut().filter(|_| confirming)
+    {
+        match confirm.apply() {
+            Ok(argv) => {
+                state.flows.archive = None;
+                state.flows.title = "Archive result".into();
+                return Some(capture(state, argv, false));
             }
-            KeyCode::Backspace => {
-                confirm.typed.pop();
-            }
-            KeyCode::Enter if !running => match confirm.apply() {
-                Ok(argv) => {
-                    state.flows.archive = None;
-                    state.flows.title = "Archive result".into();
-                    return Some(capture(state, argv, false));
-                }
-                Err(error) => state.note = error,
-            },
-            _ => {}
+            Err(error) => state.note = error,
         }
     }
-    if key.code == KeyCode::Char('q') && state.flows.archive.is_none() {
+
+    if action == Action::Quit && state.flows.archive.is_none() {
         state.quit = true;
     }
-    match key.code {
-        KeyCode::Down | KeyCode::PageDown => {
-            state.flows.scroll = state
-                .flows
-                .scroll
-                .saturating_add(if key.code == KeyCode::PageDown { 10 } else { 1 })
+    match action {
+        Action::Move { down: true } | Action::Page { down: true } => {
+            state.flows.scroll =
+                state
+                    .flows
+                    .scroll
+                    .saturating_add(if action == (Action::Page { down: true }) {
+                        10
+                    } else {
+                        1
+                    })
         }
-        KeyCode::Up | KeyCode::PageUp => {
-            state.flows.scroll = state
-                .flows
-                .scroll
-                .saturating_sub(if key.code == KeyCode::PageUp { 10 } else { 1 })
+        Action::Move { down: false } | Action::Page { down: false } => {
+            state.flows.scroll =
+                state
+                    .flows
+                    .scroll
+                    .saturating_sub(if action == (Action::Page { down: false }) {
+                        10
+                    } else {
+                        1
+                    })
         }
         _ => {}
     }

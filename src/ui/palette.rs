@@ -1,4 +1,5 @@
 //! Clap-derived completion, literal argv parsing and explicit confirmation.
+use super::actions::{Action, Context, KeyMap};
 use super::{
     documents::{self as doc, Result},
     runner::{Captured, Foreground, Request},
@@ -382,36 +383,84 @@ fn refresh(palette: &mut Palette) {
     palette.selected = 0;
     palette.history_index = None;
 }
+/// Text is offered to the active editor before resolving control bindings.
 pub fn key(state: &mut State, key: KeyEvent) -> Option<Vec<Effect>> {
     if !state.palette.open {
-        if state.screen != Screen::PaletteResult || key.code == KeyCode::Char('L') {
+        if let Some(action) = KeyMap::defaults().resolve(state.screen, key.into()) {
+            return apply(state, action);
+        }
+        if state.screen == Screen::PaletteResult {
+            state.dirty = true;
+            return Some(Vec::new());
+        }
+        return None;
+    }
+    state.dirty = true;
+    match key.code {
+        KeyCode::Esc => return Some(super::state::apply(state, Action::Back)),
+        KeyCode::Enter => return Some(super::state::apply(state, Action::Accept)),
+        KeyCode::Backspace => {
+            if state.palette.pending.is_some() {
+                state.palette.confirmation.pop();
+            } else {
+                state.palette.input.pop();
+                refresh(&mut state.palette);
+            }
+            return Some(Vec::new());
+        }
+        KeyCode::Char(c) if !key.modifiers.contains(KeyModifiers::CONTROL) => {
+            if state.palette.pending.is_some() {
+                if state.palette.ready {
+                    state.palette.confirmation.push(c);
+                }
+            } else {
+                state.palette.input.push(c);
+                refresh(&mut state.palette);
+            }
+            return Some(Vec::new());
+        }
+        _ => {}
+    }
+    let context = if state.palette.pending.is_some() {
+        Context::PaletteConfirm
+    } else {
+        Context::Palette
+    };
+    Some(
+        KeyMap::defaults()
+            .resolve_context(context, key.into())
+            .map_or_else(Vec::new, |action| super::state::apply(state, action)),
+    )
+}
+
+pub fn apply(state: &mut State, action: Action) -> Option<Vec<Effect>> {
+    if !state.palette.open {
+        if state.screen != Screen::PaletteResult || action == Action::LastStderr {
             return None;
         }
-        match key.code {
-            KeyCode::Esc => state.screen = state.palette.previous,
-            KeyCode::Char('q') => state.quit = true,
-            KeyCode::Char('?') => state.help = true,
-            KeyCode::Down | KeyCode::Char('j') | KeyCode::PageDown => {
+        match action {
+            Action::Back => state.screen = state.palette.previous,
+            Action::Quit => state.quit = true,
+            Action::Help => state.help = true,
+            Action::Move { down: true } | Action::Page { down: true } => {
                 state.palette.scroll = state
                     .palette
                     .scroll
-                    .saturating_add(if key.code == KeyCode::PageDown {
+                    .saturating_add(if action == (Action::Page { down: true }) {
                         usize::from(state.size.1.saturating_sub(5))
                     } else {
                         1
                     })
                     .min(result_len(&state.palette).saturating_sub(1))
             }
-            KeyCode::Up | KeyCode::Char('k') | KeyCode::PageUp => {
-                state.palette.scroll =
-                    state
-                        .palette
-                        .scroll
-                        .saturating_sub(if key.code == KeyCode::PageUp {
-                            usize::from(state.size.1.saturating_sub(5))
-                        } else {
-                            1
-                        })
+            Action::Move { down: false } | Action::Page { down: false } => {
+                state.palette.scroll = state.palette.scroll.saturating_sub(
+                    if action == (Action::Page { down: false }) {
+                        usize::from(state.size.1.saturating_sub(5))
+                    } else {
+                        1
+                    },
+                )
             }
             _ => {}
         }
@@ -420,56 +469,42 @@ pub fn key(state: &mut State, key: KeyEvent) -> Option<Vec<Effect>> {
     }
     state.dirty = true;
     if state.palette.pending.is_some() {
-        match key.code {
-            KeyCode::Esc => {
+        match action {
+            Action::Back => {
                 state.palette.open = false;
                 state.palette.pending = None;
             }
-            KeyCode::Char(c)
-                if state.palette.ready && !key.modifiers.contains(KeyModifiers::CONTROL) =>
-            {
-                state.palette.confirmation.push(c);
-            }
-            KeyCode::Backspace => {
-                state.palette.confirmation.pop();
-            }
-            KeyCode::Enter if state.palette.ready && state.palette.confirmation == "y" => {
+            Action::Accept if state.palette.ready && state.palette.confirmation == "y" => {
                 let prepared = state.palette.pending.take().unwrap();
                 return Some(execute(state, prepared));
             }
-            KeyCode::PageDown => {
+            Action::Page { down: true } => {
                 state.palette.scroll = state
                     .palette
                     .scroll
                     .saturating_add(10)
                     .min(confirmation_len(&state.palette, state.size.0).saturating_sub(1))
             }
-            KeyCode::PageUp => state.palette.scroll = state.palette.scroll.saturating_sub(10),
+            Action::Page { down: false } => {
+                state.palette.scroll = state.palette.scroll.saturating_sub(10)
+            }
             _ => {}
         }
         return Some(Vec::new());
     }
-    match key.code {
-        KeyCode::Char('f') if key.modifiers.contains(KeyModifiers::CONTROL) => {
+    match action {
+        Action::GuidedForm => {
             return Some(super::flows::from_palette(state));
         }
-        KeyCode::Esc => state.palette.open = false,
-        KeyCode::Backspace => {
-            state.palette.input.pop();
-            refresh(&mut state.palette);
-        }
-        KeyCode::Char(c) if !key.modifiers.contains(KeyModifiers::CONTROL) => {
-            state.palette.input.push(c);
-            refresh(&mut state.palette);
-        }
-        KeyCode::Up | KeyCode::Down if key.modifiers.contains(KeyModifiers::CONTROL) => {
+        Action::Back => state.palette.open = false,
+        Action::Recall { previous } => {
             let len = state.palette.history.len();
             if len > 0 {
                 if state.palette.history_index.is_none() {
                     state.palette.draft = state.palette.input.clone();
                 }
                 let index = state.palette.history_index.unwrap_or(len);
-                let index = if key.code == KeyCode::Up {
+                let index = if previous {
                     index.saturating_sub(1)
                 } else {
                     index.saturating_add(1).min(len)
@@ -484,15 +519,17 @@ pub fn key(state: &mut State, key: KeyEvent) -> Option<Vec<Effect>> {
                 state.palette.history_index = Some(index);
             }
         }
-        KeyCode::Up => state.palette.selected = state.palette.selected.saturating_sub(1),
-        KeyCode::Down => {
+        Action::Move { down: false } => {
+            state.palette.selected = state.palette.selected.saturating_sub(1)
+        }
+        Action::Move { down: true } => {
             state.palette.selected = state
                 .palette
                 .selected
                 .saturating_add(1)
                 .min(state.palette.choices.len().saturating_sub(1))
         }
-        KeyCode::Tab => {
+        Action::Complete => {
             if let Some(choice) = state.palette.choices.get(state.palette.selected) {
                 let prefix_start = state
                     .palette
@@ -508,7 +545,7 @@ pub fn key(state: &mut State, key: KeyEvent) -> Option<Vec<Effect>> {
                 refresh(&mut state.palette);
             }
         }
-        KeyCode::Enter => {
+        Action::Accept => {
             if !state.palette.input.trim().is_empty() {
                 state.palette.history.push_back(state.palette.input.clone());
                 if state.palette.history.len() > 50 {

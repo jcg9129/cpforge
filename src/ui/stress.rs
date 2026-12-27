@@ -1,4 +1,5 @@
 //! Stress is a public-command client; I/O and rendering live in sibling modules.
+use super::actions::{Action, Context, KeyMap};
 use std::collections::{BTreeMap, VecDeque};
 use std::time::Instant;
 
@@ -481,28 +482,64 @@ pub fn promote(problem: String, id: String) -> Request {
         ],
     }
 }
-pub fn key(state: &mut State, key: KeyEvent) -> Option<Vec<Effect>> {
-    let code = key.code;
-    if matches!(code, KeyCode::Char('?' | 'q' | 'L'))
-        || key.modifiers.contains(KeyModifiers::CONTROL)
+/// Stress search keeps its legacy global q/?/L shortcuts; other characters
+/// are field text, including j and /.
+pub fn input(state: &mut State, key: KeyEvent) -> Option<Vec<Effect>> {
+    if matches!(
+        KeyMap::defaults().resolve(state.screen, key.into()),
+        Some(Action::Help | Action::Quit | Action::LastStderr)
+    ) || key.modifiers.contains(KeyModifiers::CONTROL)
     {
+        return None;
+    }
+    let form = state.stress.form.as_mut()?;
+    state.dirty = true;
+    match key.code {
+        KeyCode::Char(c) => {
+            if form.values[form.selected].len() < 128 {
+                form.values[form.selected].push(c);
+            }
+            return Some(Vec::new());
+        }
+        KeyCode::Backspace => {
+            form.values[form.selected].pop();
+            return Some(Vec::new());
+        }
+        KeyCode::Esc => return Some(super::state::apply(state, Action::Back)),
+        KeyCode::Enter => return Some(super::state::apply(state, Action::Accept)),
+        _ => {}
+    }
+    Some(
+        KeyMap::defaults()
+            .resolve_context(Context::StressForm, key.into())
+            .map_or_else(Vec::new, |action| super::state::apply(state, action)),
+    )
+}
+
+pub fn apply(state: &mut State, action: Action) -> Option<Vec<Effect>> {
+    if matches!(
+        action,
+        Action::Help
+            | Action::Quit
+            | Action::LastStderr
+            | Action::Interrupt
+            | Action::Workspace
+            | Action::Edit
+            | Action::Refresh
+            | Action::RunTests { .. }
+            | Action::SelectTest { .. }
+    ) {
         return None;
     }
     state.dirty = true;
     if let Some(form) = &mut state.stress.form {
-        match code {
-            KeyCode::Esc => state.stress.form = None,
-            KeyCode::Tab | KeyCode::Down => form.selected = (form.selected + 1) % FIELDS.len(),
-            KeyCode::BackTab | KeyCode::Up => {
+        match action {
+            Action::Back => state.stress.form = None,
+            Action::Field { previous: false } => form.selected = (form.selected + 1) % FIELDS.len(),
+            Action::Field { previous: true } => {
                 form.selected = (form.selected + FIELDS.len() - 1) % FIELDS.len()
             }
-            KeyCode::Backspace => {
-                form.values[form.selected].pop();
-            }
-            KeyCode::Char(c) if form.values[form.selected].len() < 128 => {
-                form.values[form.selected].push(c)
-            }
-            KeyCode::Enter => match form.request(state.stress.problem.clone()) {
+            Action::Accept => match form.request(state.stress.problem.clone()) {
                 Ok(request) => return Some(start(state, request)),
                 Err(error) => state.note = error,
             },
@@ -511,8 +548,10 @@ pub fn key(state: &mut State, key: KeyEvent) -> Option<Vec<Effect>> {
         return Some(Vec::new());
     }
     if let Some(id) = state.stress.confirm.clone() {
-        match code {
-            KeyCode::Enter if !state.active && !state.busy => {
+        match action {
+            Action::Accept | Action::Replay { preserved: false }
+                if !state.active && !state.busy =>
+            {
                 state.stress.confirm = None;
                 state.busy = true;
                 state.note = "Promoting failure...".into();
@@ -521,13 +560,13 @@ pub fn key(state: &mut State, key: KeyEvent) -> Option<Vec<Effect>> {
                     id,
                 })]);
             }
-            KeyCode::Esc => state.stress.confirm = None,
+            Action::Back => state.stress.confirm = None,
             _ => {}
         }
         return Some(Vec::new());
     }
-    match code {
-        KeyCode::Esc => {
+    match action {
+        Action::Back => {
             state.stress.detail_pending = None;
             if state.stress.detail.take().is_some() {
                 state.stress.detail_focus = false;
@@ -535,12 +574,11 @@ pub fn key(state: &mut State, key: KeyEvent) -> Option<Vec<Effect>> {
                 state.screen = Screen::Problem;
             }
         }
-        KeyCode::Char('n') if !state.active && !state.busy => {
+        Action::NewSearch if !state.active && !state.busy => {
             state.stress.form = Some(Form::default())
         }
-        KeyCode::Tab | KeyCode::BackTab => state.stress.detail_focus = !state.stress.detail_focus,
-        KeyCode::Down | KeyCode::Char('j') | KeyCode::Up | KeyCode::Char('k') => {
-            let down = matches!(code, KeyCode::Down | KeyCode::Char('j'));
+        Action::Focus => state.stress.detail_focus = !state.stress.detail_focus,
+        Action::Move { down } => {
             if state.stress.detail_focus && state.stress.detail.is_some() {
                 scroll(&mut state.stress, down, 1);
             } else {
@@ -553,12 +591,12 @@ pub fn key(state: &mut State, key: KeyEvent) -> Option<Vec<Effect>> {
                 };
             }
         }
-        KeyCode::PageDown | KeyCode::PageUp => scroll(
+        Action::Page { down } => scroll(
             &mut state.stress,
-            code == KeyCode::PageDown,
+            down,
             usize::from(state.size.1 / 3).max(1),
         ),
-        KeyCode::Char('o') => {
+        Action::OpenInput => {
             let selected = state
                 .stress
                 .listing
@@ -602,17 +640,22 @@ pub fn key(state: &mut State, key: KeyEvent) -> Option<Vec<Effect>> {
                 return Some(vec![effect(work)]);
             }
         }
-        KeyCode::Enter | KeyCode::Char('b' | 'p') if !state.active && !state.busy => {
+        Action::Replay { .. } | Action::Promote if !state.active && !state.busy => {
             if let Some(failure) = state.stress.listing.failures.get(state.stress.selected)
                 && let Some(id) = failure.id.clone()
             {
-                if code == KeyCode::Char('p') {
+                if action == Action::Promote {
                     state.stress.confirm = Some(id);
-                } else if code == KeyCode::Char('b') && failure.binaries != "all" {
+                } else if action == (Action::Replay { preserved: true })
+                    && failure.binaries != "all"
+                {
                     state.note = "Retained replay requires all programs; this failure has partial or no binaries".into();
                 } else {
-                    let request =
-                        replay(state.stress.problem.clone(), id, code == KeyCode::Char('b'));
+                    let request = replay(
+                        state.stress.problem.clone(),
+                        id,
+                        action == (Action::Replay { preserved: true }),
+                    );
                     return Some(start(state, request));
                 }
             }

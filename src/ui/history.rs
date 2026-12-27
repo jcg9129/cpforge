@@ -1,11 +1,11 @@
 //! Lazy retained-job browser. Directory enumeration and report reads are effects.
+use super::actions::Action;
 use super::{
     compare::{self, Comparison},
     documents::{self as doc, Report},
     state::{Effect, Screen, State},
     theme::Theme,
 };
-use ratatui::crossterm::event::KeyCode;
 use ratatui::{
     Frame,
     layout::{Constraint, Rect},
@@ -378,29 +378,29 @@ fn show(state: &mut State, report: Box<Report>, from: Screen, test: Option<&str>
     state.detail_horizontal = 0;
     state.detail_focused = true;
 }
-pub fn key(state: &mut State, code: KeyCode) -> Option<Vec<Effect>> {
-    if state.screen == Screen::Problem && state.history.shown.is_some() && code == KeyCode::Esc {
+pub fn apply(state: &mut State, action: Action) -> Option<Vec<Effect>> {
+    if state.screen == Screen::Problem && state.history.shown.is_some() && action == Action::Back {
         state.screen = state.history.shown_from;
         state.history.shown = None;
         state.dirty = true;
         return Some(Vec::new());
     }
-    if !matches!(state.screen, Screen::History | Screen::Comparison) || code == KeyCode::Char('L') {
+    if !matches!(state.screen, Screen::History | Screen::Comparison) || action == Action::LastStderr
+    {
         return None;
     }
     state.dirty = true;
-    match code {
-        KeyCode::Char('?') => state.help = true,
-        KeyCode::Char('q') => state.quit = true,
-        KeyCode::Esc => {
+    match action {
+        Action::Help => state.help = true,
+        Action::Quit => state.quit = true,
+        Action::Back => {
             state.screen = if state.screen == Screen::Comparison {
                 Screen::History
             } else {
                 state.history.previous
             };
         }
-        KeyCode::Down | KeyCode::Char('j') | KeyCode::Up | KeyCode::Char('k') => {
-            let down = matches!(code, KeyCode::Down | KeyCode::Char('j'));
+        Action::Move { down } => {
             if state.screen == Screen::Comparison {
                 if let Some(pair) = state.history.compared.as_mut() {
                     pair.comparison.selected = if down {
@@ -424,7 +424,7 @@ pub fn key(state: &mut State, code: KeyCode) -> Option<Vec<Effect>> {
                 };
             }
         }
-        KeyCode::Enter if state.screen == Screen::Comparison => {
+        Action::Open if state.screen == Screen::Comparison => {
             if let Some(pair) = &state.history.compared
                 && let Some(row) = pair.comparison.rows.get(pair.comparison.selected)
             {
@@ -437,7 +437,7 @@ pub fn key(state: &mut State, code: KeyCode) -> Option<Vec<Effect>> {
                 show(state, report, Screen::Comparison, Some(&id));
             }
         }
-        KeyCode::Enter => {
+        Action::Open => {
             if let Some(i) = state.history.visible().get(state.history.selected)
                 && let Some(Ok(snapshot)) = &state.history.entries[*i].loaded
             {
@@ -445,7 +445,7 @@ pub fn key(state: &mut State, code: KeyCode) -> Option<Vec<Effect>> {
                 show(state, report, Screen::History, None);
             }
         }
-        KeyCode::Char('c') if state.screen == Screen::History => {
+        Action::Mark if state.screen == Screen::History => {
             if let Some(i) = state.history.visible().get(state.history.selected) {
                 let job = state.history.entries[*i].job.clone();
                 if !state.history.marked.remove(&job) {
@@ -457,7 +457,7 @@ pub fn key(state: &mut State, code: KeyCode) -> Option<Vec<Effect>> {
                 }
             }
         }
-        KeyCode::Char('C') if state.screen == Screen::History && !state.history.comparing => {
+        Action::Compare if state.screen == Screen::History && !state.history.comparing => {
             if let Some(i) = state.history.visible().get(state.history.selected) {
                 let (selected, other) = if state.history.marked.len() == 2 {
                     let mut marks = state.history.marked.iter();
@@ -485,10 +485,7 @@ pub fn key(state: &mut State, code: KeyCode) -> Option<Vec<Effect>> {
         _ => {}
     }
     if state.screen == Screen::History
-        && matches!(
-            code,
-            KeyCode::Down | KeyCode::Up | KeyCode::Char('j' | 'k') | KeyCode::Enter
-        )
+        && matches!(action, Action::Move { .. } | Action::Open)
         && let Some(note) = selection_note(&state.history)
     {
         state.note = note;
@@ -677,6 +674,13 @@ pub fn view(
 
 #[cfg(test)]
 mod tests {
+    use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+    fn key(state: &mut State, code: KeyCode) -> Option<Vec<Effect>> {
+        let action = super::super::actions::KeyMap::defaults()
+            .resolve(state.screen, KeyEvent::new(code, KeyModifiers::NONE).into())?;
+        apply(state, action)
+    }
+
     use super::*;
     #[test]
     fn listing_is_lazy_bounded_and_skips_missing_reports() {

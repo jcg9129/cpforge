@@ -1,0 +1,680 @@
+//! Compatibility checks for the pre-configuration defaults and input precedence.
+use super::{
+    actions::{Action, Context, Key, KeyMap, Playback},
+    default_keys::{self, Scope},
+    forms::Kind,
+    state::{self, Effect, Msg, Screen, State},
+};
+use ratatui::{
+    Terminal,
+    backend::TestBackend,
+    crossterm::event::{KeyCode, KeyEvent, KeyModifiers},
+};
+
+const SCREENS: &[Screen] = &[
+    Screen::Workspace,
+    Screen::Problem,
+    Screen::Live,
+    Screen::History,
+    Screen::Comparison,
+    Screen::PaletteResult,
+    Screen::Stress,
+    Screen::Transcript,
+    Screen::Guided,
+];
+
+fn press(state: &mut State, code: KeyCode) -> Vec<Effect> {
+    state::update(state, Msg::Key(KeyEvent::new(code, KeyModifiers::NONE)))
+}
+fn type_text(state: &mut State, text: &str) {
+    for c in text.chars() {
+        press(state, KeyCode::Char(c));
+    }
+}
+
+#[test]
+fn canonical_key_text_round_trips_and_rejects_invalid_strings() {
+    for text in [
+        "t",
+        "T",
+        "ctrl-p",
+        "ctrl-c",
+        "ctrl-f",
+        "ctrl-up",
+        "ctrl-down",
+        "enter",
+        "esc",
+        "up",
+        "down",
+        "pgdn",
+        "pgup",
+        "f1",
+        "f24",
+        "space",
+        "tab",
+        "shift-tab",
+        "backspace",
+        "left",
+        "right",
+        "home",
+        "end",
+        "insert",
+        "delete",
+        "-",
+        "ctrl--",
+        "/",
+        "?",
+        "é",
+        "alt-x",
+        "ctrl-alt-shift-up",
+        "shift-f1",
+    ] {
+        let key: Key = text.parse().unwrap();
+        assert_eq!(key.to_string(), text);
+        assert_eq!(key.to_string().parse::<Key>().unwrap(), key);
+    }
+    for row in default_keys::rows() {
+        for (text, _) in row.bindings {
+            assert_eq!(text.parse::<Key>().unwrap().to_string(), *text);
+        }
+    }
+    for text in [
+        "",
+        " ",
+        "\n",
+        "Ctrl-P",
+        "ctrl-",
+        "ctrl-ctrl-p",
+        "alt-alt-enter",
+        "shift-t",
+        "shift-T",
+        "shift-space",
+        "f0",
+        "f01",
+        "f+1",
+        "f25",
+        "f256",
+        "enter ",
+        "escape",
+        "page-down",
+        "ctrl-unknown",
+        "ctrl- enter",
+    ] {
+        assert!(text.parse::<Key>().is_err(), "{text:?}");
+    }
+    assert_eq!(
+        "alt-ctrl-up".parse::<Key>().unwrap().to_string(),
+        "ctrl-alt-up"
+    );
+    assert_eq!(
+        Key::new(KeyCode::BackTab, KeyModifiers::NONE).to_string(),
+        "shift-tab"
+    );
+    assert_eq!(
+        Key::new(KeyCode::Char('T'), KeyModifiers::SHIFT).to_string(),
+        "T"
+    );
+    assert_eq!(
+        Key::from(KeyEvent::new(KeyCode::Tab, KeyModifiers::SHIFT)).to_string(),
+        "tab"
+    );
+    assert_eq!(
+        Key::from(KeyEvent::new(KeyCode::BackTab, KeyModifiers::SHIFT)).to_string(),
+        "shift-tab"
+    );
+    assert_eq!("ctrl-t".parse::<Key>().unwrap().label(), "Ctrl-T");
+    assert_eq!("ctrl-T".parse::<Key>().unwrap().label(), "Ctrl-Shift-T");
+}
+
+#[test]
+fn every_action_and_parameter_is_reachable_in_its_original_contexts() {
+    use Action::*;
+    use Context::{
+        Form, FormReview, Palette as PaletteInput, PaletteConfirm, Picker, Screen as On,
+        StressControl, StressForm,
+    };
+    // This manifest records the old handlers' domains independently of the
+    // default binding groups. In particular forms and results differ.
+    let expected: &[(Action, &[Context])] = &[
+        (
+            Palette,
+            &[
+                On(Screen::Workspace),
+                On(Screen::Problem),
+                On(Screen::Live),
+                On(Screen::History),
+                On(Screen::Comparison),
+                On(Screen::PaletteResult),
+                On(Screen::Stress),
+                On(Screen::Transcript),
+                On(Screen::Guided),
+            ],
+        ),
+        (GuidedForm, &[PaletteInput]),
+        (
+            Move { down: true },
+            &[
+                On(Screen::Workspace),
+                On(Screen::Problem),
+                On(Screen::Live),
+                On(Screen::History),
+                On(Screen::Comparison),
+                On(Screen::PaletteResult),
+                On(Screen::Stress),
+                On(Screen::Transcript),
+                On(Screen::Guided),
+                PaletteInput,
+                FormReview,
+                Picker,
+            ],
+        ),
+        (
+            Move { down: false },
+            &[
+                On(Screen::Workspace),
+                On(Screen::Problem),
+                On(Screen::Live),
+                On(Screen::History),
+                On(Screen::Comparison),
+                On(Screen::PaletteResult),
+                On(Screen::Stress),
+                On(Screen::Transcript),
+                On(Screen::Guided),
+                PaletteInput,
+                FormReview,
+                Picker,
+            ],
+        ),
+        (SelectTest { down: true }, &[StressControl]),
+        (SelectTest { down: false }, &[StressControl]),
+        (Workspace, &[StressControl]),
+        (
+            LastStderr,
+            &[
+                On(Screen::Workspace),
+                On(Screen::Problem),
+                On(Screen::Live),
+                On(Screen::History),
+                On(Screen::Comparison),
+                On(Screen::PaletteResult),
+                On(Screen::Stress),
+                On(Screen::Transcript),
+            ],
+        ),
+        (
+            Help,
+            &[
+                On(Screen::Workspace),
+                On(Screen::Problem),
+                On(Screen::Live),
+                On(Screen::History),
+                On(Screen::Comparison),
+                On(Screen::PaletteResult),
+                On(Screen::Stress),
+                On(Screen::Transcript),
+                On(Screen::Guided),
+                FormReview,
+            ],
+        ),
+        (
+            Quit,
+            &[
+                On(Screen::Workspace),
+                On(Screen::Problem),
+                On(Screen::Live),
+                On(Screen::History),
+                On(Screen::Comparison),
+                On(Screen::PaletteResult),
+                On(Screen::Stress),
+                On(Screen::Transcript),
+                On(Screen::Guided),
+                Picker,
+            ],
+        ),
+        (
+            Interrupt,
+            &[
+                On(Screen::Workspace),
+                On(Screen::Problem),
+                On(Screen::Live),
+                On(Screen::History),
+                On(Screen::Comparison),
+                On(Screen::PaletteResult),
+                On(Screen::Stress),
+                On(Screen::Transcript),
+                On(Screen::Guided),
+                Picker,
+            ],
+        ),
+        (Complete, &[PaletteInput]),
+        (Recall { previous: true }, &[PaletteInput]),
+        (Recall { previous: false }, &[PaletteInput]),
+        (
+            Accept,
+            &[PaletteInput, PaletteConfirm, Form, FormReview, StressForm],
+        ),
+        (
+            Back,
+            &[
+                On(Screen::Workspace),
+                On(Screen::Problem),
+                On(Screen::Live),
+                On(Screen::History),
+                On(Screen::Comparison),
+                On(Screen::PaletteResult),
+                On(Screen::Stress),
+                On(Screen::Transcript),
+                On(Screen::Guided),
+                PaletteInput,
+                PaletteConfirm,
+                Form,
+                FormReview,
+                Picker,
+            ],
+        ),
+        (Watch, &[On(Screen::Workspace), On(Screen::Problem)]),
+        (
+            CancelOnChange,
+            &[On(Screen::Workspace), On(Screen::Problem), On(Screen::Live)],
+        ),
+        (Fetch, &[On(Screen::Workspace)]),
+        (Archive, &[On(Screen::Workspace)]),
+        (Doctor, &[On(Screen::Workspace)]),
+        (History, &[On(Screen::Workspace), On(Screen::Problem)]),
+        (
+            Open,
+            &[
+                On(Screen::Workspace),
+                On(Screen::History),
+                On(Screen::Comparison),
+                Picker,
+            ],
+        ),
+        (Fold, &[On(Screen::Workspace)]),
+        (
+            RunTests { failed: false },
+            &[
+                On(Screen::Workspace),
+                On(Screen::Problem),
+                On(Screen::Live),
+                StressControl,
+            ],
+        ),
+        (
+            RunTests { failed: true },
+            &[
+                On(Screen::Workspace),
+                On(Screen::Problem),
+                On(Screen::Live),
+                StressControl,
+            ],
+        ),
+        (Filter, &[On(Screen::Workspace)]),
+        (
+            Edit,
+            &[On(Screen::Workspace), On(Screen::Problem), StressControl],
+        ),
+        (
+            Refresh,
+            &[
+                On(Screen::Workspace),
+                On(Screen::Problem),
+                On(Screen::Live),
+                StressControl,
+            ],
+        ),
+        (StageSubmit, &[On(Screen::Problem)]),
+        (Stress, &[On(Screen::Problem)]),
+        (Timeline, &[On(Screen::Problem)]),
+        (RunSelectedTest, &[On(Screen::Problem)]),
+        (Rerun, &[On(Screen::Problem)]),
+        (CopySource, &[On(Screen::Problem)]),
+        (Focus, &[On(Screen::Problem), On(Screen::Stress)]),
+        (DetailTab { next: true }, &[On(Screen::Problem)]),
+        (DetailTab { next: false }, &[On(Screen::Problem)]),
+        (Horizontal { columns: -1 }, &[On(Screen::Problem)]),
+        (Horizontal { columns: 1 }, &[On(Screen::Problem)]),
+        (LeftEdge, &[On(Screen::Problem)]),
+        (Diff, &[On(Screen::Problem)]),
+        (Whitespace, &[On(Screen::Problem)]),
+        (
+            Page { down: true },
+            &[
+                On(Screen::Problem),
+                On(Screen::PaletteResult),
+                On(Screen::Stress),
+                On(Screen::Transcript),
+                On(Screen::Guided),
+                Form,
+                FormReview,
+                PaletteConfirm,
+            ],
+        ),
+        (
+            Page { down: false },
+            &[
+                On(Screen::Problem),
+                On(Screen::PaletteResult),
+                On(Screen::Stress),
+                On(Screen::Transcript),
+                On(Screen::Guided),
+                Form,
+                FormReview,
+                PaletteConfirm,
+            ],
+        ),
+        (
+            CancelJob,
+            &[
+                On(Screen::Workspace),
+                On(Screen::Problem),
+                On(Screen::Live),
+                On(Screen::History),
+                On(Screen::Comparison),
+                On(Screen::PaletteResult),
+                On(Screen::Stress),
+                On(Screen::Transcript),
+                On(Screen::Guided),
+            ],
+        ),
+        (Mark, &[On(Screen::History)]),
+        (Compare, &[On(Screen::History)]),
+        (NewSearch, &[On(Screen::Stress)]),
+        (Replay { preserved: false }, &[On(Screen::Stress)]),
+        (Replay { preserved: true }, &[On(Screen::Stress)]),
+        (Promote, &[On(Screen::Stress)]),
+        (OpenInput, &[On(Screen::Stress)]),
+        (Field { previous: true }, &[Form, StressForm]),
+        (Field { previous: false }, &[Form, StressForm]),
+        (ToggleValue, &[Form]),
+        (ChooseValue { next: true }, &[Form]),
+        (ChooseValue { next: false }, &[Form]),
+        (Direction, &[On(Screen::Transcript)]),
+        (Boundary { last: true }, &[On(Screen::Transcript)]),
+        (Boundary { last: false }, &[On(Screen::Transcript)]),
+        (Marker { previous: true }, &[On(Screen::Transcript)]),
+        (Marker { previous: false }, &[On(Screen::Transcript)]),
+        (
+            Playback {
+                mode: super::actions::Playback::Current,
+            },
+            &[On(Screen::Transcript)],
+        ),
+        (
+            Playback {
+                mode: super::actions::Playback::Preserved,
+            },
+            &[On(Screen::Transcript)],
+        ),
+        (
+            Playback {
+                mode: super::actions::Playback::Eager,
+            },
+            &[On(Screen::Transcript)],
+        ),
+        (Divergence, &[On(Screen::Transcript)]),
+    ];
+    for (action, contexts) in expected {
+        assert!(!action.description().is_empty());
+        for context in *contexts {
+            assert!(
+                default_keys::rows()
+                    .iter()
+                    .flat_map(|row| row.bindings)
+                    .any(|(key, _)| KeyMap::defaults()
+                        .resolve_context(*context, key.parse().unwrap())
+                        == Some(*action)),
+                "{} is unreachable in {context:?}",
+                action.name()
+            );
+        }
+    }
+    for row in default_keys::rows() {
+        for (_, action) in row.bindings {
+            assert!(
+                expected.iter().any(|(expected, _)| expected == action),
+                "{action:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn default_aliases_and_modifiers_keep_their_meanings() {
+    for (screen, aliases, action) in [
+        (
+            Screen::Workspace,
+            &["enter", "l", "right"][..],
+            Action::Open,
+        ),
+        (Screen::Workspace, &["h", "left", "space"][..], Action::Fold),
+        (
+            Screen::Workspace,
+            &["t", "ctrl-t"][..],
+            Action::RunTests { failed: false },
+        ),
+        (
+            Screen::Workspace,
+            &["T", "ctrl-T"][..],
+            Action::RunTests { failed: true },
+        ),
+        (Screen::Problem, &["tab", "shift-tab"][..], Action::Focus),
+        (
+            Screen::Problem,
+            &["h", "left", "ctrl-left"][..],
+            Action::Horizontal { columns: -1 },
+        ),
+        (
+            Screen::Problem,
+            &["l", "right"][..],
+            Action::Horizontal { columns: 1 },
+        ),
+        (
+            Screen::Stress,
+            &["ctrl-up", "ctrl-k"][..],
+            Action::SelectTest { down: false },
+        ),
+        (
+            Screen::Transcript,
+            &["P"][..],
+            Action::Playback {
+                mode: Playback::Current,
+            },
+        ),
+        (
+            Screen::Transcript,
+            &["B"][..],
+            Action::Playback {
+                mode: Playback::Preserved,
+            },
+        ),
+        (
+            Screen::Transcript,
+            &["E"][..],
+            Action::Playback {
+                mode: Playback::Eager,
+            },
+        ),
+    ] {
+        for key in aliases {
+            assert_eq!(
+                KeyMap::defaults().resolve(screen, key.parse().unwrap()),
+                Some(action)
+            );
+        }
+    }
+    for screen in SCREENS {
+        for key in [":", "ctrl-p", "ctrl-alt-p"] {
+            assert_eq!(
+                KeyMap::defaults().resolve(*screen, key.parse().unwrap()),
+                Some(Action::Palette)
+            );
+        }
+        assert_eq!(
+            KeyMap::defaults().resolve(*screen, "ctrl-c".parse().unwrap()),
+            Some(Action::Interrupt)
+        );
+    }
+    assert_eq!(
+        KeyMap::defaults().resolve_context(Context::Palette, "ctrl-alt-shift-up".parse().unwrap()),
+        Some(Action::Recall { previous: true })
+    );
+    assert_eq!(
+        KeyMap::defaults().resolve_context(Context::Palette, "ctrl-tab".parse().unwrap()),
+        Some(Action::Complete)
+    );
+    assert_eq!(
+        KeyMap::defaults().resolve_context(Context::PaletteConfirm, "ctrl-pgdn".parse().unwrap()),
+        Some(Action::Page { down: true })
+    );
+    assert_eq!(
+        KeyMap::defaults().resolve_context(Context::Palette, "shift-tab".parse().unwrap()),
+        None
+    );
+    assert_eq!(
+        KeyMap::defaults().resolve_context(Context::Palette, "ctrl-q".parse().unwrap()),
+        None
+    );
+    assert_eq!(
+        KeyMap::defaults().resolve(Screen::Stress, "ctrl-L".parse().unwrap()),
+        Some(Action::LastStderr)
+    );
+    assert_eq!(
+        KeyMap::defaults().resolve(Screen::Stress, "ctrl-n".parse().unwrap()),
+        None
+    );
+    assert_eq!(
+        KeyMap::defaults().resolve(Screen::Guided, "j".parse().unwrap()),
+        None
+    );
+}
+
+#[test]
+fn help_overlay_renders_every_binding_group_on_every_screen() {
+    for screen in SCREENS {
+        let mut state = State::new(true);
+        state.screen = *screen;
+        state.help = true;
+        let mut terminal = Terminal::new(TestBackend::new(240, 100)).unwrap();
+        terminal
+            .draw(|frame| super::view::view(&mut state, frame))
+            .unwrap();
+        let rendered = super::test_support::buffer_text(terminal.backend().buffer());
+        for row in default_keys::rows().iter().filter(|row| {
+            row.screen.is_none_or(|local| local == *screen)
+                && !matches!(row.scope, Scope::Screens(screens) if !screens.contains(screen))
+                && row.scope != Scope::Context(Context::Picker)
+        }) {
+            assert!(
+                rendered.contains(&row.key_text()),
+                "{screen:?}: missing {}",
+                row.key_text()
+            );
+            assert!(
+                rendered.contains(row.description()),
+                "{screen:?}: missing {}",
+                row.description()
+            );
+        }
+    }
+    assert_eq!(
+        super::keys::help_title(),
+        " Keys | ? / Esc Close help | wheel scroll "
+    );
+    assert_eq!(
+        super::keys::picker_footer(),
+        "Type query (tag:dp, OR, -word) · Up/Down move · Enter select · Esc/q cancel"
+    );
+}
+
+#[test]
+fn filter_palette_and_guided_fields_receive_q_j_slash_as_text() {
+    let mut filter = State::new(true);
+    press(&mut filter, KeyCode::Char('/'));
+    type_text(&mut filter, "qj/");
+    assert_eq!(filter.filter, "qj/");
+    assert!(filter.filtering && !filter.quit && !filter.palette.open);
+
+    let mut palette = State::new(true);
+    press(&mut palette, KeyCode::Char(':'));
+    type_text(&mut palette, "qj/");
+    assert_eq!(palette.palette.input, "qj/");
+    assert!(palette.palette.open && !palette.quit);
+
+    let mut guided = State::new(true);
+    super::flows::open(&mut guided, "test");
+    let form = guided.flows.form.as_mut().unwrap();
+    form.selected = form
+        .fields
+        .iter()
+        .position(|field| field.kind == Kind::Text)
+        .unwrap();
+    form.fields[form.selected].value.clear();
+    type_text(&mut guided, "qj/");
+    let form = guided.flows.form.as_ref().unwrap();
+    assert_eq!(form.fields[form.selected].value, "qj/");
+    assert!(!guided.quit && !guided.palette.open);
+
+    palette.palette.pending = Some(super::palette::Prepared {
+        argv: Vec::new(),
+        job: false,
+        console: false,
+        destructive: true,
+        plan: None,
+    });
+    palette.palette.ready = true;
+    type_text(&mut palette, "qj/");
+    assert_eq!(palette.palette.confirmation, "qj/");
+    assert!(!palette.quit);
+}
+
+#[test]
+fn cancellation_and_overlays_keep_input_precedence() {
+    let mut state = State::new(true);
+    state.active = true;
+    state.filtering = true;
+    type_text(&mut state, "xqj/");
+    assert_eq!(state.filter, "xqj/");
+    assert_eq!(state.live.cancels, 0);
+    let effects = state::update(
+        &mut state,
+        Msg::Key(KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL)),
+    );
+    assert!(matches!(effects.as_slice(), [Effect::Cancel]));
+    assert_eq!(state.live.cancels, 1);
+    state.palette.open = true;
+    let effects = state::update(
+        &mut state,
+        Msg::Key(KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL)),
+    );
+    assert!(effects.is_empty());
+    assert_eq!(state.live.cancels, 1);
+    state.palette.open = false;
+    state.filtering = false;
+    state.help = true;
+    press(&mut state, KeyCode::Char('q'));
+    assert!(!state.help && !state.quit);
+    assert!(matches!(
+        press(&mut state, KeyCode::Char('x')).as_slice(),
+        [Effect::Cancel]
+    ));
+}
+
+#[test]
+fn stress_control_navigation_keeps_its_fallthrough() {
+    let mut state = State::new(true);
+    state.screen = Screen::Stress;
+    state.stress.selected = 3;
+    state.test_selected = 2;
+    state::update(
+        &mut state,
+        Msg::Key(KeyEvent::new(KeyCode::Up, KeyModifiers::CONTROL)),
+    );
+    assert_eq!(state.test_selected, 1);
+    assert_eq!(state.stress.selected, 3);
+    state::update(
+        &mut state,
+        Msg::Key(KeyEvent::new(KeyCode::Esc, KeyModifiers::CONTROL)),
+    );
+    assert_eq!(state.screen, Screen::Workspace);
+}

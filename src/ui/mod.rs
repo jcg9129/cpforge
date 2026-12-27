@@ -1,5 +1,9 @@
 //! Terminal application. The UI process never starts the job supervisor.
+#[cfg(test)]
+mod action_tests;
+mod actions;
 mod compare;
+mod default_keys;
 mod details;
 mod doctor;
 mod documents;

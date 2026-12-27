@@ -225,7 +225,7 @@ fn header(state: &State, frame: &mut Frame<'_>, area: Rect, theme: Theme) {
         Rect::new(area.right() - right_width, area.y, right_width, 1),
     );
 }
-fn keys(screen: Screen) -> Vec<(&'static str, &'static str)> {
+fn keys(screen: Screen) -> Vec<(String, &'static str)> {
     super::keys::entries(screen)
         .into_iter()
         .map(|(key, label, _)| (key, label))
@@ -240,22 +240,24 @@ fn footer_binding(spans: &mut Vec<Span<'static>>, key: &str, label: &str, theme:
 }
 fn footer(screen: Screen, width: u16, theme: Theme) -> Line<'static> {
     let entries = keys(screen);
-    let hint = entries.iter().find(|(_, label)| *label == "keys").copied();
-    let reserved = hint.map_or(0, |(key, label)| Span::raw(key).width() + label.len() + 5);
+    let hint = entries.iter().find(|(_, label)| *label == "keys").cloned();
+    let reserved = hint.as_ref().map_or(0, |(key, label)| {
+        Span::raw(key.as_str()).width() + label.len() + 5
+    });
     let mut spans = vec![Span::raw(" ")];
     let mut used = 1;
     for (key, label) in entries.into_iter().filter(|(_, label)| *label != "keys") {
-        let size = Span::raw(key).width() + label.len() + 5;
+        let size = Span::raw(key.as_str()).width() + label.len() + 5;
         if used + size + reserved > usize::from(width) {
             break;
         }
-        footer_binding(&mut spans, key, label, theme);
+        footer_binding(&mut spans, &key, label, theme);
         used += size;
     }
     if used + reserved <= usize::from(width)
         && let Some((key, label)) = hint
     {
-        footer_binding(&mut spans, key, label, theme);
+        footer_binding(&mut spans, &key, label, theme);
     }
     Line::from(spans)
 }
@@ -266,7 +268,7 @@ fn help(state: &State, frame: &mut Frame<'_>, area: Rect, theme: Theme) {
         .collect();
     let key_width = entries
         .iter()
-        .map(|(k, _)| Span::raw(*k).width())
+        .map(|(k, _)| Span::raw(k.as_str()).width())
         .max()
         .unwrap_or(0);
     let content_width = entries.iter().map(|(_, v)| v.len()).max().unwrap_or(0) + key_width + 5;
@@ -299,7 +301,7 @@ fn help(state: &State, frame: &mut Frame<'_>, area: Rect, theme: Theme) {
                 Span::styled(
                     format!(
                         " {k}{}  ",
-                        " ".repeat(key_width.saturating_sub(Span::raw(k).width()))
+                        " ".repeat(key_width.saturating_sub(Span::raw(k.as_str()).width()))
                     ),
                     theme.accent(),
                 ),
@@ -307,13 +309,7 @@ fn help(state: &State, frame: &mut Frame<'_>, area: Rect, theme: Theme) {
             ])
         })
         .collect();
-    paragraph(
-        frame,
-        popup,
-        " Keys | ? / Esc Close help | wheel scroll ",
-        lines,
-        theme,
-    );
+    paragraph(frame, popup, &super::keys::help_title(), lines, theme);
 }
 
 pub fn view(state: &mut State, frame: &mut Frame<'_>) {

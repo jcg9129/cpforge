@@ -681,3 +681,17 @@ fn promotion_reads_the_printed_test_id_and_reports_failures() {
     assert!(refused.starts_with("exit 8: cpf: error:"));
     assert!(!refused.contains('\x1b'));
 }
+
+#[test]
+fn search_form_keeps_text_and_legacy_global_shortcuts() {
+    let mut state = State::new(true);
+    state.screen = Screen::Stress;
+    press(&mut state, KeyCode::Char('n'));
+    for c in "j/".chars() {
+        press(&mut state, KeyCode::Char(c));
+    }
+    let form = state.stress.form.as_ref().unwrap();
+    assert!(form.values[form.selected].ends_with("j/"));
+    press(&mut state, KeyCode::Char('q'));
+    assert!(state.quit);
+}

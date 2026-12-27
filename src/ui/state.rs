@@ -4,6 +4,7 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::path::PathBuf;
 use std::time::Instant;
 
+use super::actions::{Action, Context, KeyMap};
 use super::details::Detail;
 
 use super::documents::{self as doc, Problem, Report, Run};
@@ -716,45 +717,33 @@ pub(super) fn apply_event(state: &mut State, event: Event) -> Vec<Effect> {
 }
 
 pub(super) fn key_update(state: &mut State, key: KeyEvent) -> Vec<Effect> {
-    let code = key.code;
     if state.palette.open {
         return super::palette::key(state, key).unwrap_or_default();
     }
-    if !state.filtering
-        && !super::flows::text_focused(state)
-        && (code == KeyCode::Char(':')
-            || (code == KeyCode::Char('p') && key.modifiers.contains(KeyModifiers::CONTROL)))
-    {
-        state.help = false;
-        super::palette::open(state);
-        return Vec::new();
+    let action = KeyMap::defaults().resolve(state.screen, key.into());
+    if !state.filtering && !super::flows::text_focused(state) && action == Some(Action::Palette) {
+        return apply(state, Action::Palette);
     }
-    let ctrl_c = code == KeyCode::Char('c') && key.modifiers.contains(KeyModifiers::CONTROL);
-    if state.active && (ctrl_c || (code == KeyCode::Char('x') && !state.filtering)) {
-        state.live.cancels += 1;
-        state.dirty = true;
-        state.note = if state.live.cancels == 1 {
-            "Cancellation requested; x again forces termination"
-        } else {
-            "Force termination requested"
-        }
-        .into();
-        return vec![Effect::Cancel];
+    let action = action.filter(|action| *action != Action::Palette);
+    if state.active
+        && (action == Some(Action::Interrupt)
+            || (action == Some(Action::CancelJob) && !state.filtering))
+    {
+        return apply(state, Action::CancelJob);
     }
     if state.submission.is_some() {
-        if matches!(code, KeyCode::Esc | KeyCode::Char('q' | 's')) {
-            state.submission = None;
-            state.dirty = true;
-        }
-        return Vec::new();
+        let action = KeyMap::defaults()
+            .resolve_context(Context::Submission, key.into())
+            .or(action);
+        return action.map_or_else(Vec::new, |action| apply(state, action));
     }
     if state.help {
-        if matches!(code, KeyCode::Esc | KeyCode::Char('?') | KeyCode::Char('q')) {
-            state.help = false;
-            state.dirty = true;
-        }
-        return Vec::new();
+        return KeyMap::defaults()
+            .resolve_context(Context::Help, key.into())
+            .filter(|action| *action != Action::Palette)
+            .map_or_else(Vec::new, |action| apply(state, action));
     }
+    let code = key.code;
     if state.filtering {
         match code {
             KeyCode::Esc => {
@@ -783,35 +772,92 @@ pub(super) fn key_update(state: &mut State, key: KeyEvent) -> Vec<Effect> {
         state.dirty = true;
         return state.preview();
     }
+    // These functions consume text before consulting their contextual bindings.
     if let Some(effects) = super::flows::key(state, key) {
         return effects;
     }
-    if code == KeyCode::Char('H') && matches!(state.screen, Screen::Workspace | Screen::Problem) {
+    if state.screen == Screen::Stress
+        && let Some(effects) = super::stress::input(state, key)
+    {
+        return effects;
+    }
+    if let Some(action) = action {
+        return apply(state, action);
+    }
+    if matches!(
+        state.screen,
+        Screen::History | Screen::Comparison | Screen::PaletteResult | Screen::Stress
+    ) {
+        state.dirty = true;
+    }
+    Vec::new()
+}
+
+/// The sole application-level action dispatcher. Screen modules implement
+/// transitions in terms of actions, without knowing their configured keys.
+pub(super) fn apply(state: &mut State, action: Action) -> Vec<Effect> {
+    if state.palette.open {
+        return super::palette::apply(state, action).unwrap_or_default();
+    }
+    if action == Action::Palette {
+        state.help = false;
+        super::palette::open(state);
+        return Vec::new();
+    }
+    if state.active && matches!(action, Action::Interrupt | Action::CancelJob) {
+        state.live.cancels += 1;
+        state.dirty = true;
+        state.note = if state.live.cancels == 1 {
+            "Cancellation requested; x again forces termination"
+        } else {
+            "Force termination requested"
+        }
+        .into();
+        return vec![Effect::Cancel];
+    }
+    if state.submission.is_some() {
+        if matches!(action, Action::Back | Action::Quit | Action::CopySource) {
+            state.submission = None;
+            state.dirty = true;
+        }
+        return Vec::new();
+    }
+    if state.help {
+        if matches!(action, Action::Back | Action::Help | Action::Quit) {
+            state.help = false;
+            state.dirty = true;
+        }
+        return Vec::new();
+    }
+    if let Some(effects) = super::flows::apply(state, action) {
+        return effects;
+    }
+    if action == Action::History && matches!(state.screen, Screen::Workspace | Screen::Problem) {
         return super::history::open(state);
     }
-    if !ctrl_c {
-        if let Some(effects) = super::history::key(state, code) {
+    if action != Action::Interrupt {
+        if let Some(effects) = super::history::apply(state, action) {
             return effects;
         }
-        if let Some(effects) = super::palette::key(state, key) {
+        if let Some(effects) = super::palette::apply(state, action) {
             return effects;
         }
     }
     if state.screen == Screen::Stress
-        && let Some(effects) = super::stress::key(state, key)
+        && let Some(effects) = super::stress::apply(state, action)
     {
         return effects;
     }
     if state.screen == Screen::Transcript
-        && let Some(effects) = super::transcript_state::key(state, code)
+        && let Some(effects) = super::transcript_state::apply(state, action)
     {
         return effects;
     }
-    match code {
-        KeyCode::Char('W') if matches!(state.screen, Screen::Workspace | Screen::Problem) => {
+    match action {
+        Action::Watch if matches!(state.screen, Screen::Workspace | Screen::Problem) => {
             return super::watch::toggle(state);
         }
-        KeyCode::Char('A')
+        Action::CancelOnChange
             if matches!(
                 state.screen,
                 Screen::Workspace | Screen::Problem | Screen::Live
@@ -819,57 +865,56 @@ pub(super) fn key_update(state: &mut State, key: KeyEvent) -> Vec<Effect> {
         {
             return super::watch::setting(state);
         }
-        KeyCode::Char('F') if state.screen == Screen::Workspace => {
+        Action::Fetch if state.screen == Screen::Workspace => {
             return super::flows::open(state, "fetch");
         }
-        KeyCode::Char('a') if state.screen == Screen::Workspace => {
+        Action::Archive if state.screen == Screen::Workspace => {
             return super::flows::open(state, "archive");
         }
-        KeyCode::Char('D') if state.screen == Screen::Workspace => {
+        Action::Doctor if state.screen == Screen::Workspace => {
             return super::flows::inspect(state);
         }
-        KeyCode::Char('u') if state.screen == Screen::Problem => {
+        Action::StageSubmit if state.screen == Screen::Problem => {
             return super::flows::submit(state);
         }
-        KeyCode::Char('S') if state.screen == Screen::Problem => return super::stress::open(state),
-        KeyCode::Char('I') if state.screen == Screen::Problem => {
+        Action::Stress if state.screen == Screen::Problem => return super::stress::open(state),
+        Action::Timeline if state.screen == Screen::Problem => {
             return super::transcript_state::open(state);
         }
-        KeyCode::Esc if state.screen == Screen::Live && state.timeline.awaiting_playback => {
+        Action::Back if state.screen == Screen::Live && state.timeline.awaiting_playback => {
             state.screen = Screen::Transcript;
         }
-        KeyCode::Char('L') => {
+        Action::LastStderr => {
             state.logs = !state.logs;
         }
-        KeyCode::Tab | KeyCode::BackTab if state.screen == Screen::Problem => {
+        Action::Focus if state.screen == Screen::Problem => {
             state.detail_focused = !state.detail_focused;
         }
-        KeyCode::Char('[' | ']') if state.screen == Screen::Problem => {
+        Action::DetailTab { next } if state.screen == Screen::Problem => {
             let count = super::transcript_state::tab_count(state);
-            state.tab = (state.tab
-                + if code == KeyCode::Char(']') {
-                    1
-                } else {
-                    count - 1
-                })
-                % count;
+            state.tab = (state.tab + if next { 1 } else { count - 1 }) % count;
             state.detail_scroll = 0;
             state.detail_horizontal = 0;
         }
-        KeyCode::PageDown | KeyCode::PageUp if state.screen == Screen::Problem => {
-            state.scroll_detail(code == KeyCode::PageDown, state.detail_height);
+        Action::Page { down } if state.screen == Screen::Problem => {
+            state.scroll_detail(down, state.detail_height);
         }
-        KeyCode::Left | KeyCode::Right | KeyCode::Char('h' | 'l' | '0')
+        Action::Horizontal { .. } | Action::LeftEdge
             if state.screen == Screen::Problem && state.detail_focused =>
         {
-            state.detail_horizontal = match code {
-                KeyCode::Left | KeyCode::Char('h') => state.detail_horizontal.saturating_sub(1),
-                KeyCode::Char('0') => 0,
-                _ => state.detail_horizontal.saturating_add(1),
+            state.detail_horizontal = match action {
+                Action::Horizontal { columns } if columns < 0 => state
+                    .detail_horizontal
+                    .saturating_sub(columns.unsigned_abs() as usize),
+                Action::LeftEdge => 0,
+                Action::Horizontal { columns } => {
+                    state.detail_horizontal.saturating_add(columns as usize)
+                }
+                _ => state.detail_horizontal,
             };
             state.detail_reveal = false;
         }
-        KeyCode::Char('d') if state.screen == Screen::Problem => {
+        Action::Diff if state.screen == Screen::Problem => {
             let row = state.current_detail().and_then(|detail| {
                 detail
                     .display_rows(state.unified)
@@ -885,10 +930,10 @@ pub(super) fn key_update(state: &mut State, key: KeyEvent) -> Vec<Effect> {
                 })
                 .unwrap_or(0);
         }
-        KeyCode::Char('w') if state.screen == Screen::Problem => {
+        Action::Whitespace if state.screen == Screen::Problem => {
             state.whitespace = !state.whitespace;
         }
-        KeyCode::Char('e') if !state.active && !state.busy && state.screen != Screen::Live => {
+        Action::Edit if !state.active && !state.busy && state.screen != Screen::Live => {
             let problem = if state.screen == Screen::Workspace {
                 state.selected_problem().map(|p| p.id.clone())
             } else {
@@ -902,7 +947,7 @@ pub(super) fn key_update(state: &mut State, key: KeyEvent) -> Vec<Effect> {
                 return vec![Effect::LoadEditorPath(problem)];
             }
         }
-        KeyCode::Char('s') if state.screen == Screen::Problem && !state.active && !state.busy => {
+        Action::CopySource if state.screen == Screen::Problem && !state.active && !state.busy => {
             if let Some(problem) = state.problem.clone() {
                 state.busy = true;
                 state.note = "Preparing source-copy submission...".into();
@@ -910,7 +955,9 @@ pub(super) fn key_update(state: &mut State, key: KeyEvent) -> Vec<Effect> {
                 return vec![Effect::Submit(problem)];
             }
         }
-        KeyCode::Enter if state.screen == Screen::Problem && !state.active && !state.busy => {
+        Action::RunSelectedTest
+            if state.screen == Screen::Problem && !state.active && !state.busy =>
+        {
             if let Some(report) = state.report()
                 && let Some(test) = report.tests.get(state.test_selected)
             {
@@ -921,7 +968,7 @@ pub(super) fn key_update(state: &mut State, key: KeyEvent) -> Vec<Effect> {
                 );
             }
         }
-        KeyCode::Char('R') if state.screen == Screen::Problem && !state.active && !state.busy => {
+        Action::Rerun if state.screen == Screen::Problem && !state.active && !state.busy => {
             if let Some(report) = state.report()
                 && report.tests.iter().any(|t| t.rerunnable)
             {
@@ -935,26 +982,25 @@ pub(super) fn key_update(state: &mut State, key: KeyEvent) -> Vec<Effect> {
             }
             state.note = "No failed interactive sessions in the shown report".into();
         }
-        KeyCode::Char('?') => {
+        Action::Help => {
             state.help = true;
             state.mouse.help_scroll = 0;
         }
-        KeyCode::Char('q') => {
+        Action::Quit => {
             state.quit = true;
         }
-        _ if ctrl_c => {
+        Action::Interrupt => {
             state.quit = true;
         }
-        KeyCode::Char('/') if state.screen == Screen::Workspace => {
+        Action::Filter if state.screen == Screen::Workspace => {
             state.filtering = true;
         }
-        KeyCode::Esc => {
+        Action::Back | Action::Workspace => {
             state.screen = Screen::Workspace;
             state.filter.clear();
             state.accept_filter();
         }
-        KeyCode::Down | KeyCode::Char('j') | KeyCode::Up | KeyCode::Char('k') => {
-            let down = matches!(code, KeyCode::Down | KeyCode::Char('j'));
+        Action::Move { down } | Action::SelectTest { down } => {
             if state.screen == Screen::Problem && state.detail_focused {
                 state.scroll_detail(down, 1);
                 state.dirty = true;
@@ -990,9 +1036,7 @@ pub(super) fn key_update(state: &mut State, key: KeyEvent) -> Vec<Effect> {
                 state.test_selected = selected;
             }
         }
-        KeyCode::Enter | KeyCode::Right | KeyCode::Left | KeyCode::Char('h' | 'l' | ' ')
-            if state.screen == Screen::Workspace =>
-        {
+        Action::Open | Action::Fold if state.screen == Screen::Workspace => {
             if let Some(row) = state.rows().get(state.selected).cloned() {
                 match row {
                     WorkspaceRow::Contest(name) => {
@@ -1000,9 +1044,7 @@ pub(super) fn key_update(state: &mut State, key: KeyEvent) -> Vec<Effect> {
                             state.collapsed.insert(name);
                         }
                     }
-                    WorkspaceRow::Problem(i)
-                        if matches!(code, KeyCode::Enter | KeyCode::Right | KeyCode::Char('l')) =>
-                    {
+                    WorkspaceRow::Problem(i) if action == Action::Open => {
                         state.problem = Some(state.problems[i].id.clone());
                         state.screen = Screen::Problem;
                         state.test_selected = 0;
@@ -1012,14 +1054,14 @@ pub(super) fn key_update(state: &mut State, key: KeyEvent) -> Vec<Effect> {
                 }
             }
         }
-        KeyCode::Char('t' | 'T') if !state.active && !state.busy => {
+        Action::RunTests { failed } if !state.active && !state.busy => {
             let id = if state.screen == Screen::Workspace {
                 state.selected_problem().map(|p| p.id.clone())
             } else {
                 state.problem.clone()
             };
             if let Some(id) = id {
-                let cases = if code == KeyCode::Char('T') {
+                let cases = if failed {
                     state
                         .history
                         .shown
@@ -1036,7 +1078,7 @@ pub(super) fn key_update(state: &mut State, key: KeyEvent) -> Vec<Effect> {
                 } else {
                     Vec::new()
                 };
-                if code == KeyCode::Char('T') && cases.is_empty() {
+                if failed && cases.is_empty() {
                     state.note = "No failed tests in the latest report".into();
                     state.dirty = true;
                     return Vec::new();
@@ -1044,7 +1086,7 @@ pub(super) fn key_update(state: &mut State, key: KeyEvent) -> Vec<Effect> {
                 return state.start_tests(Request::tests(id, &cases), &cases);
             }
         }
-        KeyCode::Char('r') if !state.active && !state.busy => {
+        Action::Refresh if !state.active && !state.busy => {
             state.remember_test();
             state.history.shown = None;
             let problem = if state.screen == Screen::Workspace {

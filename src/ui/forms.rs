@@ -1,4 +1,5 @@
 //! Guided command models. Clap owns value grammars and cross-field constraints.
+use super::actions::Action;
 use clap::{Arg, ArgAction, Command as ClapCommand, CommandFactory, Parser};
 use ratatui::{
     Frame,
@@ -362,26 +363,76 @@ impl Form {
         }
         result
     }
-    pub fn key(&mut self, key: KeyEvent) {
-        if self.reviewing {
+    pub fn input(&mut self, key: KeyEvent) {
+        if !self.reviewing {
+            let field = &mut self.fields[self.selected];
             match key.code {
-                KeyCode::PageDown | KeyCode::Down => self.scroll = self.scroll.saturating_add(8),
-                KeyCode::PageUp | KeyCode::Up => self.scroll = self.scroll.saturating_sub(8),
+                KeyCode::Backspace => {
+                    if field.kind == Kind::Flag {
+                        field.value.clear();
+                    } else {
+                        field.value.pop();
+                    }
+                    field.error = field.validate().err();
+                    self.error.clear();
+                    return;
+                }
+                KeyCode::Char(' ')
+                    if field.kind == Kind::Flag
+                        || field
+                            .arg
+                            .get_num_args()
+                            .is_some_and(|n| n.min_values() == 0) =>
+                {
+                    self.apply(Action::ToggleValue);
+                    return;
+                }
+                KeyCode::Char(c) if !key.modifiers.contains(KeyModifiers::CONTROL) => {
+                    if field.kind != Kind::Flag && field.value.len() < 8192 {
+                        field.value.push(c);
+                    }
+                    field.error = field.validate().err();
+                    self.error.clear();
+                    return;
+                }
+                _ => {}
+            }
+        }
+        if !self.reviewing {
+            self.validate_focused();
+        }
+    }
+    pub fn validate_focused(&mut self) {
+        let field = &mut self.fields[self.selected];
+        field.error = field.validate().err();
+        self.error.clear();
+    }
+    pub fn apply(&mut self, action: Action) {
+        if self.reviewing {
+            match action {
+                Action::Page { down: true } | Action::Move { down: true } => {
+                    self.scroll = self.scroll.saturating_add(8)
+                }
+                Action::Page { down: false } | Action::Move { down: false } => {
+                    self.scroll = self.scroll.saturating_sub(8)
+                }
                 _ => {}
             }
             return;
         }
-        match key.code {
-            KeyCode::PageDown => self.scroll = self.scroll.saturating_add(8),
-            KeyCode::PageUp => self.scroll = self.scroll.saturating_sub(8),
-            KeyCode::Tab | KeyCode::Down => self.selected = (self.selected + 1) % self.fields.len(),
-            KeyCode::BackTab | KeyCode::Up => {
+        match action {
+            Action::Page { down: true } => self.scroll = self.scroll.saturating_add(8),
+            Action::Page { down: false } => self.scroll = self.scroll.saturating_sub(8),
+            Action::Field { previous: false } => {
+                self.selected = (self.selected + 1) % self.fields.len()
+            }
+            Action::Field { previous: true } => {
                 self.selected = (self.selected + self.fields.len() - 1) % self.fields.len()
             }
             _ => {
                 let field = &mut self.fields[self.selected];
-                match (&field.kind, key.code) {
-                    (_, KeyCode::Char(' '))
+                match (&field.kind, action) {
+                    (_, Action::ToggleValue)
                         if field
                             .arg
                             .get_num_args()
@@ -393,40 +444,32 @@ impl Form {
                             field.value.clear();
                         }
                     }
-                    (Kind::Flag, KeyCode::Char(' ')) => {
+                    (Kind::Flag, Action::ToggleValue) => {
                         field.value = if field.value.is_empty() {
                             "true".into()
                         } else {
                             String::new()
                         };
                     }
-                    (Kind::Choice(choices), KeyCode::Left | KeyCode::Right) => {
+                    (Kind::Choice(choices), Action::ChooseValue { next }) => {
                         let current = choices
                             .iter()
                             .position(|v| v == &field.value)
                             .map_or(0, |i| i + 1);
-                        let next = if key.code == KeyCode::Right {
+                        let index = if next {
                             (current + 1) % (choices.len() + 1)
                         } else {
                             (current + choices.len()) % (choices.len() + 1)
                         };
-                        field.value = next
+                        field.value = index
                             .checked_sub(1)
                             .map(|i| choices[i].clone())
                             .unwrap_or_default();
                     }
-                    (Kind::Flag, KeyCode::Backspace) => {
-                        field.value.clear();
-                    }
-                    (_, KeyCode::Backspace) => {
-                        field.value.pop();
-                    }
-                    (Kind::Flag, _) => {}
-                    (_, KeyCode::Char(c))
-                        if !key.modifiers.contains(KeyModifiers::CONTROL)
-                            && field.value.len() < 8192 =>
+                    (_, Action::ToggleValue)
+                        if field.kind != Kind::Flag && field.value.len() < 8192 =>
                     {
-                        field.value.push(c)
+                        field.value.push(' ')
                     }
                     _ => {}
                 }

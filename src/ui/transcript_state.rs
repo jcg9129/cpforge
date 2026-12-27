@@ -1,5 +1,5 @@
 //! Transcript navigation and playback effects, kept separate from common UI state.
-use ratatui::crossterm::event::KeyCode;
+use super::actions::{Action, Playback};
 
 use super::{
     documents::Report,
@@ -237,7 +237,7 @@ pub fn playback_request(problem: String, job: &str, test: &str, mode: char) -> R
     }
 }
 
-pub fn key(state: &mut State, code: KeyCode) -> Option<Vec<Effect>> {
+pub fn apply(state: &mut State, action: Action) -> Option<Vec<Effect>> {
     let chunk_page = usize::from(
         (state.size.1.saturating_sub(9) / 3)
             .saturating_sub(2)
@@ -249,33 +249,35 @@ pub fn key(state: &mut State, code: KeyCode) -> Option<Vec<Effect>> {
         .position(|i| *i == state.timeline.selected)
         .unwrap_or(0);
     let timeline = &mut state.timeline;
-    match code {
-        KeyCode::Esc => {
+    match action {
+        Action::Back => {
             state.problem = Some(timeline.source_problem.clone());
             state.screen = Screen::Problem;
         }
-        KeyCode::Char('f') => {
+        Action::Direction => {
             timeline.filter = (timeline.filter + 1) % 3;
             if !timeline.visible().contains(&timeline.selected) {
                 timeline.selected = timeline.visible().first().copied().unwrap_or(0);
             }
         }
-        KeyCode::Char('g') => timeline.selected = visible.first().copied().unwrap_or(0),
-        KeyCode::Char('G') => timeline.selected = visible.last().copied().unwrap_or(0),
-        KeyCode::Down | KeyCode::Char('j') => {
+        Action::Boundary { last: false } => {
+            timeline.selected = visible.first().copied().unwrap_or(0)
+        }
+        Action::Boundary { last: true } => timeline.selected = visible.last().copied().unwrap_or(0),
+        Action::Move { down: true } => {
             timeline.selected = visible
                 .get(position.saturating_add(1))
                 .copied()
                 .unwrap_or(timeline.selected);
         }
-        KeyCode::Up | KeyCode::Char('k') => {
+        Action::Move { down: false } => {
             timeline.selected = visible
                 .get(position.saturating_sub(1))
                 .copied()
                 .unwrap_or(timeline.selected);
         }
-        KeyCode::Char('n' | 'N') => {
-            let forward = code == KeyCode::Char('n');
+        Action::Marker { previous } => {
+            let forward = !previous;
             let candidates = visible
                 .into_iter()
                 .filter(|i| {
@@ -295,7 +297,7 @@ pub fn key(state: &mut State, code: KeyCode) -> Option<Vec<Effect>> {
                 timeline.selected = next;
             }
         }
-        KeyCode::Char('D') => {
+        Action::Divergence => {
             if let Some(row) = timeline.divergence() {
                 timeline.filter = 0;
                 timeline.selected = row;
@@ -316,14 +318,19 @@ pub fn key(state: &mut State, code: KeyCode) -> Option<Vec<Effect>> {
             state.dirty = true;
             return Some(Vec::new());
         }
-        KeyCode::PageDown | KeyCode::PageUp => {
-            timeline.scroll_chunk(code == KeyCode::PageDown, chunk_page);
+        Action::Page { down } => {
+            timeline.scroll_chunk(down, chunk_page);
             state.dirty = true;
             return Some(Vec::new());
         }
-        KeyCode::Char(mode @ ('P' | 'B' | 'E'))
+        Action::Playback { mode }
             if !state.active && !state.busy && timeline.saved_report.is_none() =>
         {
+            let mode = match mode {
+                Playback::Current => 'P',
+                Playback::Preserved => 'B',
+                Playback::Eager => 'E',
+            };
             let problem = timeline.source_problem.clone();
             let persistent = timeline.session.as_ref().is_some_and(|s| s.persistent);
             if persistent && mode == 'B' {
@@ -356,7 +363,7 @@ pub fn key(state: &mut State, code: KeyCode) -> Option<Vec<Effect>> {
             state.dirty = true;
             return Some(vec![Effect::Start(request)]);
         }
-        KeyCode::Char('?' | 'q' | 'L' | 'c') => return None,
+        Action::Help | Action::Quit | Action::LastStderr | Action::Interrupt => return None,
         _ => return Some(Vec::new()),
     }
     timeline.chunk_scroll = 0;

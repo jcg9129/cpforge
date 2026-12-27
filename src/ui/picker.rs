@@ -8,6 +8,7 @@ use ratatui::{
     widgets::{Block, Borders, List, ListItem, ListState, Paragraph},
 };
 
+use super::actions::{Action as UiAction, Context, KeyMap};
 use super::{documents::clean, theme::Theme};
 use crate::{
     error::Error,
@@ -105,19 +106,14 @@ impl Picker {
         if key.kind == KeyEventKind::Release {
             return Action::Continue;
         }
-        let count = self.visible().len();
+        let action = KeyMap::defaults().resolve_context(Context::Picker, key.into());
+        // q has always cancelled this picker, even while its filter is nonempty.
+        if matches!(action, Some(UiAction::Quit | UiAction::Interrupt)) {
+            return self.apply(action.expect("cancellation action"));
+        }
         match key.code {
-            KeyCode::Esc | KeyCode::Char('q') => return Action::Cancel,
-            KeyCode::Char('c') if key.modifiers.contains(KeyModifiers::CONTROL) => {
-                return Action::Cancel;
-            }
-            KeyCode::Enter => {
-                if let Some(row) = self.visible().get(self.selected) {
-                    return Action::Select(row.identity.clone());
-                }
-            }
-            KeyCode::Down => self.selected = (self.selected + 1).min(count.saturating_sub(1)),
-            KeyCode::Up => self.selected = self.selected.saturating_sub(1),
+            KeyCode::Esc => return self.apply(UiAction::Back),
+            KeyCode::Enter => return self.apply(UiAction::Open),
             KeyCode::Backspace => {
                 self.filter.pop();
                 self.selected = 0;
@@ -131,10 +127,31 @@ impl Picker {
                 self.filter.push(c);
                 self.selected = 0;
             }
-            _ => {}
+            _ => {
+                if let Some(action) = action {
+                    return self.apply(action);
+                }
+            }
         }
         if crate::query::Query::problems(&self.filter).is_ok() {
             self.accepted_filter.clone_from(&self.filter);
+        }
+        Action::Continue
+    }
+    fn apply(&mut self, action: UiAction) -> Action {
+        let count = self.visible().len();
+        match action {
+            UiAction::Back | UiAction::Quit | UiAction::Interrupt => return Action::Cancel,
+            UiAction::Open => {
+                if let Some(row) = self.visible().get(self.selected) {
+                    return Action::Select(row.identity.clone());
+                }
+            }
+            UiAction::Move { down: true } => {
+                self.selected = (self.selected + 1).min(count.saturating_sub(1))
+            }
+            UiAction::Move { down: false } => self.selected = self.selected.saturating_sub(1),
+            _ => {}
         }
         Action::Continue
     }
@@ -184,10 +201,7 @@ impl Picker {
             &mut state,
         );
         frame.render_widget(
-            Paragraph::new(
-                "Type query (tag:dp, OR, -word) · Up/Down move · Enter select · Esc/q cancel",
-            )
-            .style(theme.dim()),
+            Paragraph::new(super::keys::picker_footer()).style(theme.dim()),
             areas[2],
         );
     }
@@ -395,5 +409,15 @@ mod tests {
             picker.key(key(KeyCode::Char('s')));
             assert_eq!(picker.key(key(code)), Action::Cancel);
         }
+    }
+    #[test]
+    fn filter_keeps_j_and_slash_while_q_keeps_its_cancel_meaning() {
+        let mut picker = picker();
+        for c in "j/".chars() {
+            assert_eq!(picker.key(key(KeyCode::Char(c))), Action::Continue);
+        }
+        assert_eq!(picker.filter, "j/");
+        assert_eq!(picker.key(key(KeyCode::Char('q'))), Action::Cancel);
+        assert_eq!(picker.filter, "j/");
     }
 }
