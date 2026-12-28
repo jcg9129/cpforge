@@ -148,7 +148,7 @@ mod cpp {
         assert!(
             matches!(
                 finding["sanitizer"].as_str(),
-                Some("libstdcxx" | "address_sanitizer")
+                Some("libstdcxx" | "libcxx" | "address_sanitizer")
             ),
             "{report}"
         );
@@ -161,6 +161,11 @@ mod cpp {
                     .as_str()
                     .unwrap()
                     .contains("buffer-overflow")
+                || finding["message"]
+                    .as_str()
+                    .unwrap()
+                    .contains("index out of bounds"),
+            "{report}"
         );
         if finding["sanitizer"] == "libstdcxx" {
             assert!(
