@@ -142,20 +142,7 @@ impl SelectionOutcome {
     }
 }
 fn partial(problem: &ProblemOutcome) -> bool {
-    problem.placeholder == Some(PlaceholderState::Created)
-        || problem.storage.outcome == "conflict"
-        || (problem.storage.outcome == "committed"
-            && problem.storage.findings.iter().any(|f| {
-                matches!(
-                    f.split(':').next().unwrap_or(f),
-                    "metadata_conflict"
-                        | "metadata_not_applied"
-                        | "metadata_pending"
-                        | "history_pending"
-                        | "history_blocked"
-                        | "journal_pending"
-                )
-            }))
+    problem.placeholder == Some(PlaceholderState::Created) || problem.storage.partial()
 }
 
 /// Enumerate once, apply labels and the 50-member bound, then fetch sequentially

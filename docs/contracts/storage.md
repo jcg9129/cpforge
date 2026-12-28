@@ -506,7 +506,7 @@ native error, never treated as success.
 | `.cpforge/fetch/<p>/journal.toml` | tool | no-clobber under the lock, atomic replace at its metadata phase; removed when its transaction finishes or is reconciled (§5.8.7) |
 | `.cpforge/fetch/<p>/txn-<txn>.toml` | tool, durable | no-clobber under the lock; never rewritten or removed by cpf (§5.8.10) |
 | `.cpforge/fetch/<p>/status.toml` | tool | atomic replace under the lock (§5.8.9) |
-| `<problem-dir>/tests.toml` `[fetch]`, entry `download`; `problem.toml` `[problem]` `url`, `title`, `kind`, `limits`; `contest.toml` `[contest]` | tool fields | edit transaction by `cpf fetch` (§5.8), never another command; a placeholder (§5.8.15) writes only `url`, in its staged record |
+| `<problem-dir>/tests.toml` `[fetch]`, entry `download`; `problem.toml` `[problem]` `url`, `title`, `kind`, `limits`; `contest.toml` `[contest]` | tool fields | edit transaction by `cpf fetch` or `cpf listen` through the same engine (§5.8); a placeholder (§5.8.15) writes only `url`, in its staged record |
 | `<problem-dir>/stress/`, `<problem-dir>/stress/failures/` | user once created | created with `create_dir` under the lock by saved-failure promotion when absent (stress contract §7.5); never removed or renamed; other entries of `stress/` are user files cpf ignores |
 | `<problem-dir>/stress/failures/<id>/` | user once published | published complete by `publish_dir_noclobber` under the lock (stress contract §7.5); **never modified, renamed or deleted** by cpf; read only as untrusted input (stress contract §7.6) |
 | `.cpforge/submit/<p>/<vid>/` | tool, immutable | published by a no-clobber directory rename under the lock (submission contract §5.3, §6.7); never modified; removed only by `cpf clean` when unreferenced (submission contract §11.1) or moved by archive retirement |
@@ -1750,7 +1750,7 @@ command; nothing else depends on it.
 
 #### 5.8.10 History and provenance
 
-- `txn-<txn>.toml`: `schema = 1` for online/cache, `schema = 2` for saved pages, `txn`, `identity`, `outcome` (`committed`,
+- `txn-<txn>.toml`: `schema = 1` for online/cache, `schema = 2` for saved pages or Companion payloads, `txn`, `identity`, `outcome` (`committed`,
   `rolled_back`, `conflict`, `failed`), `fetched_at`, `url`, `[[pair]]`
   (`ordinal`, `outcome` of §5.8.5) and `[[file]]` (`path`, `sha256`, `side`
   `input` | `answer`, `ordinal`, `role`, optional `test`), plus the
@@ -1779,6 +1779,18 @@ command; nothing else depends on it.
   writes. Parsing failures publish no problem or revision; they use the usual
   failed-attempt status rules. No placeholder is offered or created; combining
   `--from-html` and `--create-on-failure` is usage (2).
+- **Companion input (W7c):** `cpf listen` injects validated samples and
+  metadata into this same transaction engine, without HTTP. It accepts both
+  remote and local identities, preserving the explicit identity when deriving
+  a site-layout path (a local slug can resemble a remote key). History and
+  journals use schema 2 provenance with `source = "companion"`, the supplied
+  URL in both URL fields, receipt time and the SHA-256 of the exact JSON body;
+  there is no HTTP status or cache hit. For a missing URL on a local problem,
+  history/provenance URL strings are empty and no `[problem] url` is added.
+  `[problem] group` (at most 1024 bytes) is an optional sixth field in the
+  recoverable metadata diff. Published limits, title, kind, sample revision
+  rules and file-I/O handling remain the ordinary fetch rules. This extends
+  the schema-2 source enum; schema-1 online/cache records are unchanged.
 - **Size**: each record is bounded (64 pairs, at most four files per pair,
   cpf-chosen names, catalog paths ≤ 255 bytes) and checked at step 2. The
   *set* of records is not bounded: it grows by at most one record per

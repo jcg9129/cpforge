@@ -35,8 +35,7 @@ pub(super) fn build(
     hashes: &[[String; 2]],
     out: &mut Outcome,
 ) -> Result<Option<Plan>> {
-    let directory =
-        crate::workspace::layout::by_key(guard.root(), "problems", attempt.name.as_str())?;
+    let directory = problem_directory(guard.root(), &attempt.identity)?;
     let path = directory.join("tests.toml");
     let bytes = record_bytes(&path)?;
     require_base(bytes.as_deref(), &attempt.bases.catalog)?;
@@ -369,7 +368,8 @@ pub(super) fn build(
         }
     }
     for (field, new) in [
-        ("url", Some(value(&parsed.url))),
+        ("url", (!parsed.url.is_empty()).then(|| value(&parsed.url))),
+        ("group", attempt.companion_group.as_ref().map(value)),
         ("title", parsed.title.as_ref().map(value)),
         ("kind", parsed.kind.as_ref().map(value)),
         ("limits.time_ms", parsed.time_ms.map(value)),

@@ -32,6 +32,30 @@ or `view3.php?chapterid=<n>`) fetch samples and metadata through the public JSON
 API. Requests are spaced 10 seconds apart. Saved HTML is unsupported because
 the Moodle page is a shell; refetch online or from the offline API cache.
 
+## Receive from your browser
+
+Install [Competitive Companion](https://github.com/jmerle/competitive-companion#installation),
+then start its receiver inside your workspace:
+
+```sh
+cpf listen --once --switch
+```
+
+Click the extension's plus button on a problem or contest page. Known URLs
+use the same identities and paths as `cpf fetch`; other problems get local
+names. Samples, title and limits come directly from the browser, without
+network requests. Existing problems follow fetch's refetch rules, preserving
+edited samples. Batches do not create workspace contests.
+
+The default loopback port is 27121. If it is busy, try `--port 10043`.
+Without `--once`, the receiver continues until Ctrl-C. `--switch` selects the
+last problem, and `--json` or `--events` provides machine output.
+File I/O is supported; regex input warns and leaves I/O unset. Interactive
+problems need a configured interactor and their sent tests are dropped.
+Only extension or absent Origins and loopback Host headers are accepted;
+requests need JSON and a Content-Length, with a 32 MiB body cap.
+Refresh the UI Problems screen to see new problems.
+
 ## Find a contest
 
 Open the contest picker in your terminal:

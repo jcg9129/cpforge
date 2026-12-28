@@ -189,6 +189,14 @@ impl<W: Write> Delivery<W> {
         self.finished = true;
         Ok(())
     }
+    /// Deliver a non-job stream line without finalizing the stream.
+    pub(crate) fn stream_line(&mut self, bytes: &[u8]) -> Result<(), Error> {
+        self.line(bytes)?;
+        if let Err(error) = self.writer.flush() {
+            return self.fail(error);
+        }
+        Ok(())
+    }
     /// Exactly one encoded document followed by a newline and a successful flush.
     pub fn document(&mut self, bytes: &[u8]) -> Result<(), Error> {
         self.line(bytes)?;

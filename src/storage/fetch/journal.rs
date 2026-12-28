@@ -170,7 +170,7 @@ fn catalog(parent: &dyn TableLike) -> Result<(), String> {
 
 fn metadata(parent: &dyn TableLike) -> Result<(), String> {
     let mut seen = BTreeSet::new();
-    for diff in list(parent, "metadata", 5)?.into_iter().flatten() {
+    for diff in list(parent, "metadata", 6)?.into_iter().flatten() {
         keys(diff, &["field", "old", "new"])?;
         let field = string(diff, "field")?;
         if !seen.insert(field) {
@@ -181,7 +181,7 @@ fn metadata(parent: &dyn TableLike) -> Result<(), String> {
             "url" => new
                 .as_str()
                 .is_some_and(|s| !s.is_empty() && s.len() <= 2048),
-            "title" => new.as_str().is_some_and(|s| s.len() <= 1024),
+            "title" | "group" => new.as_str().is_some_and(|s| s.len() <= 1024),
             "kind" => new.as_str().is_some_and(|s| s.len() <= 64),
             "limits.time_ms" | "limits.memory_bytes" => new
                 .as_integer()
@@ -226,7 +226,7 @@ fn decode(doc: &DocumentMut) -> Result<Journal, String> {
         return Err("invalid txn".into());
     }
     let identity = string(root, "identity")?;
-    crate::names::RemoteIdentity::parse(identity).map_err(|e| e.to_string())?;
+    crate::names::ProblemIdentity::parse(identity).map_err(|e| e.to_string())?;
     let create = root
         .get("create")
         .and_then(Item::as_bool)
@@ -240,7 +240,7 @@ fn decode(doc: &DocumentMut) -> Result<Journal, String> {
             if !hash(string(step, "after_sha256")?) {
                 return Err("invalid metadata digest".into());
             }
-            if list(root, "metadata", 5)?.is_none_or(ArrayOfTables::is_empty) {
+            if list(root, "metadata", 6)?.is_none_or(ArrayOfTables::is_empty) {
                 return Err("metadata phase without diff".into());
             }
         }

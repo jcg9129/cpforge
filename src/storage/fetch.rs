@@ -98,7 +98,7 @@ fn fields(doc: &DocumentMut) -> Result<History, String> {
     let outcome = string(table, "outcome")?;
     if !["committed", "rolled_back", "conflict", "failed"].contains(&outcome)
         || !time(string(table, "fetched_at")?)
-        || string(table, "url")?.is_empty()
+        || (string(table, "url")?.is_empty() && !identity.starts_with("local:"))
         || string(table, "url")?.len() > 2048
     {
         return Err("invalid history header".into());
@@ -118,14 +118,14 @@ fn fields(doc: &DocumentMut) -> Result<History, String> {
                     "from_cache",
                 ],
             )?;
-            if string(p, "source")? != "file"
+            if !["file", "companion"].contains(&string(p, "source")?)
                 || string(p, "url")? != string(table, "url")?
                 || string(p, "final_url")? != string(table, "url")?
                 || string(p, "fetched_at")? != string(table, "fetched_at")?
                 || !hash(string(p, "body_sha256")?)
                 || p.get("from_cache").and_then(Item::as_bool) != Some(false)
             {
-                return Err("invalid saved-page provenance".into());
+                return Err("invalid file/companion provenance".into());
             }
         }
         _ => return Err("provenance disagrees with history schema".into()),

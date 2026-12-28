@@ -14,9 +14,12 @@
 mod artifacts;
 mod cache;
 mod contests;
+mod listen;
 mod tabs;
 pub use cache::{CacheClear, encode_cache_clear};
 pub use contests::{ContestsDocument, encode_contests};
+pub use listen::{ListenBatch, ListenDocument, ListenProblem, encode_listen};
+pub(crate) use listen::{encode_listen_final, encode_listen_header, encode_listen_receipt};
 pub use tabs::{TabEntry, TabsDocument, encode_tabs};
 mod events;
 mod fetch;

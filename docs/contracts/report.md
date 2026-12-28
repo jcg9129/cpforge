@@ -2787,7 +2787,8 @@ code through; the child's status is in the report and the stderr summary
   while the S §5.8.1 selection is resolved (an unsupported URL, a failed
   enumeration, the bulk refusals), writes the §4.12 `error` document with
   `command` `fetch` and its class, `site` or `usage` among them); later
-  `cpf test ls`). A per-command flag; elsewhere clap rejects it (2):
+  `cpf test ls`, `cpf tabs`, `cpf contests`, and `cpf listen` (the `listen`
+  document below; `--events` is also supported)). A per-command flag; elsewhere clap rejects it (2):
   `cpf tag`, `untag` and `mark` have no document; nor have `cpf archive
   --close` and `cpf quarantine`; nor have `cpf fetch --history` and `cpf
   interactor-test` (neither accepts `--events` either: its jobs' reports
@@ -3057,6 +3058,44 @@ exit 2. Tabs documents are stdout-only and never persisted as reports.
 The workspace's TOML record is independent of this report schema. Fixtures
 and independent reconstruction: `src/report/wire/fixtures/tabs_documents.json`
 and `tabs_oracle.py`.
+
+**`listen` document** (`cpf listen --json`, W7c, schema 1):
+
+```text
+{schema: 1, document: "listen", platform: "unix"|"windows",
+ port: integer(1..65535), cancelled: bool,
+ problems: [{identity: canonical-problem-identity, title: string,
+             tests: integer(0..64), outcome: "committed"|"unchanged"|"failed",
+             warnings: [string], batch: Batch|null}],
+ batches: [Batch]}
+Batch = {id: string(1..128 bytes), received: integer(0..size),
+         size: integer(1..10000)}
+```
+
+Rows appear in arrival order, once per distinct problem within a batch.
+`tests` counts sent samples actually admitted (zero for interactive problems).
+`failed` normalises fetch's unsuccessful publication outcomes; `warnings`
+retains its detailed findings. A row's batch contains progress at that receipt
+(`received` >= 1); the top-level list contains final progress, sorted by batch
+id, with no duplicate ids. Unbatched receipts have null batch. There is no
+fixed byte bound for this long-running command. Reports are stdout-only.
+Exit 0 means the batch was stored, storage failure uses 8, partial publication
+uses 9 (the same classification as fetch), unavailable ports
+use 10, delivery uses 11; cancellation follows §5.3 (Unix signal re-raise after
+report delivery). Pre-listen failures use the standard `error` document with
+command `listen`. Invalid requests get HTTP 4xx and one stderr warning, rather
+than terminating the report.
+
+`cpf listen --events` uses a non-job stream: the schema-1 `event_stream`
+header has `platform`, `command: "listen"`, `cpf_version`, `output: false`.
+Each receipt is `{event: "problem_received", seq: integer(1..), problem: <row>}`.
+The final envelope is `{event: "report", report: <listen document>}`. There
+are no job/run events. Rejected requests and duplicate deliveries do not emit
+receipt events. As with other machine commands, stdout contains compact JSON
+lines only, and all writes use the delivery failure path.
+Fixtures and independent oracle: `src/report/wire/fixtures/listen_documents.json`,
+`listen_events.json` and `listen_oracle.py`. Typed encoder/reader validates
+schema, platform, identities, port, outcomes, test count and batch ranges.
 
 **`contests` document** (`cpf contests <site> --json`, W4d, schema 1):
 
@@ -4446,6 +4485,7 @@ capped list followed by `<name>_dropped`, `[T; ≤n]` a bounded list.
 | `archive_plan` | `cpf archive --json` (plan mode) | never | §6.1 | none |
 | `archive` | `cpf archive --apply --json`, `--resume --json` | never | §6.1 | none |
 | `restore` | `cpf restore --json` | never | §6.1 | none |
+| `listen` | `cpf listen --json`, final `--events` report | never | §6.1 | no fixed byte bound |
 | `tabs` | `cpf tabs --json` | never | §6.1 | at most nine entries; no fixed byte bound |
 | `contests` | `cpf contests <site> --json` | never | §6.1, sites contract §12 | none |
 | `fetch` | `cpf fetch --json` | never | §6.1, sites contract §11.2 | none |
@@ -4824,8 +4864,10 @@ final envelope `report` {`report`}.
 ### A.5 Non-job documents (§6.1, §4.12, §4.15)
 
 - `error`: `command` (any command token, including `fetch`, `status`,
-  `ls`, `search`, `notes`, `archive`, `restore`, `stress`,
+  `listen`, `ls`, `search`, `notes`, `archive`, `restore`, `stress`,
   `submit_prep`), `class`, `exit`, `error`, `diagnostics` + dropped.
+- `listen` (schema 1): `port`, `cancelled`, `problems` [{`identity`, `title`,
+  `tests`, `outcome`, `warnings`, `batch`}], `batches` [{`id`, `received`, `size`}].
 - `tabs` (schema 1): `current` (one-based JSON integer or null), `tabs`
   [{`n`, `kind` (`problem`, `contest`), `ref`, `name`, `missing`, `status`}].
 - `status`: `problems` [`Problem` {`problem`, `tags`, `user_status`,

@@ -22,6 +22,7 @@ pub enum DocumentKind {
     CacheClear,
     Contests,
     Tabs,
+    Listen,
 }
 impl DocumentKind {
     pub const fn token(self) -> &'static str {
@@ -44,6 +45,7 @@ impl DocumentKind {
             Self::CacheClear => "cache_clear",
             Self::Contests => "contests",
             Self::Tabs => "tabs",
+            Self::Listen => "listen",
         }
     }
 }
@@ -73,6 +75,7 @@ mod tests {
             DocumentKind::CacheClear,
             DocumentKind::Contests,
             DocumentKind::Tabs,
+            DocumentKind::Listen,
         ] {
             let bytes = serde_json::to_vec(&kind).unwrap();
             assert_eq!(bytes, format!("\"{}\"", kind.token()).as_bytes());

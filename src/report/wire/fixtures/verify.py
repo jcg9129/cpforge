@@ -1863,6 +1863,8 @@ if __name__ == "__main__":
     verify_schema()
     from tabs_oracle import verify as verify_tabs
     verify_tabs()
+    from listen_oracle import verify as verify_listen
+    verify_listen()
     from cache_clear_oracle import verify as verify_cache_clear
     verify_cache_clear()
     verify()

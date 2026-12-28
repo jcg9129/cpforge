@@ -124,6 +124,9 @@ pub fn read_document_kind(bytes: &[u8]) -> Result<crate::report::DocumentKind> {
     if kind == crate::report::DocumentKind::Contests {
         read_contests(bytes)?;
     }
+    if kind == crate::report::DocumentKind::Listen {
+        read_listen(bytes)?;
+    }
     if kind == crate::report::DocumentKind::Tabs {
         read_tabs(bytes)?;
     }
@@ -1026,4 +1029,15 @@ pub(crate) fn validate_fetch_extensions(value: &serde_json::Value) -> Result<()>
         }
     }
     Ok(())
+}
+
+/// Validate a complete schema-1 Companion receiver report.
+pub fn read_listen(bytes: &[u8]) -> Result<super::ListenDocument> {
+    let value = read_json(bytes)?;
+    let result: super::ListenDocument =
+        serde_json::from_value(value.clone()).map_err(|_| Error("invalid listen document"))?;
+    super::listen::validate(&result)?;
+    let expected = serde_json::to_value(&result).map_err(|_| Error("invalid listen document"))?;
+    super::value::required(&value, &expected)?;
+    Ok(result)
 }

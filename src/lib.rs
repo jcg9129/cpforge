@@ -41,6 +41,7 @@ pub mod http;
 pub mod job_command;
 pub mod jobs;
 mod list;
+mod listen;
 pub mod names;
 mod notes;
 mod organisation;
@@ -106,6 +107,7 @@ pub fn run(mut cli: Cli) -> Result<exit::ExitCode, Error> {
             return ui::run(reference.or(cli.problem), cli.config, ascii);
         }
         Some(Command::Fetch(args)) => return fetch_command::run(args, cli.config),
+        Some(Command::Listen(args)) => return listen::run(args, cli.config),
         Some(Command::Contests(args)) => return contests::run(args, cli.config),
         Some(Command::Tabs(args)) => return tabs::run(args, cli.config),
         Some(Command::Archive(args)) => return archive::run(args, cli.config),

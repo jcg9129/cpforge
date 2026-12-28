@@ -12,7 +12,7 @@ use super::asset::RootAsset;
 use super::download::DownloadArea;
 use super::journal::{Journal, classify_journal};
 use super::status::Status;
-use crate::names::{Identifier, ProblemIdentity, RemoteIdentity, Resolution, collision_key};
+use crate::names::{Identifier, ProblemIdentity, Resolution, collision_key};
 use crate::storage::{
     self, Conflict, EditError, ErrorKind, Published, Record, WorkspaceGuard, WorkspaceLock,
 };
@@ -71,6 +71,22 @@ impl Outcome {
             outcome: outcome.into(),
             ..Self::default()
         }
+    }
+    /// The shared fetch/listen partial-publication classification.
+    pub(crate) fn partial(&self) -> bool {
+        self.outcome == "conflict"
+            || (self.outcome == "committed"
+                && self.findings.iter().any(|finding| {
+                    matches!(
+                        finding.split(':').next().unwrap_or(finding),
+                        "metadata_conflict"
+                            | "metadata_not_applied"
+                            | "metadata_pending"
+                            | "history_pending"
+                            | "history_blocked"
+                            | "journal_pending"
+                    )
+                }))
     }
     fn publication(&mut self, result: Published) {
         if let storage::Durability::Uncertain(error) = result.durability {
@@ -172,6 +188,11 @@ fn record_bytes(path: &Path) -> Result<Option<Vec<u8>>> {
         other => Err(format!("record unavailable: {other:?}").into()),
     }
 }
+/// Keep the explicit identity: a local slug can resemble a remote durable key.
+fn problem_directory(root: &Path, identity: &str) -> Result<PathBuf> {
+    let identity = ProblemIdentity::parse(identity).map_err(|e| e.to_string())?;
+    crate::workspace::layout::problem(root, &identity).map_err(Failure::from)
+}
 fn check_problem(doc: &DocumentMut, identity: &str) -> std::result::Result<(), String> {
     crate::workspace_files::check_problem(doc)?;
     if crate::selection::problem_identity(doc)? != identity {
@@ -196,11 +217,7 @@ struct Bases {
 }
 impl Bases {
     fn read(guard: &WorkspaceGuard<'_>, name: &Identifier, identity: &str) -> Result<Self> {
-        let directory = guard.check_path(crate::workspace::layout::by_key(
-            guard.root(),
-            "problems",
-            name.as_str(),
-        )?)?;
+        let directory = guard.check_path(problem_directory(guard.root(), identity)?)?;
         let expected = ProblemIdentity::parse(identity).map_err(|e| e.to_string())?;
         let (resolution, _, _) =
             crate::selection::inspect_problem_for(guard.root(), name, Some(&expected))
@@ -277,6 +294,7 @@ pub struct Attempt {
     disable_removed: bool,
     config_path: Option<PathBuf>,
     provenance: Option<Table>,
+    companion_group: Option<String>,
 }
 impl Attempt {
     pub(crate) fn creates(&self) -> bool {
@@ -318,7 +336,7 @@ impl Attempt {
         if !super::time(attempted_at) {
             return Err("invalid attempt time".into());
         }
-        RemoteIdentity::parse(identity).map_err(|e| e.to_string())?;
+        ProblemIdentity::parse(identity).map_err(|e| e.to_string())?;
         let name = ProblemIdentity::parse(identity)
             .map_err(|e| e.to_string())?
             .name()
@@ -344,6 +362,7 @@ impl Attempt {
                 disable_removed: false,
                 config_path: None,
                 provenance: None,
+                companion_group: None,
             })
         })();
         result.map_err(|error: Failure| {
@@ -368,11 +387,11 @@ impl Attempt {
         self
     }
 
-    /// Retain saved-page provenance in the recoverable publication plan.
+    /// Retain saved-page or Companion provenance in the recoverable publication plan.
     pub(crate) fn with_provenance(mut self, provenance: &crate::sites::Provenance) -> Self {
-        if provenance.source == Some("file") {
+        if matches!(provenance.source, Some("file" | "companion")) {
             let mut table = Table::new();
-            table["source"] = value("file");
+            table["source"] = value(provenance.source.expect("source"));
             table["url"] = value(&provenance.url);
             table["final_url"] = value(&provenance.final_url);
             table["fetched_at"] = value(&provenance.fetched_at);
@@ -380,6 +399,12 @@ impl Attempt {
             table["from_cache"] = value(false);
             self.provenance = Some(table);
         }
+        self
+    }
+
+    /// Companion metadata travels through the same recoverable metadata plan.
+    pub(crate) fn with_companion_group(mut self, group: Option<String>) -> Self {
+        self.companion_group = group;
         self
     }
 
@@ -503,7 +528,7 @@ impl Attempt {
                 .attachment
                 .as_ref()
                 .is_some_and(|bytes| !parsed.identity.starts_with("ojuz:") || bytes.len() > 8 << 20)
-            || parsed.url.is_empty()
+            || (parsed.url.is_empty() && !parsed.identity.starts_with("local:"))
             || parsed.url.len() > 2048
             || !super::time(&parsed.fetched_at)
             || parsed.title.as_ref().is_some_and(|s| s.len() > 1024)
@@ -656,8 +681,7 @@ impl Attempt {
                 Ok(n)
             }
         }
-        let problem =
-            crate::workspace::layout::by_key(guard.root(), "problems", self.name.as_str())?;
+        let problem = problem_directory(guard.root(), &self.identity)?;
         let tests = guard.create_dir_all(problem.join("tests"))?;
         let target = test_path(&problem, &planned.path);
         #[cfg(feature = "storage-test-hooks")]
@@ -725,9 +749,7 @@ impl Attempt {
         out: &mut Outcome,
     ) -> Result<()> {
         let asset = RootAsset::for_identity(&journal.identity).expect("asset identity");
-        let target =
-            crate::workspace::layout::by_key(guard.root(), "problems", self.name.as_str())?
-                .join(asset.path());
+        let target = problem_directory(guard.root(), &self.identity)?.join(asset.path());
         let bytes = fs::read(self.area.path().join(asset.path())).map_err(|e| e.to_string())?;
         let intent = &journal.document[asset.key()];
         if digest(&bytes) != intent["sha256"].as_str().expect("checked asset digest") {
@@ -953,7 +975,7 @@ fn publish_creation(
         ) {
             return Err("name_taken".to_owned().into());
         }
-        let target = crate::workspace::layout::by_key(guard.root(), "problems", name.as_str())?;
+        let target = problem_directory(guard.root(), &journal.identity)?;
         guard.create_dir_all(target.parent().expect("problem parent"))?;
         match storage::publish_dir_noclobber(guard, &stage, &target) {
             Ok(published) => out.publication(published),
@@ -1068,7 +1090,7 @@ fn point(recovered: bool, live: &'static str, recovery: &'static str) {
 
 fn commit_catalog(
     guard: &WorkspaceGuard<'_>,
-    name: &Identifier,
+    _name: &Identifier,
     journal: &Journal,
     recovered: bool,
     out: &mut Outcome,
@@ -1077,7 +1099,7 @@ fn commit_catalog(
     let test_guard = guard.fetch_test_step("catalog");
     #[cfg(feature = "storage-test-hooks")]
     let guard = &test_guard;
-    let directory = crate::workspace::layout::by_key(guard.root(), "problems", name.as_str())?;
+    let directory = problem_directory(guard.root(), &journal.identity)?;
     let path = directory.join("tests.toml");
     let base = journal.document["base"]["catalog"]
         .as_str()
@@ -1270,11 +1292,10 @@ fn metadata(
     let test_guard = guard.fetch_test_step("metadata");
     #[cfg(feature = "storage-test-hooks")]
     let guard = &test_guard;
-    let directory = match crate::workspace::layout::by_key(guard.root(), "problems", name.as_str())
-    {
+    let directory = match problem_directory(guard.root(), &journal.identity) {
         Ok(directory) => directory,
         Err(error) => {
-            out.findings.push(error.to_string());
+            out.findings.push(error.reason);
             return false;
         }
     };

@@ -32,7 +32,7 @@ cpf --version
   a top-level option. With no command, cpf prints help.
 
 Global options may appear after the subcommand. `--problem` is rejected
-with `fetch`, `tabs`, `tag`, `untag`, `mark`, `archive`, `restore`, `quarantine`,
+with `fetch`, `listen`, `tabs`, `tag`, `untag`, `mark`, `archive`, `restore`, `quarantine`,
 `cache` and `prune`; use target operands where available. `notes` and `edit` accept
 it only without their own operands. It selects a problem, never a contest.
 
@@ -71,6 +71,90 @@ Test completion reads catalog IDs without opening test inputs or answers.
 Re-source the registration after upgrading `cpf` (bash and zsh do this on
 shell startup with the lines above; regenerate the fish file). Its dynamic
 completion protocol is tied to the installed version.
+
+## Receiving problems from the browser
+
+Install [Competitive Companion](https://github.com/jmerle/competitive-companion#installation)
+([Chrome / Edge](https://chromewebstore.google.com/detail/competitive-companion/cjnmckjndlpiamhfimnnjmnckgghkjbl),
+[Firefox](https://addons.mozilla.org/en-US/firefox/addon/competitive-companion/)),
+open a workspace, then run:
+
+```sh
+cpf listen
+cpf listen --port 10043 --once --switch
+cpf listen --once --json
+cpf listen --events
+```
+
+Click the extension's plus button on a problem or contest page. `listen`
+receives one problem per request, without fetching anything from the network.
+It binds only `127.0.0.1`, on port **27121** by default. Competitive Companion
+tries 1327, 4244, 6174, 10042, 10043, 10045 and 27121 simultaneously, plus its
+configured custom ports. Run only one receiver for a workspace. If a port is
+occupied, use `--port` with another default port, such as 10043 (unavailable
+resource exit 10). Custom ports must also be configured in the extension.
+
+The command keeps running until Ctrl-C and prints one receipt line per stored
+problem. `--once` exits after the first complete batch: a single unbatched
+problem, or all distinct problems sharing a `batch.id`, up to its
+`batch.size`. Duplicates within a batch reuse the previous response (200 for successful
+storage, 500 for failure) and are stored only once.
+Inconsistent batch sizes are rejected. An interrupted listener reports partial
+batch counts. `--switch` selects each stored problem through `cpf switch`,
+including matching tabs' `current`, the `active` link and trusted `on_switch`
+hooks; the last stored problem is current. Without this flag the selection
+stays as it was. `--json` writes a final `listen` report; `--events` streams a
+header, one `problem_received` event per distinct problem, then a final report.
+These two flags are mutually exclusive. Diagnostics and receipt lines go to
+stderr, leaving stdout available for machine output.
+
+Recognised problem URLs use fetch's identity registry, including sites without
+a parser, and the same workspace path as `cpf fetch`. Other URLs, and missing
+URLs, produce local problems: a lowercase ASCII slug of the title, or `problem`
+when no portable slug exists, with `-2`, `-3`, etc. on collision. The active
+workspace layout applies, just as for `cpf add`. URL and group are recorded in
+`[problem]` metadata when supplied. New problems and refetches use fetch's
+transaction engine, template creation, placeholder filling, edited-download
+protection and `file_io_changed` warnings. Provenance source is `companion`,
+with the SHA-256 of the received JSON, rather than a downloaded page.
+
+Payload fields map as follows:
+
+- `name` becomes the title; `tests` become samples in the supplied order,
+  preserving the sent bytes. `timeLimit` is milliseconds and `memoryLimit` is
+  converted from MiB to bytes. Omitted limits remain unavailable.
+- File input/output names become `[config] io` for new problems, using the
+  same portable component and collision checks as fetch. Standard I/O is the
+  default. Regex input cannot be represented: it warns and leaves `io` unset.
+- Interactive problems retain title, limits and kind, but sent tests are
+  dropped with a warning to configure an interactor. cpforge cannot run them
+  safely without that configuration.
+- `testType: multiNumber` preserves the tests as sent. `languages` and unknown
+  fields are ignored. Missing tests default to an empty list; missing
+  `interactive` defaults to false. Titles are required. A batch never creates
+  a workspace contest; creating contest membership may be added later.
+
+Requests are handled sequentially, with each publication using the workspace
+lock. A synchronous **200 with an empty body** means storage succeeded; storage
+failure returns 500 and is included in the report. Bad requests return 4xx,
+print one warning without the body and leave the listener running. Limits:
+64 KiB of headers, **32 MiB body** (`listen::http::BODY_CAP`), 64 tests,
+8 MiB per sample side, 10 seconds total read time and a 10-second write timeout.
+`Content-Length` is required; chunked requests are unsupported. Names, file
+paths, limits and batch sizes are validated before publication.
+
+Only `POST /` with `Content-Type: application/json` is accepted (an optional
+charset parameter is allowed). Web pages therefore need a CORS preflight;
+`OPTIONS` receives 405 without CORS allow headers. HTTP(S) and other web page
+Origins are rejected; only a missing Origin or `chrome-extension://` /
+`moz-extension://` Origin is allowed. `Host` must be `localhost:<port>`,
+`127.0.0.1:<port>` or `[::1]:<port>` for the listening port, preventing DNS
+rebinding. No payload field is executed. Configured workspace templates and
+explicitly enabled switch hooks follow the existing trust rules.
+
+The UI Problems screen currently reloads on explicit refresh, rather than
+watching filesystem changes. Refresh it to see newly received problems.
+There is no UI listener in this command.
 
 ## Workspace and selection
 
