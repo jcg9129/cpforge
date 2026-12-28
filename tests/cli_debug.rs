@@ -179,7 +179,9 @@ mod cpp {
         let stderr = String::from_utf8_lossy(&human.stderr);
         assert!(
             stderr.contains("[debug]")
-                && (stderr.contains("libstdc++ debug") || stderr.contains("AddressSanitizer")),
+                && (stderr.contains("libstdc++ debug")
+                    || stderr.contains("libc++ hardening")
+                    || stderr.contains("AddressSanitizer")),
             "{stderr}"
         );
         assert!(!stderr.lines().any(|line| line.trim() == "RE"), "{stderr}");

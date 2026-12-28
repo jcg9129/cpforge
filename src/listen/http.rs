@@ -139,6 +139,35 @@ fn read(
     bytes.extend_from_slice(&buffer[..n]);
     Ok(())
 }
+/// Respond to a rejected request, then linger briefly: closing a socket with
+/// unread request bytes makes the kernel reset the connection, which can
+/// discard the response before the client reads it. Bounded in time and
+/// bytes so one client cannot hold the single-connection loop.
+pub(super) fn respond_rejected(stream: &mut TcpStream, status: u16) {
+    respond(stream, status);
+    let _ = stream.flush();
+    if stream.shutdown(std::net::Shutdown::Write).is_err() {
+        return;
+    }
+    let deadline = Instant::now() + Duration::from_secs(1);
+    let mut buffer = [0; 8192];
+    let mut drained = 0usize;
+    while drained < 1024 * 1024 {
+        let Some(left) = deadline
+            .checked_duration_since(Instant::now())
+            .filter(|left| !left.is_zero())
+        else {
+            break;
+        };
+        if stream.set_read_timeout(Some(left)).is_err() {
+            break;
+        }
+        match stream.read(&mut buffer) {
+            Ok(0) | Err(_) => break,
+            Ok(n) => drained += n,
+        }
+    }
+}
 pub(super) fn respond(stream: &mut TcpStream, status: u16) {
     let reason = match status {
         200 => "OK",

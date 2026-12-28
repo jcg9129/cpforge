@@ -395,7 +395,7 @@ fn execute(
 }
 fn reject(stream: &mut std::net::TcpStream, code: u16, message: &str) {
     crate::stderrln!("cpf: warning: rejected request ({code}): {message}");
-    http::respond(stream, code);
+    http::respond_rejected(stream, code);
 }
 fn one_line(value: &str) -> String {
     value

@@ -1420,6 +1420,9 @@ pub(crate) fn doctor(
             );
         }
     }
+    // Probe capabilities before the supervised C++ debug probe: a helper run
+    // that is the process's first spawn selects the non-cgroup fallback.
+    let capabilities = crate::supervisor::capabilities();
     if !invalid {
         output.push_str(&tool_lines(&loaded, &request, selected.as_ref()));
         output.push_str(&crate::debug_doctor::check(&request, &loaded));
@@ -1450,7 +1453,6 @@ pub(crate) fn doctor(
             "supervisor runtime launch probe: not performed (C++ debug probe is separate)\n",
         );
     }
-    let capabilities = crate::supervisor::capabilities();
     let unsupported_memory = Err("unsupported_platform".to_owned());
     for (name, probe) in [
         (
