@@ -404,7 +404,7 @@ include iteration numbers.
 `cpf doctor` builds and runs a tiny C++ program with the effective cpp debug
 profile. Its `cpp debug: OK` or `cpp debug: failed (...)` line explains missing
 compilers, rejected flags or runtime failures. Compilation and execution share
-a two-second safety deadline. Doctor retains its existing text-only interface.
+a 20-second safety deadline. Doctor retains its existing text-only interface.
 
 ## Test catalog commands
 
