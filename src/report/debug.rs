@@ -11,7 +11,6 @@ pub enum Sanitizer {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct SanitizerFinding {
     pub execution: Option<u32>,
     pub iteration: Option<String>,
@@ -38,7 +37,6 @@ impl SanitizerFinding {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct DebugReport {
     pub unapplied_inherited_limits: Vec<String>,
     pub safety_deadline: bool,
@@ -100,7 +98,15 @@ pub fn detect(stderr: &[u8], sources: &[String], execution: u32) -> Option<Sanit
     let location = prefix.lines().find_map(|line| {
         sources.iter().find_map(|source| {
             let basename = std::path::Path::new(source).file_name()?.to_str()?;
-            let start = line.find(&format!("{basename}:"))?;
+            // The basename must start a path component: `domain.cpp:42` is
+            // not `main.cpp:42`.
+            let needle = format!("{basename}:");
+            let start = line.match_indices(&needle).map(|(i, _)| i).find(|&i| {
+                line[..i]
+                    .chars()
+                    .next_back()
+                    .is_none_or(|c| matches!(c, '/' | '\\' | '(' | '\'' | '"') || c.is_whitespace())
+            })?;
             let tail = &line[start..];
             let end = tail
                 .find(|c: char| c.is_whitespace() || c == ')')
@@ -127,6 +133,12 @@ pub fn detect(stderr: &[u8], sources: &[String], execution: u32) -> Option<Sanit
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn location_requires_a_whole_path_component() {
+        let stderr = "==1==ERROR: AddressSanitizer: heap-buffer-overflow on address 0x1\n    #0 0x1 in f /w/src/domain.cpp:42:5\n    #1 0x2 in main /w/src/main.cpp:7:3\n";
+        let finding = detect(stderr.as_bytes(), &["main.cpp".to_owned()], 1).unwrap();
+        assert_eq!(finding.location.as_deref(), Some("main.cpp:7:3"));
+    }
     #[test]
     fn recorded_diagnostics() {
         let samples = [

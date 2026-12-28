@@ -76,7 +76,7 @@ fn probe(request: &config::ConfigRequest, effective: &config::LoadedConfig) -> R
     };
     let baseline = exec::Baseline::capture();
     // A sanitizer build alone can take several seconds on a cold or busy machine.
-    let deadline = Instant::now() + Duration::from_secs(20);
+    let deadline = Instant::now() + Duration::from_secs(10);
     for build in [true, false] {
         let ctx = if build {
             exec::Context::target_build(&target, dirs.clone(), bindings.clone())
