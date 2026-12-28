@@ -22,7 +22,9 @@ pub use creation::{CreationError, Creator};
 pub(crate) use creation::{post_run, post_run_observed};
 pub(crate) mod file_io;
 pub use file_io::{OutputFileSpec, StagedInput};
+mod doctor;
 mod events;
+pub(crate) use doctor::{OUTPUT_BUDGET as DOCTOR_OUTPUT_BUDGET, doctor_probe};
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 mod forward;
 pub use capture::{

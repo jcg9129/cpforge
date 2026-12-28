@@ -296,6 +296,8 @@ pub struct RootOutcome {
 #[doc(hidden)]
 #[derive(Clone, Debug, Default)]
 pub struct SpawnOptions {
+    /// Doctor helper: both child streams share stdout's bounded capture pipe.
+    pub merge_output: bool,
     #[cfg(target_os = "linux")]
     pub cgroup_owner: Option<crate::storage::job::JobOwner>,
     #[cfg(target_os = "linux")]

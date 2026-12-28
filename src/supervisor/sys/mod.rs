@@ -20,6 +20,8 @@ pub(super) use linux::{
 };
 
 #[cfg(any(target_os = "linux", target_os = "macos"))]
+pub(super) use unix::clone_writer;
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 pub(super) use unix::direct_pipe;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 pub(super) use unix::{InputEnd, console_write, input_pipe};

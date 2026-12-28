@@ -133,6 +133,11 @@ impl Captures {
         #[cfg(any(target_os = "linux", target_os = "macos"))]
         creation: &crate::supervisor::creation::CreationState,
     ) -> Result<Self, NotStarted> {
+        if opts.merge_output
+            && (!matches!(stdout, OutputSpec::Capture(_)) || !matches!(stderr, OutputSpec::Null))
+        {
+            return Err(NotStarted::Unsupported);
+        }
         let count = [&*stdout, &*stderr]
             .iter()
             .filter(|spec| {
@@ -218,8 +223,8 @@ impl Captures {
             }
         }
         for (stream, output, test) in [
-            (Stream::Stdout, stdout, &opts.stdout_sink),
-            (Stream::Stderr, stderr, &opts.stderr_sink),
+            (Stream::Stdout, &mut *stdout, &opts.stdout_sink),
+            (Stream::Stderr, &mut *stderr, &opts.stderr_sink),
         ] {
             if !matches!(output, OutputSpec::Capture(_)) {
                 continue;
@@ -318,6 +323,16 @@ impl Captures {
                 worker,
             });
             *output = OutputSpec::Pipe(pipe.child);
+        }
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        if opts.merge_output {
+            creation.check()?;
+            let OutputSpec::Pipe(output) = stdout else {
+                unreachable!("merged capture prepared above")
+            };
+            *stderr = OutputSpec::Pipe(supervisor::ChildEnd {
+                inner: sys::clone_writer(&output.inner).map_err(NotStarted::Setup)?,
+            });
         }
         Ok(captures)
     }

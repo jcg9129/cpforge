@@ -77,6 +77,12 @@ pub(in crate::supervisor) fn into_stdio(writer: Writer) -> Stdio {
     writer.into()
 }
 
+/// A second child stream sharing the same pipe, atomically close-on-exec.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+pub(in crate::supervisor) fn clone_writer(writer: &Writer) -> io::Result<Writer> {
+    writer.try_clone()
+}
+
 /// Piped stdin: the child end stays blocking, only the parent writer is async.
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 pub(in crate::supervisor) type InputEnd = OwnedFd;

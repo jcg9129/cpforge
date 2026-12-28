@@ -22,7 +22,8 @@ persistence settlement §6.2, iteration events §9; the lifecycle itself is
 `Submit` and `SubmitProbe` §2 and their defaults §5.5 for the `submit` job
 of the submission contract, `submit.md` §6; the helper operation
 `ClipboardHelper` §2 with the sink `Null`, the cleanup result `Released`
-and its root-exit rule §4.1 step 6, submission contract §9.3) and the
+and its root-exit rule §4.1 step 6, submission contract §9.3), the doctor
+helper `DoctorProbe` (§2, bounded memory capture and normal containment), and the
 file-I/O additions (staging of the input file into a solution run's
 `cwd/`, the stdin of such a run, collection of the output file under the
 capture caps, its reservations and scratch removal §5.6, and the checker's
@@ -32,8 +33,9 @@ contract §6.2 `io`, the verdicts and report members report contract
 `../design-checkers.md`.
 
 **Helper operations** (the one normative statement
-of the `ClipboardHelper` lifecycle; the submission contract §9.3 refers
-here). A helper run is an ordinary supervised run outside any job plan:
+of helper lifecycles; the submission contract §9.3 refers here for
+`ClipboardHelper`). A helper run is an ordinary supervised run outside any
+job plan. The `ClipboardHelper` lifecycle is:
 
 1. *Host.* The caller (the source-copy command, or a `submit` job at
    phase A) opens a **helper host**: it reserves atomically, without
@@ -68,6 +70,54 @@ here). A helper run is an ordinary supervised run outside any job plan:
    The host then closes its creation queue, which hands the thread and its
    credit to the cleanup poller (§3.3). Orderly exit and force exit treat
    the helper like any run (§3.4, §8.2).
+
+The separate **`DoctorProbe`** helper runs each of `cpf doctor`'s effective
+C++ debug build and run stages. It does not use the clipboard handoff.
+
+1. *Host and admission.* Each stage opens its own helper host with
+   `Creator::start`, then reserves one cleanup slot and its transfer entry
+   with `admit`, then calls `create_root` on that host. Host reservation or
+   thread creation failure is `NotStarted{Worker}`; run reservation failure
+   is `NotStarted{CleanupCapacity}`. Setup failures use §3.4's `NotStarted`
+   reasons. All reservations precede child creation.
+2. *I/O.* Stdin is `Null`. Stdout and stderr share one pipe and one bounded
+   `Sink::Memory` capture (recorded in the in-memory stdout capture), with
+   a fixed **64 KiB combined budget**, `Exceed::Kill`, and no events. The
+   creation thread opens the pipe and duplicates its child writer CLOEXEC
+   before spawn; setup failure is `NotStarted{Setup}`. The async reader
+   follows §5's observation, drain and transfer rules. It needs no credited
+   worker thread; there is no sink worker, file or uncredited pipe-reader
+   thread. Stored diagnostics stay bounded at 64 KiB, and the doctor line
+   shows at most the first **4 KiB** of a failed stage's combined output,
+   including when a deadline or output cap stops the stage.
+3. *Inputs and deadline.* Program, arguments, complete environment and cwd
+   come directly from the resolved effective stage. No local limits or
+   measurements are requested. The caller starts one **10 s shared budget**
+   before preparing the build stage. Immediately before each helper call,
+   it passes the remaining duration as `RunControls.wall_deadline`; an
+   exhausted budget refuses the next stage. A wall stop fails the probe
+   with `10 s probe deadline reached`. As in §3.4, setup duration is outside
+   the supervisor wall-deadline guarantee. A failed stage prevents the
+   next stage from starting.
+4. *Containment and observation.* Normal root observation and containment
+   apply on Linux and macOS: root exit follows §4.1 step 6; a stop trigger
+   follows step 7 then step 6. Kill, reap and cleanup verification are
+   unchanged, and cleanup is never `Released`. Linux uses the process-group
+   path, without a run cgroup or memory sampler: helpers have no persisted
+   job, lease or cgroup ownership marker (§4.1). This exemption applies to
+   the doctor as well as the clipboard; it does not exempt containment
+   cleanup. If the helper is the first spawn, select the process-wide
+   non-cgroup fallback before spawning, as for the clipboard. Platforms
+   without supervisor root creation (currently Windows) return
+   `NotStarted{Unsupported}`; they must not launch an unsupervised probe.
+5. *Teardown and persistence.* `wait_root` receives `RunControls`, then the
+   creator is dropped, closing its queue and transferring its thread and
+   credit to the cleanup poller. Transfer, resource release and exit follow
+   §§3.3–3.4 as for any run. Nothing is persisted: no spec, record, capture
+   file or `cleanup.log`. The caller's existing `.cpf-doctor-debug-<id>`
+   scratch directory under the workspace (or invocation cwd), including the
+   source and binary, is removed by its `Scratch` drop. Only the diagnostic
+   line leaves the operation.
 
 MUST / MUST NOT / never are requirements. Defaults are overridable by
 configuration (see `config.md`) unless marked *fixed*. Where a guarantee is
@@ -114,7 +164,7 @@ pub struct ResolvedExecutionSpec {
     pub stage: Stage,                    // Build | Run | Command | Hook | Checker | Validator
                                          // | Interactor | Bridge (judging, §§2.1, 2.3) | Generator | Brute
                                          // (stress contract §3.1)
-                                         // | Submit | SubmitProbe | ClipboardHelper
+                                         // | Submit | SubmitProbe | ClipboardHelper | DoctorProbe
     pub program: PathBuf,                // resolved executable; shell mode already turned into program+args (configuration contract)
     pub args: Vec<OsString>,
     pub cwd: PathBuf,                    // absolute (storage contract decides which directory)
@@ -134,6 +184,7 @@ pub struct ResolvedExecutionSpec {
 pub struct StreamPolicy {
     pub sink: Sink,                      // File(PathBuf) | Forward(ConsoleStream) | Discard
                                          // | Null (ClipboardHelper only)
+                                         // | Memory (DoctorProbe: bounded combined capture)
                                          // | Connected(PeerRef) (reserved, §9a)
     pub budget: u64,                     // output budget on observed bytes, independent of sink
     pub on_exceed: Exceed,               // Kill | Discard
@@ -147,7 +198,8 @@ On Unix, cpf sets `PWD` to the child's working directory unless the stage's
 The spec is immutable. The supervisor never reads configuration or workspace
 files. Declared artifacts (design §5.2) are validated by build orchestration
 (build planning), not by the supervisor. Every run persists its resolved spec as a
-versioned record (location: storage contract); `spec_digest` is SHA-256 over a canonical
+versioned record (location: storage contract), except helper operations
+above, which persist nothing; `spec_digest` is SHA-256 over a canonical
 encoding: Unix `OsString` as raw bytes, Windows as WTF-16 code units,
 length-prefixed, fields in declaration order. `spec.json` encodes native
 values as report contract §3.3 `ns`; `spec_digest` is unaffected (it is
@@ -711,6 +763,10 @@ diagnose an absent `record.json`.
   maximum is 32 credited threads plus these three. Every
   admitted run holds a slot from admission to resources released, so at most
   **4 runs are admitted concurrently** (an interactive pair needs 2).
+- **Helper hosts** use the same credited creation threads and run slots;
+  the helper-specific admission and sinks are defined under Helper operations
+  above (`ClipboardHelper` and `DoctorProbe`). An async memory-capture reader
+  adds no worker credit.
 - **Workers** (except the post-run cwd worker below, all created before
   any child exists): per job, one
   creation thread and one persistence thread, created at job start after
@@ -788,7 +844,7 @@ Sequential mode retains its existing stalled-walker refusal behaviour.
 
 ### 3.4 Creation
 
-- Each job's **creation thread** (§3.3) performs every potentially blocking setup step in order: opening stdin and
+- Each job's or helper host's **creation thread** (§3.3) performs every potentially blocking setup step in order: opening stdin and
   sink files, creating pipes, the job object (Windows), the OS creation call.
   Async code never performs them.
   Run-directory creation, recipe resolution (deferred program completion and
@@ -913,6 +969,12 @@ uses no run cgroup or memory sampler; its spec requests no measurements
 or local limits (memory, pids or CPU). If it is the process's first spawn
 and no leased job marker can be prepared, select the process-group
 fallback for that process before spawning; do not initialise cgroups later.
+
+`DoctorProbe` also uses no run cgroup or memory sampler: like the
+clipboard, it has no leased job marker and requests no measurements or
+local limits. It uses the same first-spawn process-group fallback rule
+above, but always keeps normal containment cleanup (steps 6–7), never
+`Released`.
 
 Each ordinary run gets an exclusively created `cpf-<pid>/run-<n>` leaf (`n` a
 process-wide, monotonically increasing checked `u64`, never reused).
