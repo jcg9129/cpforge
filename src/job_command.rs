@@ -2377,8 +2377,14 @@ fn build_summary(report: &FinalizedReport) -> Vec<String> {
 
 /// Execute the captured on-switch plan after the selection transaction ended.
 /// Selection is already committed: ordinary admission/execution failures warn.
-pub(crate) fn switch_hooks(selected: &Selected, config: LoadedConfig) -> ExitCode {
-    let cancel = CancelState::new();
+pub(crate) fn switch_hooks(
+    selected: &Selected,
+    config: LoadedConfig,
+    shared_cancel: Option<CancelState>,
+) -> ExitCode {
+    let standalone = shared_cancel.is_none();
+    // Each hook job freezes its own verdict; invocation cancellation stays live.
+    let cancel = shared_cancel.map_or_else(CancelState::new, |cancel| cancel.job_state());
     let mut signals = None;
     let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(
         || -> Result<Option<Arc<FinalizedReport>>, Error> {
@@ -2418,10 +2424,12 @@ pub(crate) fn switch_hooks(selected: &Selected, config: LoadedConfig) -> ExitCod
                 .enable_all()
                 .build()
                 .map_err(|e| Error::Infrastructure(format!("hook runtime: {e}")))?;
-            signals = Some(
-                CancelSignals::install(cancel.clone())
-                    .map_err(|e| Error::Infrastructure(format!("signal listener: {e}")))?,
-            );
+            if standalone {
+                signals = Some(
+                    CancelSignals::install(cancel.clone())
+                        .map_err(|e| Error::Infrastructure(format!("signal listener: {e}")))?,
+                );
+            }
             check_cancel(&cancel)?;
             let lock = WorkspaceLock::new(&selected.root)?;
             let registered = register_job(

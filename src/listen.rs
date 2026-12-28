@@ -111,10 +111,8 @@ fn execute(
         .set_nonblocking(true)
         .map_err(|e| Error::Infrastructure(e.to_string()))?;
     let cancel = CancelState::new();
-    let mut signals = Some(
-        crate::cancel_signals::CancelSignals::install(cancel.clone())
-            .map_err(|e| Error::Internal(e.to_string()))?,
-    );
+    let signals = crate::cancel_signals::CancelSignals::install(cancel.clone())
+        .map_err(|e| Error::Internal(e.to_string()))?;
     let mut report = ListenDocument {
         schema: 1,
         document: DocumentKind::Listen,
@@ -185,7 +183,8 @@ fn execute(
                 }
             }
         }
-        let identity = match remote {
+        let local = remote.is_none();
+        let mut identity = match remote {
             Some(p) => p.identity.to_string(),
             None => local_identity(&root, &payload.name, &lock)?,
         };
@@ -200,35 +199,10 @@ fn execute(
                 "interactive problem: configure an interactor; sent tests were dropped".into(),
             );
         }
-        let tests = if payload.interactive {
-            Vec::new()
+        let test_count = if payload.interactive {
+            0
         } else {
-            payload
-                .tests
-                .iter()
-                .map(|t| [t.input.as_bytes().to_vec(), t.output.as_bytes().to_vec()])
-                .collect()
-        };
-        let test_count = tests.len();
-        let parsed = ParsedProblem {
-            identity: identity.clone(),
-            url: payload.url.clone(),
-            title: Some(payload.name.clone()),
-            kind: Some(
-                if payload.interactive {
-                    "interactive"
-                } else {
-                    "batch"
-                }
-                .into(),
-            ),
-            io: payload.io().map_err(Error::Internal)?,
-            time_ms: payload.time_limit,
-            memory_bytes: payload.memory_limit.map(|n| n * 1024 * 1024),
-            samples: tests,
-            checker: None,
-            attachment: None,
-            fetched_at: at.clone(),
+            payload.tests.len()
         };
         let provenance = crate::sites::Provenance {
             source: Some("companion"),
@@ -239,13 +213,74 @@ fn execute(
             from_cache: false,
             body_sha256: format!("{:x}", Sha256::digest(&bytes)),
         };
-        let outcome = match Attempt::prepare_report(&lock, &identity, &at) {
-            Ok(attempt) => attempt
-                .with_config_path(config.clone())
-                .with_provenance(&provenance)
-                .with_companion_group(payload.group)
-                .finish(&lock, Ok(Box::new(parsed)), &at),
-            Err(refusal) => refusal,
+        let mut retries = 0;
+        let outcome = loop {
+            // Test the allocation/prepare gap without changing production I/O.
+            if local && retries == 0 {
+                crate::storage::crash::stderr_barrier("listen.local_allocated");
+            }
+            let attempt = if local {
+                Attempt::prepare_create_report(&lock, &identity, &at)
+            } else {
+                Attempt::prepare_report(&lock, &identity, &at)
+            };
+            if local && retries == 0 && attempt.is_ok() {
+                crate::storage::crash::stderr_barrier("listen.local_prepared");
+            }
+            let outcome = match attempt {
+                Ok(attempt) => {
+                    let parsed = ParsedProblem {
+                        identity: identity.clone(),
+                        url: payload.url.clone(),
+                        title: Some(payload.name.clone()),
+                        kind: Some(
+                            if payload.interactive {
+                                "interactive"
+                            } else {
+                                "batch"
+                            }
+                            .into(),
+                        ),
+                        io: payload.io().map_err(Error::Internal)?,
+                        time_ms: payload.time_limit,
+                        memory_bytes: payload.memory_limit.map(|n| n * 1024 * 1024),
+                        samples: if payload.interactive {
+                            Vec::new()
+                        } else {
+                            payload
+                                .tests
+                                .iter()
+                                .map(|t| {
+                                    [t.input.as_bytes().to_vec(), t.output.as_bytes().to_vec()]
+                                })
+                                .collect()
+                        },
+                        checker: None,
+                        attachment: None,
+                        fetched_at: at.clone(),
+                    };
+                    attempt
+                        .with_config_path(config.clone())
+                        .with_provenance(&provenance)
+                        .with_companion_group(payload.group.clone())
+                        .finish(&lock, Ok(Box::new(parsed)), &at)
+                }
+                Err(refusal) => refusal,
+            };
+            // A new name may be taken before prepare or before commit. Neither
+            // case may refetch it; allocate again, with bounded contention retries.
+            if local
+                && retries < 100
+                && ((outcome.outcome == "refused"
+                    && outcome.findings.iter().any(|f| f == "name_taken"))
+                    || (outcome.outcome == "conflict"
+                        && outcome.findings.iter().any(|f| f == "base_changed")))
+            {
+                retries += 1;
+                identity = local_identity(&root, &payload.name, &lock)?;
+                continue;
+            }
+            break outcome;
         };
         if outcome.partial() && status == ExitCode::Success {
             status = ExitCode::Partial;
@@ -266,9 +301,12 @@ fn execute(
             }
         }
         if stored && args.switch && !cancel.token().is_cancelled() {
-            // Explicit switch owns a signal listener while executing its hooks.
-            drop(signals.take());
-            match crate::selection::switch(&identity, config.clone(), false) {
+            match crate::selection::switch_with_cancellation(
+                &identity,
+                config.clone(),
+                false,
+                Some(cancel.clone()),
+            ) {
                 Ok(code) if code != ExitCode::Success => status = code,
                 Ok(_) => {}
                 Err(error) => {
@@ -276,10 +314,6 @@ fn execute(
                     warnings.push(format!("switch failed: {error}"));
                 }
             }
-            signals = Some(
-                crate::cancel_signals::CancelSignals::install(cancel.clone())
-                    .map_err(|e| Error::Internal(e.to_string()))?,
-            );
         }
         let batch = payload.batch.map(|batch| {
             let state = batches
@@ -339,7 +373,8 @@ fn execute(
             break;
         }
     }
-    report.cancelled = cancel.token().is_cancelled();
+    // Fold in a pending signal even if the control thread has not run yet.
+    report.cancelled = cancel.cancellation().is_some();
     report.batches = batches.iter().map(|(id, b)| b.row(id)).collect();
     for batch in report.batches.iter().filter(|b| b.received < b.size) {
         crate::stderrln!(
@@ -356,7 +391,7 @@ fn execute(
     } else if args.events {
         delivery.document(&encoded(wire::encode_listen_final(&report))?)?;
     }
-    Ok(signals.map_or(status, |signals| signals.finish(status)))
+    Ok(signals.finish(status))
 }
 fn reject(stream: &mut std::net::TcpStream, code: u16, message: &str) {
     crate::stderrln!("cpf: warning: rejected request ({code}): {message}");

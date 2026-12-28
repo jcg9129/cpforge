@@ -46,15 +46,20 @@ impl Fixture {
             .env("APPDATA", self.0.join("user"))
             .env_remove("CPF_HOOK_DEPTH")
             .env_remove("CPF_STORAGE_CRASH_AT")
-            .env_remove("CPF_STORAGE_PAUSE_AT");
+            .env_remove("CPF_STORAGE_PAUSE_AT")
+            .env_remove("CPF_STORAGE_BARRIER_DIR");
         c
     }
     fn listen(&self, flags: &[&str]) -> Listener {
+        self.listen_with(flags, |_| {})
+    }
+    fn listen_with(&self, flags: &[&str], configure: impl FnOnce(&mut Command)) -> Listener {
         let reserve = TcpListener::bind("127.0.0.1:0").unwrap();
         let port = reserve.local_addr().unwrap().port();
         drop(reserve);
         let stderr = self.0.join("listener-stderr");
         let mut command = self.command(&["listen", "--port", &port.to_string()]);
+        configure(&mut command);
         let child = command
             .args(flags)
             .stdout(Stdio::piped())
@@ -462,7 +467,7 @@ fn extension_origin_allowed_and_occupied_port_is_unavailable_resource() {
     l.done(0);
 }
 
-// Unix signals and a POSIX shell are needed only for these two lifecycle tests.
+// These lifecycle tests need Unix signals or a POSIX shell.
 // All other HTTP/publication tests run on Windows as well.
 #[cfg(unix)]
 #[test]
@@ -488,6 +493,87 @@ fn ctrl_c_reports_partial_batch_and_delivers_json_before_signal_exit() {
     assert_eq!(doc.batches[0].received, 1);
     assert!(l.warnings().contains("partial batch: 1/3"));
 }
+#[cfg(unix)]
+#[test]
+fn ctrl_c_during_switch_hook_delivers_cancelled_report_and_partial_counts() {
+    use std::os::unix::process::ExitStatusExt;
+
+    let f = Fixture::new();
+    fs::write(
+        f.0.join("hook.sh"),
+        "echo started > \"$CPF_WORKSPACE/hook-started\"\nexec sleep 30\n",
+    )
+    .unwrap();
+    fs::write(f.0.join("cpforge.toml"), "schema=1\n[workspace]\nactive='active'\n[commands.received]\nargv=['/bin/sh','{workspace}/hook.sh']\n[commands.later]\nargv=['/bin/sh','-c','touch \"$CPF_WORKSPACE/later-hook\"']\n[hooks]\non_switch=['received','later']\n").unwrap();
+    fs::create_dir_all(f.0.join("user/cpforge")).unwrap();
+    fs::write(
+        f.0.join("user/cpforge/config.toml"),
+        format!(
+            "schema=1\n[hooks]\nenabled=true\ntrusted_workspaces=[{}]\n",
+            serde_json::to_string(f.0.to_str().unwrap()).unwrap()
+        ),
+    )
+    .unwrap();
+    let mut l = f.listen(&["--once", "--switch", "--json"]);
+    // Receipt waits for hooks, so send without waiting for the HTTP response.
+    let mut stream = TcpStream::connect((std::net::Ipv4Addr::LOCALHOST, l.port)).unwrap();
+    stream
+        .set_read_timeout(Some(Duration::from_secs(10)))
+        .unwrap();
+    let body = serde_json::to_vec(&json!({"name":"Sleeping hook", "tests":[{"input":"in", "output":"out"}], "batch":{"id":"hook-partial","size":3}})).unwrap();
+    write!(stream, "POST / HTTP/1.1\r\nHost: localhost:{}\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n", l.port, body.len()).unwrap();
+    stream.write_all(&body).unwrap();
+    let deadline = Instant::now() + Duration::from_secs(15);
+    while !f.0.join("hook-started").exists() {
+        assert!(
+            l.child.as_mut().unwrap().try_wait().unwrap().is_none(),
+            "{}",
+            l.warnings()
+        );
+        assert!(
+            Instant::now() < deadline,
+            "hook did not start: {}",
+            l.warnings()
+        );
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let child = l.child.as_mut().unwrap();
+    // SAFETY: signal only the live listener child owned by this fixture.
+    assert_eq!(
+        unsafe { libc::kill(child.id() as libc::pid_t, libc::SIGINT) },
+        0
+    );
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while child.try_wait().unwrap().is_none() {
+        assert!(
+            Instant::now() < deadline,
+            "listener did not cancel its hook"
+        );
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let out = l.child.take().unwrap().wait_with_output().unwrap();
+    assert_eq!(out.status.signal(), Some(libc::SIGINT));
+    let doc = report(&out);
+    assert!(doc.cancelled);
+    assert_eq!(doc.problems.len(), 1);
+    assert_eq!(doc.problems[0].identity, "local:sleeping-hook");
+    assert_eq!(doc.problems[0].outcome, "committed");
+    assert_eq!(doc.problems[0].tests, 1);
+    assert_eq!(doc.batches[0].received, 1);
+    assert_eq!(doc.batches[0].size, 3);
+    assert!(l.warnings().contains("partial batch: 1/3"));
+    assert!(l.warnings().contains("switch hooks: cancelled"));
+    assert!(!f.0.join("later-hook").exists());
+    assert!(
+        fs::read_to_string(f.0.join(".cpforge/state.toml"))
+            .unwrap()
+            .contains("local:sleeping-hook")
+    );
+    let mut response = String::new();
+    stream.read_to_string(&mut response).unwrap();
+    assert!(response.contains("200 OK"));
+}
+
 #[cfg(unix)]
 #[test]
 fn switch_updates_matching_tab_and_executes_trusted_hook() {
@@ -686,4 +772,81 @@ fn once_finishes_when_an_interleaved_batch_completes() {
             .iter()
             .any(|b| b.id == "complete" && b.received == b.size)
     );
+}
+
+#[cfg(feature = "storage-test-hooks")]
+#[test]
+fn local_allocation_retries_when_add_creates_the_candidate() {
+    // Exercise both allocation -> prepare and prepare -> publication races.
+    for barrier in ["listen.local_allocated", "listen.local_prepared"] {
+        let f = Fixture::new();
+        let mut l = f.listen_with(&["--once", "--json"], |command| {
+            command
+                .env("CPF_STORAGE_PAUSE_AT", barrier)
+                .env("CPF_STORAGE_BARRIER_DIR", &f.0);
+        });
+        let mut stream = TcpStream::connect((std::net::Ipv4Addr::LOCALHOST, l.port)).unwrap();
+        stream
+            .set_read_timeout(Some(Duration::from_secs(10)))
+            .unwrap();
+        let body = serde_json::to_vec(&problem("")).unwrap();
+        write!(stream, "POST / HTTP/1.1\r\nHost: localhost:{}\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n", l.port, body.len()).unwrap();
+        stream.write_all(&body).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while !l.warnings().contains(&format!("CPF-PAUSED {barrier}")) {
+            assert!(
+                l.child.as_mut().unwrap().try_wait().unwrap().is_none(),
+                "{}",
+                l.warnings()
+            );
+            assert!(
+                Instant::now() < deadline,
+                "did not pause at {barrier}: {}",
+                l.warnings()
+            );
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let added = f.command(&["add", "g-castle-defense"]).output().unwrap();
+        assert!(added.status.success(), "{added:?}");
+        let (path, mut metadata) = f.record("local:g-castle-defense");
+        metadata["problem"]["title"] =
+            toml_edit::value("Created between allocation and publication");
+        metadata["problem"]["time_ms"] = toml_edit::value(4321);
+        fs::write(path.join("problem.toml"), metadata.to_string()).unwrap();
+        fs::create_dir_all(path.join("tests")).unwrap();
+        fs::write(path.join("tests/sample-1.in"), "original input\n").unwrap();
+        fs::write(path.join("tests/sample-1.ans"), "original output\n").unwrap();
+        fs::write(path.join("tests.toml"), "schema=1\n[[test]]\nid='sample-1'\ninput='tests/sample-1.in'\nanswer='tests/sample-1.ans'\norigin='sample'\nenabled=true\n").unwrap();
+        let preserved = [
+            "problem.toml",
+            "tests.toml",
+            "tests/sample-1.in",
+            "tests/sample-1.ans",
+        ]
+        .map(|name| (name, fs::read(path.join(name)).unwrap()));
+        fs::write(f.0.join(format!("{barrier}.release")), b"go").unwrap();
+        let mut response = String::new();
+        stream.read_to_string(&mut response).unwrap();
+        assert!(response.contains("200 OK"), "{response}: {}", l.warnings());
+        let doc = report(&l.done(0));
+        assert_eq!(doc.problems.len(), 1);
+        assert_eq!(doc.problems[0].identity, "local:g-castle-defense-2");
+        assert_eq!(doc.problems[0].outcome, "committed");
+        let (imported, metadata) = f.record("local:g-castle-defense-2");
+        assert_eq!(
+            metadata["problem"]["title"].as_str(),
+            Some("G. Castle Defense")
+        );
+        assert_eq!(
+            fs::read(imported.join("tests/sample-1.in")).unwrap(),
+            b"5 0 6\n5 4 3 4 9\n"
+        );
+        for (name, bytes) in preserved {
+            assert_eq!(
+                fs::read(path.join(name)).unwrap(),
+                bytes,
+                "{barrier}: {name}"
+            );
+        }
+    }
 }

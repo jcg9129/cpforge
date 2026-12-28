@@ -883,6 +883,16 @@ pub(crate) fn switch(
     config_path: Option<PathBuf>,
     print_identity: bool,
 ) -> Result<crate::exit::ExitCode, Error> {
+    switch_with_cancellation(reference, config_path, print_identity, None)
+}
+
+/// An enclosing command may own signal delivery through its final report.
+pub(crate) fn switch_with_cancellation(
+    reference: &str,
+    config_path: Option<PathBuf>,
+    print_identity: bool,
+    cancel: Option<crate::jobs::engine::CancelState>,
+) -> Result<crate::exit::ExitCode, Error> {
     let (root, cwd) = invocation_paths()?;
     let lock = WorkspaceLock::new(root)?;
     let guard = lock.acquire("switch")?;
@@ -894,7 +904,7 @@ pub(crate) fn switch(
             );
         }
     }
-    switch_locked(guard, &cwd, reference, config_path, print_identity)
+    switch_locked_with_cancellation(guard, &cwd, reference, config_path, print_identity, cancel)
 }
 
 /// Shared switch operation; callers retain one lock through tab and selection
@@ -905,6 +915,17 @@ pub(crate) fn switch_locked(
     reference: &str,
     config_path: Option<PathBuf>,
     print_identity: bool,
+) -> Result<crate::exit::ExitCode, Error> {
+    switch_locked_with_cancellation(guard, cwd, reference, config_path, print_identity, None)
+}
+
+fn switch_locked_with_cancellation(
+    guard: WorkspaceGuard<'_>,
+    cwd: &Path,
+    reference: &str,
+    config_path: Option<PathBuf>,
+    print_identity: bool,
+    cancel: Option<crate::jobs::engine::CancelState>,
 ) -> Result<crate::exit::ExitCode, Error> {
     let problem = if reference == "." {
         let selected = resolve(guard.root(), cwd, None)?;
@@ -1009,7 +1030,7 @@ pub(crate) fn switch_locked(
         writeln!(io::stdout().lock(), "{}", selected.identity)
             .map_err(|error| Error::Workspace(format!("cannot write selection: {error}")))?;
     }
-    Ok(crate::job_command::switch_hooks(&selected, config))
+    Ok(crate::job_command::switch_hooks(&selected, config, cancel))
 }
 
 /// Lock-free selection for `cpf status [problem|contest|--all]`. A reference

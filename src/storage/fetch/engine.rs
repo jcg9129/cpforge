@@ -315,8 +315,27 @@ impl Attempt {
         identity: &str,
         attempted_at: &str,
     ) -> std::result::Result<Self, Outcome> {
+        Self::prepare_report_with_expectation(lock, identity, attempted_at, false)
+    }
+
+    /// A locally allocated name must never turn into a refetch target. The
+    /// create base is also revalidated by commit before publishing any files.
+    pub(crate) fn prepare_create_report(
+        lock: &WorkspaceLock,
+        identity: &str,
+        attempted_at: &str,
+    ) -> std::result::Result<Self, Outcome> {
+        Self::prepare_report_with_expectation(lock, identity, attempted_at, true)
+    }
+
+    fn prepare_report_with_expectation(
+        lock: &WorkspaceLock,
+        identity: &str,
+        attempted_at: &str,
+        create_only: bool,
+    ) -> std::result::Result<Self, Outcome> {
         let mut refusal = Outcome::new("refused");
-        match Self::prepare_inner(lock, identity, attempted_at, &mut refusal) {
+        match Self::prepare_inner(lock, identity, attempted_at, create_only, &mut refusal) {
             Ok(attempt) => Ok(attempt),
             Err(reason) => {
                 if refusal.findings.is_empty() {
@@ -331,6 +350,7 @@ impl Attempt {
         lock: &WorkspaceLock,
         identity: &str,
         attempted_at: &str,
+        create_only: bool,
         outcome: &mut Outcome,
     ) -> std::result::Result<Self, String> {
         if !super::time(attempted_at) {
@@ -345,6 +365,15 @@ impl Attempt {
         let expected = ProblemIdentity::parse(identity).map_err(|e| e.to_string())?;
         crate::workspace::layout::check_key(guard.root(), "problems", &expected)
             .map_err(|e| e.to_string())?;
+        if create_only {
+            let (resolution, _, _) =
+                crate::selection::inspect_problem_for(guard.root(), &name, Some(&expected))
+                    .map_err(|e| e.to_string())?;
+            if !matches!(resolution, Resolution::Create) {
+                // No reconciliation or status writes against somebody else's problem.
+                return Err("name_taken".into());
+            }
+        }
         let result: Result<Self> = (|| {
             reconcile(&guard, &name)?;
             storage::crash::barrier("fetch.after_reconcile");
@@ -352,6 +381,9 @@ impl Attempt {
                 return Err("fetch_incomplete".to_owned().into());
             }
             let bases = Bases::read(&guard, &name, identity)?;
+            if create_only && !bases.create {
+                return Err("name_taken".to_owned().into());
+            }
             let area = DownloadArea::create(&guard)?;
             Ok(Self {
                 identity: identity.into(),
@@ -367,7 +399,9 @@ impl Attempt {
         })();
         result.map_err(|error: Failure| {
             outcome.findings.push(error.reason.clone());
-            if super::incomplete(guard.root(), &name).is_none() {
+            if !(create_only && error.reason == "name_taken")
+                && super::incomplete(guard.root(), &name).is_none()
+            {
                 status(&guard, &name, attempted_at, None, false, outcome);
             }
             error.reason
