@@ -412,7 +412,10 @@ class BuilderTests(TemporaryTest):
             with redirect_stdout(io.StringIO()):
                 fixtures.run_harness(lock, source, count)
         record = source / "codeforces" / "contest-list" / "case.toml"
-        record.write_bytes(record.read_bytes().replace(b'now = "2026-12-28T00:00:00Z"\n', b""))
+        # Windows checkouts may use CRLF line endings.
+        stripped = re.sub(rb'now = "[^"]*"\r?\n', b"", record.read_bytes())
+        self.assertNotEqual(stripped, record.read_bytes())
+        record.write_bytes(stripped)
         with patch.object(fixtures.subprocess, "run") as run:
             with self.assertRaisesRegex(fixtures.FixtureError, "now"):
                 fixtures.run_harness(lock, source, count)
