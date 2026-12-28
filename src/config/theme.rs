@@ -119,9 +119,9 @@ impl Color {
         if let Some(i) = NAMES.iter().position(|name| *name == token) {
             return Ok(Self::Ansi(i as u8));
         }
-        if token.starts_with('#') {
-            if token.len() == 7 && token[1..].bytes().all(|c| c.is_ascii_hexdigit()) {
-                let rgb = u32::from_str_radix(&token[1..], 16).expect("hex digits");
+        if let Some(hex) = token.strip_prefix('#') {
+            if hex.len() == 6 && hex.bytes().all(|c| c.is_ascii_hexdigit()) {
+                let rgb = u32::from_str_radix(hex, 16).expect("hex digits");
                 return Ok(Self::Rgb((rgb >> 16) as u8, (rgb >> 8) as u8, rgb as u8));
             }
             return Err(format!("invalid RGB color {token:?}; expected #rrggbb"));
@@ -491,6 +491,8 @@ mod tests {
         for (text, normalized) in [
             ("gray", "white"),
             ("dark-gray", "bright-black"),
+            ("BG:GRAY", "bg:white"),
+            ("bg:dark-gray", "bg:bright-black"),
             ("000", "0"),
             ("255", "255"),
             ("#Ab12CD", "#ab12cd"),
@@ -543,11 +545,38 @@ mod tests {
             ("blink", "invalid color"),
             ("#123", "invalid RGB"),
             ("#12345g", "invalid RGB"),
+            ("#ééé", "invalid RGB"),
             ("bg:#1234567", "invalid RGB"),
             ("rgb(1,2,3)", "invalid color"),
             ("1.5", "invalid color"),
         ] {
             assert!(Style::parse(text).unwrap_err().contains(error), "{text}");
+        }
+    }
+
+    #[test]
+    fn every_role_override_replaces_the_preset_and_forced_mono_ignores_all() {
+        let origin = Origin {
+            file: "user.toml".into(),
+            line: Some(1),
+            col: Some(1),
+            key_path: "ui.theme.styles".into(),
+            span: None,
+        };
+        let replacement = Style::parse("#123456 italic").unwrap();
+        for preset in [Preset::Dark, Preset::Light, Preset::Mono] {
+            let user = UserTheme {
+                preset,
+                overrides: Role::ALL
+                    .into_iter()
+                    .map(|role| (role, (replacement, origin.clone())))
+                    .collect(),
+                ..Default::default()
+            };
+            for rgb in [false, true] {
+                assert_eq!(user.resolve(true, rgb), [replacement; 20]);
+                assert_eq!(user.resolve(false, rgb), Preset::Mono.palette(false));
+            }
         }
     }
 

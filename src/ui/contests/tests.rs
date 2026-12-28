@@ -317,3 +317,24 @@ fn screens_render_queries_phase_local_time_task_titles_and_loading_hints() {
     assert!(text.contains("3/3 selected"));
     assert!(text.contains("[x] A  Product"));
 }
+
+#[test]
+fn configured_selection_reaches_contest_and_task_picker_cells() {
+    use ratatui::style::{Color, Modifier};
+    let theme = super::super::test_support::configured_theme(
+        "[ui.theme]\npreset='light'\n[ui.theme.styles]\nselection='black italic bg:#abcdef'",
+    );
+    let mut p = picker(&[]);
+    let mut terminal = Terminal::new(TestBackend::new(120, 25)).unwrap();
+    for task_screen in [false, true] {
+        if task_screen {
+            tasks(&mut p);
+        }
+        terminal.draw(|frame| p.draw(frame, None, theme)).unwrap();
+        // Padding avoids the independently styled phase label in a contest row.
+        let cell = &terminal.backend().buffer()[(110, 4)];
+        assert_eq!(cell.fg, Color::Black);
+        assert_eq!(cell.bg, Color::Rgb(171, 205, 239));
+        assert_eq!(cell.modifier, Modifier::ITALIC);
+    }
+}

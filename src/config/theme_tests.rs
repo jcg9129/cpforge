@@ -114,8 +114,14 @@ fn theme_diagnostics_have_exact_locations() {
 
 #[test]
 fn theme_is_user_only_and_config_override_is_supported() {
-    for kind in [LayerKind::Workspace, LayerKind::Problem] {
-        let l = layer("[ui.theme]\npreset='light'", kind);
+    for (kind, text) in [
+        (LayerKind::Workspace, "[ui.theme]\npreset='light'"),
+        (
+            LayerKind::Problem,
+            "[problem]\nid='local:sum'\n[config.ui.theme]\npreset='light'",
+        ),
+    ] {
+        let l = layer(text, kind);
         assert!(
             l.diagnostics
                 .iter()

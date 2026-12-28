@@ -828,9 +828,6 @@ fn history_and_comparison_headers_clean_and_clip_problem_titles() {
 
 #[test]
 fn configured_light_and_override_palettes_reach_workspace_cells() {
-    use crate::config::{
-        self, ConfigRequest, Environment, LayerKind, LayerSource, Platform, theme as config_theme,
-    };
     for (text, expected_fg, expected_bg, italic) in [
         (
             "[ui.theme]\npreset='light'",
@@ -845,20 +842,8 @@ fn configured_light_and_override_palettes_reach_workspace_cells() {
             true,
         ),
     ] {
-        let layer = config::parse(
-            text.as_bytes(),
-            &LayerSource {
-                kind: LayerKind::OverrideUser,
-                file: "user.toml".into(),
-            },
-            &Environment::default(),
-            ConfigRequest::default().platform,
-        );
-        assert!(layer.diagnostics.is_empty(), "{:?}", layer.diagnostics);
-        let merged = config::compose(&[layer], Platform::Linux);
-        let user = config_theme::effective(&merged);
         let mut state = fixture(Screen::Workspace);
-        state.theme = Theme::resolve(&user, true, true);
+        state.theme = super::test_support::configured_theme(text);
         let terminal = draw(&mut state, 100, 30);
         let buffer = terminal.backend().buffer();
         let cells: Vec<_> = buffer
@@ -872,7 +857,7 @@ fn configured_light_and_override_palettes_reach_workspace_cells() {
         assert_eq!(padding.fg, expected_fg);
         assert_eq!(padding.modifier.contains(Modifier::ITALIC), italic);
         assert_eq!(state.theme.text().fg, Some(Color::Reset));
-        if user.preset == config_theme::Preset::Light {
+        if text.contains("light") {
             assert!(buffer.content.iter().any(|c| c.fg == Color::DarkGray));
             assert!(
                 !buffer
@@ -881,5 +866,25 @@ fn configured_light_and_override_palettes_reach_workspace_cells() {
                     .any(|c| c.bg == Color::Reset && matches!(c.fg, Color::White | Color::Gray))
             );
         }
+    }
+}
+
+#[test]
+fn verdict_override_renders_its_own_foreground_background_and_modifiers() {
+    let mut state = fixture(Screen::Workspace);
+    state.theme = super::test_support::configured_theme(
+        "[ui.theme.styles]\npassed='black italic bg:#abcdef'",
+    );
+    let terminal = draw(&mut state, 100, 30);
+    let buffer = terminal.backend().buffer();
+    let cells: Vec<_> = buffer
+        .content
+        .iter()
+        .filter(|cell| cell.bg == Color::Rgb(171, 205, 239))
+        .collect();
+    assert!(cells.len() >= 4, "{}", buffer_text(buffer));
+    for cell in cells {
+        assert_eq!(cell.fg, Color::Black);
+        assert_eq!(cell.modifier, Modifier::ITALIC);
     }
 }

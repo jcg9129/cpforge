@@ -954,9 +954,39 @@ fn ui_theme_show_normalizes_styles_and_reports_origins_in_text_and_json() {
 }
 
 #[test]
+fn ui_theme_defaults_show_every_role_with_preset_origins_and_terminal_capabilities() {
+    let f = Fixture::new(false);
+    for (colorterm, selection) in [("256color", "bg:bright-black"), ("24bit", "bg:#1e2830")] {
+        let output = f
+            .command()
+            .args(["config", "show", "ui.theme", "--json"])
+            .env("COLORTERM", colorterm)
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        let doc = json(&output);
+        assert_eq!(doc["config"]["ui"]["theme"]["preset"], "dark");
+        let styles = &doc["config"]["ui"]["theme"]["styles"];
+        assert_eq!(styles.as_object().unwrap().len(), 20);
+        assert_eq!(styles["selection"], selection);
+        assert_eq!(styles["text"], "default");
+        let origins = doc["origins"].as_array().unwrap();
+        assert_eq!(origins.len(), 21);
+        assert!(
+            origins
+                .iter()
+                .all(|origin| origin["origin"]["kind"] == "preset")
+        );
+    }
+}
+
+#[test]
 fn ui_theme_config_check_rejects_bad_styles_and_workspace_settings() {
     let f = Fixture::new(true);
     for (settings, path, message) in [
+        ("[ui]\ntheme=5", "ui.theme", "theme table"),
+        ("[ui.theme]\npreset=5", "ui.theme.preset", "preset string"),
+        ("[ui.theme]\nstyles=[]", "ui.theme.styles", "styles table"),
         (
             "[ui.theme]\npreset='wat'",
             "ui.theme.preset",
@@ -1031,4 +1061,10 @@ fn ui_theme_config_check_rejects_bad_styles_and_workspace_settings() {
     f.write("cpforge.toml", "[ui.theme]\npreset='light'");
     let output = f.run(&["config", "check"], 7);
     assert!(String::from_utf8_lossy(&output.stderr).contains("ui.keys is a user setting"));
+    f.write("cpforge.toml", "schema=1\n");
+    f.problem("A", "[config.ui.theme]\npreset='light'");
+    let output = f.run(&["--problem", "A", "config", "check"], 7);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("ui.keys is a user setting"), "{stderr}");
+    assert!(stderr.contains("problem.toml:"), "{stderr}");
 }

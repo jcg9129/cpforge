@@ -395,6 +395,21 @@ mod tests {
     use super::*;
     use ratatui::{Terminal, backend::TestBackend};
 
+    #[test]
+    fn configured_selection_reaches_problem_picker_cells() {
+        use ratatui::style::{Color, Modifier};
+        let picker = picker();
+        let theme = super::super::test_support::configured_theme(
+            "[ui.theme.styles]\nselection='black italic bg:#abcdef'",
+        );
+        let mut terminal = Terminal::new(TestBackend::new(100, 12)).unwrap();
+        terminal.draw(|frame| picker.draw(frame, theme)).unwrap();
+        let cell = &terminal.backend().buffer()[(1, 4)];
+        assert_eq!(cell.fg, Color::Black);
+        assert_eq!(cell.bg, Color::Rgb(171, 205, 239));
+        assert_eq!(cell.modifier, Modifier::ITALIC);
+    }
+
     pub(super) fn picker() -> Picker {
         Picker {
             rows: vec![

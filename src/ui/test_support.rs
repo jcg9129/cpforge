@@ -24,3 +24,19 @@ pub fn buffer_text(buffer: &Buffer) -> String {
     }
     text
 }
+
+pub fn configured_theme(text: &str) -> super::theme::Theme {
+    use crate::config::{self, Environment, LayerKind, LayerSource, Platform};
+    let layer = config::parse(
+        text.as_bytes(),
+        &LayerSource {
+            kind: LayerKind::OverrideUser,
+            file: "user.toml".into(),
+        },
+        &Environment::default(),
+        Platform::Linux,
+    );
+    assert!(layer.diagnostics.is_empty(), "{:?}", layer.diagnostics);
+    let merged = config::compose(&[layer], Platform::Linux);
+    super::theme::Theme::resolve(&config::theme::effective(&merged), true, true)
+}

@@ -311,7 +311,7 @@ class SubstitutionTests(unittest.TestCase):
 class DeterminismTests(unittest.TestCase):
     def test_two_generations_for_all_ids_then_committed_check(self):
         items = images.captures()
-        self.assertEqual(len(items), 57)
+        self.assertEqual(len(items), 58)
         with tempfile.TemporaryDirectory(dir=images.ROOT) as temp:
             committed = Path(temp)
             calls = []
@@ -429,14 +429,14 @@ class BookTests(unittest.TestCase):
                    'interactive', 'interactive-good', 'interactive-register', 'stress',
                    'interactive-adaptive-good', 'interactive-adaptive-bad',
                    'stress-samples', 'stress-config', 'stress-details', 'stress-promote',
-                   'stress-fixed', 'stress-clean', 'ui', 'ui-live', 'ui-stress', 'ui-transcript', 'ui-work-tabs'}
+                   'stress-fixed', 'stress-clean', 'ui', 'ui-light', 'ui-live', 'ui-stress', 'ui-transcript', 'ui-work-tabs'}
         for item in images.captures():
             self.assertIn(item['setup'], recipes)
             self.assertGreaterEqual(item['columns'], 80)
             self.assertLessEqual(item['columns'], 120)
             if item.get('steps'):
                 self.assertEqual(item['columns'], 100)
-                self.assertIn(item['command'], ('cpf ui', 'cpf switch', 'cpf contests atcoder'))
+                self.assertIn(item['command'], ('cpf ui', 'cpf --config light-user.toml ui', 'cpf switch', 'cpf contests atcoder'))
             for step in item.get('steps', []):
                 self.assertTrue(step['wait'])
                 self.assertLessEqual(step.get('timeout', 30), 60)
@@ -556,6 +556,21 @@ class BookTests(unittest.TestCase):
             self.assertEqual((work / 'cpforge.toml').read_text(), 'schema = 1\n')
             self.assertIn(('add', 'sum', '--language', 'cpp'), [c.args[3:] for c in run.call_args_list])
             self.assertFalse((work / 'saved.html').exists())
+
+    def test_light_capture_passes_an_isolated_user_config(self):
+        item = next(item for item in images.captures() if item['id'] == 'ui-light')
+        with tempfile.TemporaryDirectory(dir=images.ROOT) as temp:
+            work = Path(temp)
+            images_setup = images.setup
+            with patch.object(images, 'setup', return_value=work) as setup:
+                # Run only the light wrapper; the regular UI recipe is reused.
+                images_setup(item['setup'], work, Path('cpf'), {})
+            setup.assert_called_once_with('ui', work, Path('cpf'), {})
+            command = item['command'].split()
+            self.assertEqual(command, ['cpf', '--config', 'light-user.toml', 'ui'])
+            config = tomllib.loads((work / command[2]).read_text())
+            self.assertEqual(config['ui']['theme']['preset'], 'light')
+            self.assertFalse((work / 'cpforge.toml').exists())
 
     def test_active_link_capture_uses_two_local_cpp_problems_and_no_jobs(self):
         item = next(item for item in images.captures() if item['id'] == 'active-link')

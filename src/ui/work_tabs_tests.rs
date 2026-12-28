@@ -851,3 +851,26 @@ fn synthetic_local_group_cannot_create_a_missing_contest_tab() {
     assert!(shell.tabs[0].target.is_none());
     assert!(shell.notice.as_ref().unwrap().contains("saved contest"));
 }
+
+#[test]
+fn restored_and_added_work_tabs_keep_the_resolved_theme() {
+    use ratatui::style::{Color, Modifier};
+    let theme = super::super::test_support::configured_theme(
+        "[ui.theme]\npreset='light'\n[ui.theme.styles]\nselection='black italic bg:#abcdef'",
+    );
+    let mut record = Tabs::default();
+    record.add(entry("a")).unwrap();
+    record.add(entry("b")).unwrap();
+    let mut shell = Shell::new(State::with_theme(theme), None, record, true);
+    shell.insert(entry("c"), None);
+    for tab in &shell.tabs {
+        assert_eq!(tab.state.theme.palette, theme.palette);
+        assert_eq!(tab.state.theme.text().fg, Some(Color::Reset));
+    }
+    let mut terminal = Terminal::new(TestBackend::new(100, 30)).unwrap();
+    terminal.draw(|frame| shell.draw(frame)).unwrap();
+    let cell = &terminal.backend().buffer()[(0, 0)];
+    assert_eq!(cell.fg, Color::Black);
+    assert_eq!(cell.bg, Color::Rgb(171, 205, 239));
+    assert_eq!(cell.modifier, Modifier::ITALIC);
+}

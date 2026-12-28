@@ -160,84 +160,6 @@ cannot be started, cannot be waited on, or exits unsuccessfully (an external
 program infrastructure failure). A start failure names
 the editor program.
 
-## Colors and styles
-
-The terminal UI uses the terminal's own foreground for normal text. Set
-`[ui.theme]` in your **user** config (or its `--config` replacement), never
-in workspace or problem config. Plain CLI output colors are unchanged.
-Choose `preset = "dark"` (the default), `"light"` for a light terminal
-background, or `"mono"` for bold, reverse and underline cues without colors.
-Presets do not change your terminal's background or foreground settings.
-
-```toml
-[ui.theme]
-preset = "dark"
-
-[ui.theme.styles]
-accent = "cyan bold"
-text = "default"
-failed = "white bold bg:red"
-selection = "bg:#1e2830"
-passed = "none"
-```
-
-Each override **replaces the entire role style**: foreground, background and
-modifiers. Styles are case-insensitive tokens separated by spaces, in any
-order:
-
-- Foreground: `black red green yellow blue magenta cyan white`, their
-  `bright-<name>` variants, an integer `0`–`255`, `#rrggbb`, or `default`
-  (the terminal's foreground). `gray` aliases `white`; `dark-gray` aliases
-  `bright-black`. Names follow ANSI: `white`/`gray` is ratatui `Gray`,
-  `bright-black`/`dark-gray` is `DarkGray`, and `bright-white` is `White`.
-- Background: `bg:<color>`, accepting every foreground color form, including
-  `bg:default` (the terminal's background).
-- Modifiers: `bold dim italic underline reverse`.
-- `none`: terminal defaults with no modifiers; it must stand alone.
-
-Empty strings, duplicate foregrounds/backgrounds or modifiers, unknown
-roles, keys, presets and invalid values are errors with their config location.
-Use `cpf config check` to validate and `cpf config show ui.theme` to see every
-role's normalized effective style and its `preset` or `user` origin; `--json`
-includes the same origins with user file locations. Inspection describes the
-configured palette independently of the command's color policy.
-
-| Role | Used for | Dark | Light | Mono |
-|---|---|---|---|---|
-| `accent` | Keys, headings, gauge | `cyan bold` | `blue bold` | `bold` |
-| `brand` | Title chip | `black bg:cyan bold` | `bright-white bg:blue bold` | `bold reverse` |
-| `text` | Normal text | `default` | `default` | `none` |
-| `dim` | Secondary text | `white dim` | `bright-black dim` | `dim` |
-| `border` | Borders | `bright-black dim` | `bright-black dim` | `dim` |
-| `warning` | Warnings, gauge near limit | `yellow bold` | `magenta bold` | `bold` |
-| `running` | Running items | `blue bold` | `blue bold` | `bold` |
-| `selection` | Selected row | `bg:bright-black` | `bg:254` | `bold reverse` |
-| `solved` | Solved workflow | `green` | `green` | `none` |
-| `trying` | Trying workflow | `yellow bold` | `magenta bold` | `bold` |
-| `review` | Review workflow | `blue bold` | `blue bold` | `bold` |
-| `todo` | Other workflow statuses | `white dim` | `bright-black dim` | `dim` |
-| `passed` | Passed, succeeded, OK chips | `bright-white bg:green bold` | `bright-white bg:green bold` | `bold reverse` |
-| `limit` | Time, session, memory limit chips | `bright-white bg:yellow bold` | `black bg:yellow bold` | `bold reverse` |
-| `neutral` | Cancelled, not run, unchecked, skipped, empty chips | `bright-white bg:bright-black bold` | `bright-white bg:bright-black bold` | `bold reverse` |
-| `verdict-running` | Running verdict chip | `bright-white bg:blue bold` | `bright-white bg:blue bold` | `bold reverse` |
-| `failed` | Other verdict chips | `bright-white bg:red bold` | `bright-white bg:red bold` | `bold reverse` |
-| `over-limit` | Gauge at or over limit | `red bold` | `red bold` | `bold` |
-| `diff-received` | Received differences | `bright-white bg:red underline` | `black bg:217 underline` | `underline reverse` |
-| `diff-expected` | Expected differences | `bright-white bg:green underline` | `black bg:157 underline` | `underline reverse` |
-
-With `COLORTERM=truecolor` or `24bit`, dark uses selection `bg:#1e2830`,
-passed/expected background `#1e4631`, limit background `#53411d`, and
-failed/received background `#52252d`. Light uses selection `bg:#dce6f0`,
-received background `#f4c7ce` and expected background `#c6efce`. Foregrounds
-and modifiers stay as in the table. Explicit RGB overrides are used exactly
-as written even without truecolor detection; this is the user's choice.
-
-When color is disabled by a nonempty `NO_COLOR`, `--color never`, or the
-existing automatic terminal checks, the UI forces mono and ignores **all**
-overrides. This preserves visible selection and verdict cues. An explicit
-`preset = "mono"` with color enabled does apply overrides. `--ascii` remains
-independent of the theme.
-
 ## Work tabs
 
 ```text
@@ -653,6 +575,84 @@ the command.
 Use `cpf ui --ascii` for plain borders, `#`/`-` gauges and ASCII symbols.
 ASCII mode is automatic on `TERM=linux` and with a non-UTF-8 (or unset) locale;
 locale precedence is `LC_ALL`, `LC_CTYPE`, then `LANG`.
+
+## Colors and styles
+
+The terminal UI uses the terminal's own foreground for normal text. Set
+`[ui.theme]` in your **user** config (or its `--config` replacement), never
+in workspace or problem config. Plain CLI output colors are unchanged.
+Choose `preset = "dark"` (the default), `"light"` for a light terminal
+background, or `"mono"` for bold, reverse and underline cues without colors.
+Presets do not change your terminal's background or foreground settings.
+
+```toml
+[ui.theme]
+preset = "dark"
+
+[ui.theme.styles]
+accent = "cyan bold"
+text = "default"
+failed = "white bold bg:red"
+selection = "bg:#1e2830"
+passed = "none"
+```
+
+Each override **replaces the entire role style**: foreground, background and
+modifiers. Styles are case-insensitive tokens separated by spaces, in any
+order:
+
+- Foreground: `black red green yellow blue magenta cyan white`, their
+  `bright-<name>` variants, an integer `0`–`255`, `#rrggbb`, or `default`
+  (the terminal's foreground). `gray` aliases `white`; `dark-gray` aliases
+  `bright-black`. Names follow ANSI: `white`/`gray` is ratatui `Gray`,
+  `bright-black`/`dark-gray` is `DarkGray`, and `bright-white` is `White`.
+- Background: `bg:<color>`, accepting every foreground color form, including
+  `bg:default` (the terminal's background).
+- Modifiers: `bold dim italic underline reverse`.
+- `none`: terminal defaults with no modifiers; it must stand alone.
+
+Empty strings, duplicate foregrounds/backgrounds or modifiers, unknown
+roles, keys, presets and invalid values are errors with their config location.
+Use `cpf config check` to validate and `cpf config show ui.theme` to see every
+role's normalized effective style and its `preset` or `user` origin; `--json`
+includes the same origins with user file locations. Inspection describes the
+configured palette independently of the command's color policy.
+
+| Role | Used for | Dark | Light | Mono |
+|---|---|---|---|---|
+| `accent` | Keys, headings, gauge | `cyan bold` | `blue bold` | `bold` |
+| `brand` | Title chip | `black bg:cyan bold` | `bright-white bg:blue bold` | `bold reverse` |
+| `text` | Normal text | `default` | `default` | `none` |
+| `dim` | Secondary text | `white dim` | `bright-black dim` | `dim` |
+| `border` | Borders | `bright-black dim` | `bright-black dim` | `dim` |
+| `warning` | Warnings, gauge near limit | `yellow bold` | `magenta bold` | `bold` |
+| `running` | Running items | `blue bold` | `blue bold` | `bold` |
+| `selection` | Selected row | `bg:bright-black` | `bg:254` | `bold reverse` |
+| `solved` | Solved workflow | `green` | `green` | `none` |
+| `trying` | Trying workflow | `yellow bold` | `magenta bold` | `bold` |
+| `review` | Review workflow | `blue bold` | `blue bold` | `bold` |
+| `todo` | Other workflow statuses | `white dim` | `bright-black dim` | `dim` |
+| `passed` | Passed, succeeded, OK chips | `bright-white bg:green bold` | `bright-white bg:green bold` | `bold reverse` |
+| `limit` | Time, session, memory limit chips | `bright-white bg:yellow bold` | `black bg:yellow bold` | `bold reverse` |
+| `neutral` | Cancelled, not run, unchecked, skipped, empty chips | `bright-white bg:bright-black bold` | `bright-white bg:bright-black bold` | `bold reverse` |
+| `verdict-running` | Running verdict chip | `bright-white bg:blue bold` | `bright-white bg:blue bold` | `bold reverse` |
+| `failed` | Other verdict chips | `bright-white bg:red bold` | `bright-white bg:red bold` | `bold reverse` |
+| `over-limit` | Gauge at or over limit | `red bold` | `red bold` | `bold` |
+| `diff-received` | Received differences | `bright-white bg:red underline` | `black bg:217 underline` | `underline reverse` |
+| `diff-expected` | Expected differences | `bright-white bg:green underline` | `black bg:157 underline` | `underline reverse` |
+
+With `COLORTERM=truecolor` or `24bit`, dark uses selection `bg:#1e2830`,
+passed/expected background `#1e4631`, limit background `#53411d`, and
+failed/received background `#52252d`. Light uses selection `bg:#dce6f0`,
+received background `#f4c7ce` and expected background `#c6efce`. Foregrounds
+and modifiers stay as in the table. Explicit RGB overrides are used exactly
+as written even without truecolor detection; this is the user's choice.
+
+When color is disabled by a nonempty `NO_COLOR`, `--color never`, or the
+existing automatic terminal checks, the UI forces mono and ignores **all**
+overrides. This preserves visible selection and verdict cues. An explicit
+`preset = "mono"` with color enabled does apply overrides. `--ascii` remains
+independent of the theme.
 
 ## Work tabs
 

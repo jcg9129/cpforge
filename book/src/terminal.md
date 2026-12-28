@@ -42,7 +42,12 @@ or `underline`; `none` clears a role's style. Overrides replace the whole
 style. RGB overrides apply as written on any terminal. `NO_COLOR` or
 `--color never` forces mono and ignores overrides; ASCII mode is independent.
 Use `cpf config show ui.theme` (also `--json`) to inspect effective styles
-and their origins. See the [complete grammar, roles and preset values](../../docs/commands.md#colors-and-styles).
+and their origins. See the [complete grammar, roles and preset values](https://github.com/jcg9129/cpforge/blob/main/docs/commands.md#colors-and-styles).
+
+![Light palette on the problems screen](images/generated/ui-light.svg)
+
+This capture shows the light palette on the renderer's fixed dark terminal
+background; presets use your terminal's own background.
 
 ## Work tabs
 

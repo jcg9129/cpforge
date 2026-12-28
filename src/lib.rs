@@ -97,11 +97,7 @@ pub fn run(cli: Cli) -> Result<exit::ExitCode, Error> {
     match cli.command {
         #[cfg(feature = "ui")]
         Some(Command::Ui { ascii, reference }) => {
-            return ui::run(
-                reference.or(cli.problem),
-                cli.config,
-                ascii,
-            );
+            return ui::run(reference.or(cli.problem), cli.config, ascii);
         }
         Some(Command::Fetch(args)) => return fetch_command::run(args, cli.config),
         Some(Command::Contests(args)) => return contests::run(args, cli.config),
