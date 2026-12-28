@@ -307,6 +307,8 @@ fn installed_shells_can_source_the_registration() {
     use std::process::Stdio;
     let dir = workspace();
     let (_archive, archive_path) = archived(&dir);
+    // bash loads the script as the docs recommend (`eval`): macOS's bash 3.2
+    // sizes `source` reads of a pipe by fstat and can read nothing.
     for (shell, args) in [
         (
             "bash",
@@ -314,7 +316,7 @@ fn installed_shells_can_source_the_registration() {
                 "--noprofile",
                 "--norc",
                 "-c",
-                "source /dev/stdin; COMP_WORDS=(cpf switch al); COMP_CWORD=2; COMP_TYPE=9; _clap_complete_cpf cpf al switch; [[ ${COMPREPLY[0]} == alpha ]] || exit 1; COMP_WORDS=(cpf restore \"$ARCHIVE_PATH\"); _clap_complete_cpf cpf \"$ARCHIVE_PATH\" restore; [[ ${#COMPREPLY[@]} == 1 && ${COMPREPLY[0]} == \"$ARCHIVE_PATH\" ]]",
+                "eval \"$(cat)\"; COMP_WORDS=(cpf switch al); COMP_CWORD=2; COMP_TYPE=9; _clap_complete_cpf cpf al switch; [[ ${COMPREPLY[0]} == alpha ]] || exit 1; COMP_WORDS=(cpf restore \"$ARCHIVE_PATH\"); _clap_complete_cpf cpf \"$ARCHIVE_PATH\" restore; [[ ${#COMPREPLY[@]} == 1 && ${COMPREPLY[0]} == \"$ARCHIVE_PATH\" ]]",
             ],
         ),
         (

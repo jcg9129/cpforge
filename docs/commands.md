@@ -45,7 +45,9 @@ cpf completions <bash|zsh|fish>
 This prints a dynamic registration script and needs no workspace. Install it
 for your shell:
 
-- **bash:** add `source <(cpf completions bash)` to `~/.bashrc`.
+- **bash:** add `eval "$(cpf completions bash)"` to `~/.bashrc`. (macOS's
+  bash 3.2 cannot `source` a pipe or `<(...)` reliably; `eval` works with
+  every bash version.)
 - **zsh:** after `autoload -Uz compinit; compinit` in `~/.zshrc`, add
   `source <(cpf completions zsh)`.
 - **fish:** run `cpf completions fish > ~/.config/fish/completions/cpf.fish`
