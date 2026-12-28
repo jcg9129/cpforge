@@ -215,6 +215,21 @@ fn run_command(
                 }
                 return Ok(status);
             }
+            if key.as_deref() == Some("ui.theme") {
+                let (output, value, origins) = theme_inspection(&loaded);
+                if json {
+                    let bytes = wire::encode_config_inspection(
+                        transport::platform(),
+                        &value,
+                        &[("origins".into(), origins)],
+                    )
+                    .map_err(|error| Error::Internal(error.to_string()))?;
+                    delivery.document(&bytes)?;
+                } else {
+                    print_human(&output)?;
+                }
+                return Ok(status);
+            }
             if key.as_deref() == Some("ui.keys") {
                 if json {
                     let tree = keys_tree(&loaded);
@@ -1706,4 +1721,76 @@ fn binding_node(name: &str, value: &toml_edit::Value, origin: Option<&Origin>) -
         node.origin = origin.clone();
     }
     node
+}
+
+/// Theme inspection describes configured styles, independent of this command's
+/// terminal/color policy. UI startup alone applies forced monochrome.
+fn theme_inspection(loaded: &LoadedConfig) -> (String, Value, Value) {
+    use config::theme::Role;
+    let user = config::theme::effective(loaded.merged());
+    let palette = user.resolve(
+        true,
+        config::theme::truecolor(std::env::var("COLORTERM").ok().as_deref()),
+    );
+    let mut output = String::from("[ui.theme]\n");
+    let mut origins = Vec::new();
+    let mut record = |path: Vec<String>, origin: Option<&Origin>| {
+        let mut fields = vec![(
+            "kind",
+            string(if origin.is_some() { "user" } else { "preset" }),
+        )];
+        if let Some(origin) = origin {
+            fields.push((
+                "source",
+                provenance(&Provenance::File {
+                    path: origin.file.clone(),
+                    line: origin.line,
+                    col: origin.col,
+                }),
+            ));
+        }
+        origins.push(table(vec![
+            ("path", key_path(&path)),
+            ("origin", table(fields)),
+        ]));
+    };
+    let preset_origin = user.preset_origin.as_ref();
+    let _ = writeln!(
+        output,
+        "preset = {:?} # {}",
+        user.preset.name(),
+        preset_origin.map_or_else(|| "preset".into(), |o| format!("user: {o}"))
+    );
+    record(
+        vec!["ui".into(), "theme".into(), "preset".into()],
+        preset_origin,
+    );
+    output.push_str("\n[ui.theme.styles]\n");
+    let mut styles = Vec::new();
+    for role in Role::ALL {
+        let name = role.name();
+        let style = palette[role as usize].normalized();
+        let origin = user.origin(role);
+        let _ = writeln!(
+            output,
+            "{name} = {style:?} # {}",
+            origin.map_or_else(|| "preset".into(), |o| format!("user: {o}"))
+        );
+        record(
+            vec!["ui".into(), "theme".into(), "styles".into(), name.into()],
+            origin,
+        );
+        styles.push((name.into(), string(&style)));
+    }
+    let value = table(vec![(
+        "ui",
+        table(vec![(
+            "theme",
+            table(vec![
+                ("preset", string(user.preset.name())),
+                ("styles", Value::Table(styles)),
+            ]),
+        )]),
+    )]);
+    (output, value, Value::Array(origins))
 }

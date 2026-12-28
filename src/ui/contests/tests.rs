@@ -303,12 +303,16 @@ fn task_query_invalid_input_retains_rows_and_default_space_types() {
 fn screens_render_queries_phase_local_time_task_titles_and_loading_hints() {
     let mut p = picker(&[]);
     let mut terminal = Terminal::new(TestBackend::new(120, 25)).unwrap();
-    terminal.draw(|frame| p.draw(frame, None)).unwrap();
+    terminal
+        .draw(|frame| p.draw(frame, None, super::Theme::new(false)))
+        .unwrap();
     let text = super::super::test_support::buffer_text(terminal.backend().buffer());
     assert!(text.contains("Contests · atcoder"));
     assert!(text.contains("running"));
     tasks(&mut p);
-    terminal.draw(|frame| p.draw(frame, None)).unwrap();
+    terminal
+        .draw(|frame| p.draw(frame, None, super::Theme::new(false)))
+        .unwrap();
     let text = super::super::test_support::buffer_text(terminal.backend().buffer());
     assert!(text.contains("3/3 selected"));
     assert!(text.contains("[x] A  Product"));

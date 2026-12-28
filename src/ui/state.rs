@@ -45,6 +45,7 @@ pub struct State {
     pub mouse: super::mouse::Mouse,
     pub ascii: bool,
     pub truecolor: bool,
+    pub theme: super::theme::Theme,
     pub timeline: Box<super::transcript_state::Timeline>,
     pub watch: Box<super::watch::Model>,
     pub screen: Screen,
@@ -104,12 +105,19 @@ impl State {
         start.elapsed()
     }
 
+    #[cfg(test)]
     pub fn new(no_color: bool) -> Self {
+        Self::with_theme(super::theme::Theme::new(no_color))
+    }
+
+    pub fn with_theme(theme: super::theme::Theme) -> Self {
+        let no_color = theme.no_color;
         Self {
             bindings: super::bindings::Bindings::default(),
             mouse: super::mouse::Mouse::default(),
-            ascii: false,
-            truecolor: false,
+            ascii: theme.ascii,
+            truecolor: theme.truecolor,
+            theme,
             timeline: Box::default(),
             watch: Box::default(),
             screen: Screen::Workspace,

@@ -153,6 +153,7 @@ pub(super) fn validate(ui: &mut RawNode) -> Vec<Diagnostic> {
     for (name, value) in table {
         match name.as_str() {
             "keys" => {}
+            "theme" => errors.extend(super::theme::validate(value)),
             "bell" if matches!(value.value, RawValue::Boolean(_)) => {}
             "bell" => errors.push(diagnostic(value, "", "expected a boolean")),
             "tabs" => {

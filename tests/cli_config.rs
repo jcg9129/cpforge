@@ -882,3 +882,153 @@ fn contest_refresh_default_and_workspace_override_are_visible() {
     let value = json(&f.run(&["config", "show", "--json"], 0));
     assert_eq!(value["config"]["contests"]["refresh_hours"], "0");
 }
+
+#[test]
+fn ui_theme_show_normalizes_styles_and_reports_origins_in_text_and_json() {
+    let f = Fixture::new(true);
+    f.write("theme.toml", "[ui.theme]\npreset='light'\n[ui.theme.styles]\nselection='ITALIC bg:#ABCDEF'\npassed='none'\n");
+    let args = ["--config", "theme.toml", "config", "show", "ui.theme"];
+    let mut command = f.command();
+    let output = command.args(args).env_remove("COLORTERM").output().unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let output = text(&output);
+    for expected in [
+        "[ui.theme]",
+        "preset = \"light\" # user:",
+        "text = \"default\" # preset",
+        "selection = \"bg:#abcdef italic\" # user:",
+        "passed = \"none\" # user:",
+        "dim = \"bright-black dim\" # preset",
+    ] {
+        assert!(output.contains(expected), "{output}");
+    }
+    let output = f
+        .command()
+        .args(args)
+        .arg("--json")
+        .env_remove("COLORTERM")
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let doc = json(&output);
+    assert_eq!(doc["config"]["ui"]["theme"]["preset"], "light");
+    let styles = &doc["config"]["ui"]["theme"]["styles"];
+    assert_eq!(styles.as_object().unwrap().len(), 20);
+    assert_eq!(styles["selection"], "bg:#abcdef italic");
+    assert_eq!(styles["passed"], "none");
+    for (role, expected) in [
+        ("text", "preset"),
+        ("selection", "user"),
+        ("passed", "user"),
+    ] {
+        let origin = doc["origins"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|o| o["path"] == serde_json::json!(["ui", "theme", "styles", role]))
+            .unwrap();
+        assert_eq!(origin["origin"]["kind"], expected);
+        if expected == "user" {
+            assert_eq!(origin["origin"]["source"]["kind"], "file");
+        }
+    }
+    // Inspection describes the configured palette even when CLI color is off.
+    let output = f
+        .command()
+        .args(args)
+        .args(["--color", "never"])
+        .env("NO_COLOR", "1")
+        .env_remove("COLORTERM")
+        .output()
+        .unwrap();
+    assert_eq!(
+        text(&output),
+        text(
+            &f.command()
+                .args(args)
+                .env_remove("COLORTERM")
+                .output()
+                .unwrap()
+        )
+    );
+}
+
+#[test]
+fn ui_theme_config_check_rejects_bad_styles_and_workspace_settings() {
+    let f = Fixture::new(true);
+    for (settings, path, message) in [
+        (
+            "[ui.theme]\npreset='wat'",
+            "ui.theme.preset",
+            "unknown theme preset",
+        ),
+        (
+            "[ui.theme.styles]\nacccent='red'",
+            "ui.theme.styles.acccent",
+            "did you mean",
+        ),
+        (
+            "[ui.theme.styles]\ntext='blink'",
+            "ui.theme.styles.text",
+            "invalid color",
+        ),
+        (
+            "[ui.theme.styles]\ntext='#12'",
+            "ui.theme.styles.text",
+            "invalid RGB",
+        ),
+        (
+            "[ui.theme.styles]\ntext='256'",
+            "ui.theme.styles.text",
+            "0..=255",
+        ),
+        (
+            "[ui.theme.styles]\ntext='red blue'",
+            "ui.theme.styles.text",
+            "duplicate foreground",
+        ),
+        (
+            "[ui.theme.styles]\ntext='bg:red bg:blue'",
+            "ui.theme.styles.text",
+            "duplicate background",
+        ),
+        (
+            "[ui.theme.styles]\ntext='bold BOLD'",
+            "ui.theme.styles.text",
+            "duplicate modifier",
+        ),
+        (
+            "[ui.theme.styles]\ntext='none bold'",
+            "ui.theme.styles.text",
+            "stand alone",
+        ),
+        (
+            "[ui.theme.styles]\ntext=''",
+            "ui.theme.styles.text",
+            "empty style",
+        ),
+        (
+            "[ui.theme.styles]\ntext=42",
+            "ui.theme.styles.text",
+            "style string",
+        ),
+        (
+            "[ui.theme]\nother=true",
+            "ui.theme.other",
+            "unknown UI theme setting",
+        ),
+    ] {
+        f.write("user/cpforge/config.toml", settings);
+        let output = f.run(&["config", "check"], 7);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            stderr.contains(path) && stderr.contains(message),
+            "{stderr}"
+        );
+        assert!(stderr.contains("config.toml:"), "{stderr}");
+    }
+    f.write("user/cpforge/config.toml", "");
+    f.write("cpforge.toml", "[ui.theme]\npreset='light'");
+    let output = f.run(&["config", "check"], 7);
+    assert!(String::from_utf8_lossy(&output.stderr).contains("ui.keys is a user setting"));
+}

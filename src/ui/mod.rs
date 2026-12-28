@@ -175,7 +175,6 @@ fn check_shutdown(state: &mut State, flags: &SignalFlags) -> Option<ExitCode> {
 pub fn run(
     problem: Option<String>,
     config: Option<PathBuf>,
-    no_color: bool,
     ascii: bool,
 ) -> Result<ExitCode, Error> {
     if !io::stdin().is_terminal() || !io::stderr().is_terminal() {
@@ -203,7 +202,6 @@ pub fn run(
         &mut terminal,
         ProcessRunner { cwd, config },
         problem,
-        no_color,
         ascii,
         settings,
     );
@@ -257,15 +255,12 @@ fn app(
     terminal: &mut Terminal<CrosstermBackend<io::Stderr>>,
     runner: ProcessRunner,
     initial: Option<String>,
-    no_color: bool,
     ascii: bool,
     settings: bindings::Settings,
 ) -> io::Result<ExitCode> {
-    let mut state =
-        State::new(no_color || std::env::var_os("NO_COLOR").is_some_and(|value| !value.is_empty()));
+    let mut state = State::with_theme(settings.theme);
     state.bindings = bindings::Bindings::new(settings.keys);
     state.ascii = theme::ascii_mode(ascii);
-    state.truecolor = theme::truecolor(std::env::var("COLORTERM").ok().as_deref());
     // Docs already use the HTTP fixture build. Freeze only presentation time;
     // the job, events, cancellation and supervisor deadlines remain live.
     #[cfg(feature = "http-test-hooks")]

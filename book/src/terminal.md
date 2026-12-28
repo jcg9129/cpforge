@@ -23,6 +23,27 @@ least 80 columns; panes sit side by side at 100 columns.
 | `?` | Show keys for the current screen. |
 | `q` | Quit. |
 
+## Colors
+
+Normal text follows your terminal's foreground. Choose `dark` (default),
+`light` or `mono` in your user config, and replace individual role styles:
+
+```toml
+[ui.theme]
+preset = "light"
+
+[ui.theme.styles]
+accent = "blue bold"
+selection = "bg:#dce6f0"
+```
+
+Styles accept a foreground color, `bg:<color>` and modifiers such as `bold`
+or `underline`; `none` clears a role's style. Overrides replace the whole
+style. RGB overrides apply as written on any terminal. `NO_COLOR` or
+`--color never` forces mono and ignores overrides; ASCII mode is independent.
+Use `cpf config show ui.theme` (also `--json`) to inspect effective styles
+and their origins. See the [complete grammar, roles and preset values](../../docs/commands.md#colors-and-styles).
+
 ## Work tabs
 
 Keep up to nine problems or contests open while you work. Each tab remembers

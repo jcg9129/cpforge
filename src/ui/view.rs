@@ -357,7 +357,8 @@ pub(super) fn view_in(state: &mut State, frame: &mut Frame<'_>, area: Rect) {
         ascii: state.ascii,
         truecolor: state.truecolor,
         split: state.mouse.percent,
-        ..Theme::new(state.no_color)
+        no_color: state.no_color,
+        ..state.theme
     };
     frame.render_widget(Block::default().style(theme.text()), area);
     if area.width < 20 || area.height < 8 {

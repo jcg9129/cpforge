@@ -227,6 +227,7 @@ fn every_screen_and_overlay_fits_all_sizes_and_ascii_preserves_user_text() {
                     state.ascii = ascii;
                     state.no_color = no_color;
                     state.truecolor = true;
+                    state.theme = Theme::resolve(&Default::default(), !no_color, true);
                     for mode in 0..3 {
                         state.help = mode == 1;
                         if mode == 2 {
@@ -531,17 +532,11 @@ fn tiny_times_have_a_mark_and_theme_modes_keep_monochrome_cues() {
         assert!(text.contains('#'), "{text}");
     }
     let plain = Theme::new(false);
-    let rgb = Theme {
-        truecolor: true,
-        ..plain
-    };
+    let rgb = Theme::resolve(&Default::default(), true, true);
     assert!(matches!(rgb.selection().bg, Some(Color::Rgb(..))));
     assert!(!matches!(plain.selection().bg, Some(Color::Rgb(..))));
     assert_ne!(plain.verdict("passed").bg, rgb.verdict("passed").bg);
-    let mono = Theme {
-        no_color: true,
-        ..rgb
-    };
+    let mono = Theme::resolve(&Default::default(), false, true);
     for style in [
         mono.selection(),
         mono.verdict("passed"),
@@ -827,6 +822,64 @@ fn history_and_comparison_headers_clean_and_clip_problem_titles() {
                     }
                 }
             }
+        }
+    }
+}
+
+#[test]
+fn configured_light_and_override_palettes_reach_workspace_cells() {
+    use crate::config::{
+        self, ConfigRequest, Environment, LayerKind, LayerSource, Platform, theme as config_theme,
+    };
+    for (text, expected_fg, expected_bg, italic) in [
+        (
+            "[ui.theme]\npreset='light'",
+            Color::Reset,
+            Color::Rgb(220, 230, 240),
+            false,
+        ),
+        (
+            "[ui.theme.styles]\nselection='black italic bg:#abcdef'",
+            Color::Black,
+            Color::Rgb(171, 205, 239),
+            true,
+        ),
+    ] {
+        let layer = config::parse(
+            text.as_bytes(),
+            &LayerSource {
+                kind: LayerKind::OverrideUser,
+                file: "user.toml".into(),
+            },
+            &Environment::default(),
+            ConfigRequest::default().platform,
+        );
+        assert!(layer.diagnostics.is_empty(), "{:?}", layer.diagnostics);
+        let merged = config::compose(&[layer], Platform::Linux);
+        let user = config_theme::effective(&merged);
+        let mut state = fixture(Screen::Workspace);
+        state.theme = Theme::resolve(&user, true, true);
+        let terminal = draw(&mut state, 100, 30);
+        let buffer = terminal.backend().buffer();
+        let cells: Vec<_> = buffer
+            .content
+            .iter()
+            .filter(|c| c.bg == expected_bg)
+            .collect();
+        assert!(cells.len() > 20, "{}", buffer_text(buffer));
+        // Selection applies across the row, including its otherwise unstyled padding.
+        let padding = cells.iter().find(|c| c.symbol() == " ").unwrap();
+        assert_eq!(padding.fg, expected_fg);
+        assert_eq!(padding.modifier.contains(Modifier::ITALIC), italic);
+        assert_eq!(state.theme.text().fg, Some(Color::Reset));
+        if user.preset == config_theme::Preset::Light {
+            assert!(buffer.content.iter().any(|c| c.fg == Color::DarkGray));
+            assert!(
+                !buffer
+                    .content
+                    .iter()
+                    .any(|c| c.bg == Color::Reset && matches!(c.fg, Color::White | Color::Gray))
+            );
         }
     }
 }

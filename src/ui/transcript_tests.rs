@@ -766,6 +766,7 @@ fn timeline_and_summary_fit_both_sizes_with_escaped_bytes_and_monochrome_marks()
         for no_color in [false, true] {
             let mut state = timeline();
             state.no_color = no_color;
+            state.theme = crate::ui::theme::Theme::new(no_color);
             state.timeline.data.as_mut().unwrap().raw[0] = b"a\x1b\xffdef".to_vec();
             state.timeline.playback = Some(playback("diverged"));
             state.timeline.message = state.timeline.playback.as_ref().unwrap().summary.clone();

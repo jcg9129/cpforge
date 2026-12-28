@@ -213,8 +213,8 @@ impl Picker {
         }
         Action::Continue
     }
-    fn draw(&self, frame: &mut Frame<'_>) {
-        let theme = Theme::new(!crate::color::enabled());
+    fn draw(&self, frame: &mut Frame<'_>, theme: Theme) {
+        frame.render_widget(Block::default().style(theme.text()), frame.area());
         let areas = Layout::vertical([
             Constraint::Length(3),
             Constraint::Min(1),
@@ -247,7 +247,7 @@ impl Picker {
         let mut state = ListState::default().with_selected(Some(self.selected));
         frame.render_stateful_widget(
             List::new(rows)
-                .highlight_style(theme.accent())
+                .highlight_style(theme.selection())
                 .highlight_symbol("> ")
                 .block(
                     Block::default()
@@ -269,7 +269,9 @@ pub(super) fn run(
     use super::*;
     let mut picker = Picker::load(root)?;
     let cwd = std::env::current_dir().map_err(|error| Error::Config(error.to_string()))?;
-    picker.bindings = super::bindings::Bindings::new(super::bindings::load(&cwd, config.clone())?);
+    let settings = super::bindings::load_settings(&cwd, config.clone())?;
+    let theme = settings.theme;
+    picker.bindings = super::bindings::Bindings::new(settings.keys);
     let runner = super::runner::ProcessRunner { cwd, config };
     let mut workers = super::Workers::new();
     let (completed, results) = std::sync::mpsc::channel::<(String, super::palette::Loaded)>();
@@ -308,7 +310,7 @@ pub(super) fn run(
         }
         if dirty {
             terminal
-                .draw(|frame| picker.draw(frame))
+                .draw(|frame| picker.draw(frame, theme))
                 .map_err(ui_error)?;
             dirty = false;
         }
@@ -440,7 +442,9 @@ mod tests {
                 assert_eq!(picker.key(key(KeyCode::Char(c))), Action::Continue);
             }
             let mut terminal = Terminal::new(TestBackend::new(100, 12)).unwrap();
-            terminal.draw(|frame| picker.draw(frame)).unwrap();
+            terminal
+                .draw(|frame| picker.draw(frame, Theme::new(false)))
+                .unwrap();
             let screen = super::super::test_support::buffer_text(terminal.backend().buffer());
             assert!(
                 screen.contains("cses:1068  Weird Algorithm  solved"),

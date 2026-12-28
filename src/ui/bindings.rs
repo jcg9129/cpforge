@@ -167,19 +167,12 @@ impl Bindings {
     }
 }
 
-/// Load through the ordinary configuration entry point, before touching the terminal.
-pub fn load(
-    cwd: &std::path::Path,
-    config_path: Option<std::path::PathBuf>,
-) -> Result<UserKeys, crate::error::Error> {
-    Ok(load_settings(cwd, config_path)?.keys)
-}
-
 #[derive(Debug)]
 pub struct Settings {
     pub keys: UserKeys,
     pub max_running: usize,
     pub bell: bool,
+    pub theme: super::theme::Theme,
 }
 
 pub fn load_settings(
@@ -232,5 +225,10 @@ pub fn load_settings(
         keys: config::keys::effective(loaded.merged()).0,
         max_running,
         bell,
+        theme: super::theme::Theme::resolve(
+            &config::theme::effective(loaded.merged()),
+            crate::color::enabled() && std::env::var_os("NO_COLOR").is_none_or(|v| v.is_empty()),
+            super::theme::truecolor(std::env::var("COLORTERM").ok().as_deref()),
+        ),
     })
 }

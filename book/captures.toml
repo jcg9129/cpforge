@@ -177,6 +177,19 @@ command = "cpf ui"
 wait = "Problems"
 absent = ["Loading"]
 
+# The renderer currently keeps its fixed dark terminal background; this
+# captures the light palette's roles without simulating a light terminal.
+[[capture]]
+id = "ui-light"
+columns = 100
+lines = 32
+setup = "ui-light"
+cwd = "."
+command = "cpf --config light-user.toml ui"
+[[capture.steps]]
+wait = "Problems"
+absent = ["Loading"]
+
 [[capture]]
 id = "ui-problem"
 columns = 100

@@ -105,6 +105,7 @@ mod stages;
 mod stress;
 mod subtasks;
 pub(crate) mod syntax;
+pub(crate) mod theme;
 mod validate;
 
 use std::collections::BTreeMap;
@@ -413,3 +414,6 @@ mod submit_tests;
 
 #[cfg(test)]
 mod site_tests;
+
+#[cfg(test)]
+mod theme_tests;

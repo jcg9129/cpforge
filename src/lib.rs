@@ -100,7 +100,6 @@ pub fn run(cli: Cli) -> Result<exit::ExitCode, Error> {
             return ui::run(
                 reference.or(cli.problem),
                 cli.config,
-                cli.color == cli::Color::Never,
                 ascii,
             );
         }

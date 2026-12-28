@@ -278,7 +278,7 @@ impl Shell {
     }
     fn copied_state(&self) -> State {
         let source = &self.tabs[self.current_index()].state;
-        let mut state = State::new(source.no_color);
+        let mut state = State::with_theme(source.theme);
         state.bindings = super::bindings::Bindings::new(source.bindings.user.clone());
         state.ascii = source.ascii;
         state.truecolor = source.truecolor;
@@ -999,7 +999,8 @@ impl Shell {
         let theme = Theme {
             ascii: state.ascii,
             truecolor: state.truecolor,
-            ..Theme::new(state.no_color)
+            no_color: state.no_color,
+            ..state.theme
         };
         if bar_height == 0 {
             super::view::view(state, frame);

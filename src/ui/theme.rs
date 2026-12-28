@@ -1,5 +1,8 @@
-//! Central theme tokens; monochrome retains chips through bold and reverse.
-use ratatui::style::{Color, Modifier, Style};
+//! Central theme tokens; each role has one fully resolved style.
+use crate::config::theme::{Role, UserTheme};
+use ratatui::style::Style;
+#[cfg(test)]
+use ratatui::style::{Color, Modifier};
 
 #[derive(Clone, Copy, Debug)]
 pub struct Theme {
@@ -7,15 +10,26 @@ pub struct Theme {
     pub ascii: bool,
     pub truecolor: bool,
     pub split: Option<u16>,
+    pub palette: [Style; 20],
 }
 impl Theme {
+    #[cfg(test)]
     pub fn new(no_color: bool) -> Self {
+        Self::resolve(&UserTheme::default(), !no_color, false)
+    }
+    pub fn resolve(user: &UserTheme, color_enabled: bool, truecolor: bool) -> Self {
         Self {
-            no_color,
+            no_color: !color_enabled,
             ascii: false,
-            truecolor: false,
+            truecolor,
             split: None,
+            palette: user
+                .resolve(color_enabled, truecolor)
+                .map(|style| style.ratatui()),
         }
+    }
+    fn role(self, role: Role) -> Style {
+        self.palette[role as usize]
     }
     pub fn chip(self, verdict: &str) -> &'static str {
         let label = super::format::chip(verdict);
@@ -46,96 +60,50 @@ impl Theme {
             ratatui::symbols::border::ROUNDED
         }
     }
-    fn color(self, color: Color, modifier: Modifier) -> Style {
-        let style = Style::default().add_modifier(modifier);
-        if self.no_color {
-            style
-        } else {
-            style.fg(color)
-        }
-    }
     pub fn accent(self) -> Style {
-        self.color(Color::Cyan, Modifier::BOLD)
+        self.role(Role::Accent)
     }
     pub fn brand(self) -> Style {
-        if self.no_color {
-            self.accent().add_modifier(Modifier::REVERSED)
-        } else {
-            self.accent().fg(Color::Black).bg(Color::Cyan)
-        }
+        self.role(Role::Brand)
     }
     pub fn text(self) -> Style {
-        self.color(Color::White, Modifier::empty())
+        self.role(Role::Text)
     }
     pub fn dim(self) -> Style {
-        self.color(Color::Gray, Modifier::DIM)
+        self.role(Role::Dim)
     }
     pub fn border(self) -> Style {
-        self.color(Color::DarkGray, Modifier::DIM)
+        self.role(Role::Border)
     }
     pub fn warning(self) -> Style {
-        self.color(Color::Yellow, Modifier::BOLD)
+        self.role(Role::Warning)
     }
     pub fn running(self) -> Style {
-        self.color(Color::Blue, Modifier::BOLD)
+        self.role(Role::Running)
     }
     pub fn selection(self) -> Style {
-        if self.no_color {
-            Style::default().add_modifier(Modifier::BOLD | Modifier::REVERSED)
-        } else if self.truecolor {
-            Style::default().bg(Color::Rgb(30, 40, 48))
-        } else {
-            Style::default().bg(Color::DarkGray)
-        }
+        self.role(Role::Selection)
     }
     pub fn workflow(self, status: &str) -> Style {
-        match status {
-            "solved" => self.color(Color::Green, Modifier::empty()),
-            "trying" => self.warning(),
-            "review" => self.running(),
-            _ => self.dim(),
-        }
+        self.role(match status {
+            "solved" => Role::Solved,
+            "trying" => Role::Trying,
+            "review" => Role::Review,
+            _ => Role::Todo,
+        })
     }
     pub fn verdict(self, verdict: &str) -> Style {
-        let color = match verdict {
-            "passed" | "succeeded" | "OK" => {
-                if self.truecolor {
-                    Color::Rgb(30, 70, 49)
-                } else {
-                    Color::Green
-                }
-            }
-            "wall_deadline" | "cpu_time_limit" | "session_limit" | "memory_limit" => {
-                if self.truecolor {
-                    Color::Rgb(83, 65, 29)
-                } else {
-                    Color::Yellow
-                }
-            }
-            "cancelled" | "not_run" | "unchecked" | "skipped" | "" => Color::DarkGray,
-            "running" => Color::Blue,
-            _ => {
-                if self.truecolor {
-                    Color::Rgb(82, 37, 45)
-                } else {
-                    Color::Red
-                }
-            }
-        };
-        if self.no_color {
-            Style::default().add_modifier(Modifier::BOLD | Modifier::REVERSED)
-        } else {
-            Style::default()
-                .fg(Color::White)
-                .bg(color)
-                .add_modifier(Modifier::BOLD)
-        }
+        self.role(match verdict {
+            "passed" | "succeeded" | "OK" => Role::Passed,
+            "wall_deadline" | "cpu_time_limit" | "session_limit" | "memory_limit" => Role::Limit,
+            "cancelled" | "not_run" | "unchecked" | "skipped" | "" => Role::Neutral,
+            "running" => Role::VerdictRunning,
+            _ => Role::Failed,
+        })
     }
     pub fn bar(self, wall: Option<u64>, limit: Option<u64>) -> Style {
         match (wall, limit) {
-            (Some(wall), Some(limit)) if limit > 0 && wall >= limit => {
-                self.color(Color::Red, Modifier::BOLD)
-            }
+            (Some(wall), Some(limit)) if limit > 0 && wall >= limit => self.role(Role::OverLimit),
             (Some(wall), Some(limit))
                 if limit > 0 && u128::from(wall) * 5 > u128::from(limit) * 4 =>
             {
@@ -145,18 +113,11 @@ impl Theme {
         }
     }
     pub fn difference(self, received: bool) -> Style {
-        if self.no_color {
-            Style::default().add_modifier(Modifier::REVERSED | Modifier::UNDERLINED)
+        self.role(if received {
+            Role::DiffReceived
         } else {
-            self.text()
-                .bg(match (received, self.truecolor) {
-                    (true, true) => Color::Rgb(82, 37, 45),
-                    (true, false) => Color::Red,
-                    (false, true) => Color::Rgb(30, 70, 49),
-                    (false, false) => Color::Green,
-                })
-                .add_modifier(Modifier::UNDERLINED)
-        }
+            Role::DiffExpected
+        })
     }
 }
 
@@ -245,11 +206,7 @@ pub const ASCII_BARS: ratatui::symbols::bar::Set<'static> = ratatui::symbols::ba
     one_eighth: "#",
     empty: " ",
 };
-pub fn truecolor(value: Option<&str>) -> bool {
-    value.is_some_and(|value| {
-        value.eq_ignore_ascii_case("truecolor") || value.eq_ignore_ascii_case("24bit")
-    })
-}
+pub use crate::config::theme::truecolor;
 pub fn ascii_mode(explicit: bool) -> bool {
     ascii_capabilities(
         explicit,
@@ -300,5 +257,117 @@ mod tests {
         assert!(ascii_capabilities(false, Some("xterm"), false));
         assert!(!ascii_capabilities(false, Some("xterm"), true));
         assert!(format!("{:?}", Glyphs::ASCII).is_ascii());
+    }
+}
+
+#[cfg(test)]
+mod preset_tests {
+    use super::*;
+    use crate::config::theme::{Preset, Role};
+
+    #[test]
+    fn dark_preserves_legacy_styles_with_terminal_default_text() {
+        let fg = |c, m| Style::default().fg(c).add_modifier(m);
+        let chip = |c| {
+            Style::default()
+                .fg(Color::White)
+                .bg(c)
+                .add_modifier(Modifier::BOLD)
+        };
+        for rgb in [false, true] {
+            let good = if rgb {
+                Color::Rgb(30, 70, 49)
+            } else {
+                Color::Green
+            };
+            let bad = if rgb {
+                Color::Rgb(82, 37, 45)
+            } else {
+                Color::Red
+            };
+            let limit = if rgb {
+                Color::Rgb(83, 65, 29)
+            } else {
+                Color::Yellow
+            };
+            let expected = [
+                fg(Color::Cyan, Modifier::BOLD),
+                fg(Color::Black, Modifier::BOLD).bg(Color::Cyan),
+                Style::default().fg(Color::Reset),
+                fg(Color::Gray, Modifier::DIM),
+                fg(Color::DarkGray, Modifier::DIM),
+                fg(Color::Yellow, Modifier::BOLD),
+                fg(Color::Blue, Modifier::BOLD),
+                Style::default().bg(if rgb {
+                    Color::Rgb(30, 40, 48)
+                } else {
+                    Color::DarkGray
+                }),
+                fg(Color::Green, Modifier::empty()),
+                fg(Color::Yellow, Modifier::BOLD),
+                fg(Color::Blue, Modifier::BOLD),
+                fg(Color::Gray, Modifier::DIM),
+                chip(good),
+                chip(limit),
+                chip(Color::DarkGray),
+                chip(Color::Blue),
+                chip(bad),
+                fg(Color::Red, Modifier::BOLD),
+                fg(Color::White, Modifier::UNDERLINED).bg(bad),
+                fg(Color::White, Modifier::UNDERLINED).bg(good),
+            ];
+            assert_eq!(
+                Theme::resolve(&UserTheme::default(), true, rgb).palette,
+                expected
+            );
+        }
+    }
+
+    #[test]
+    fn mono_matches_legacy_no_color_and_roles_remain_independent() {
+        let style = |m| Style::default().add_modifier(m);
+        let b = Modifier::BOLD;
+        let d = Modifier::DIM;
+        let r = Modifier::REVERSED;
+        let u = Modifier::UNDERLINED;
+        let expected = [
+            style(b),
+            style(b | r),
+            Style::default(),
+            style(d),
+            style(d),
+            style(b),
+            style(b),
+            style(b | r),
+            Style::default(),
+            style(b),
+            style(b),
+            style(d),
+            style(b | r),
+            style(b | r),
+            style(b | r),
+            style(b | r),
+            style(b | r),
+            style(b),
+            style(r | u),
+            style(r | u),
+        ];
+        assert_eq!(Theme::new(true).palette, expected);
+        let mut user = UserTheme {
+            preset: Preset::Mono,
+            ..Default::default()
+        };
+        let merged = crate::config::compose(&[], crate::config::Platform::Linux);
+        let origin = merged.root.origin.clone();
+        user.overrides.insert(
+            Role::Passed,
+            (crate::config::theme::Style::parse("none").unwrap(), origin),
+        );
+        let theme = Theme::resolve(&user, true, true);
+        for verdict in ["passed", "succeeded", "OK"] {
+            assert_eq!(theme.verdict(verdict), Style::default());
+        }
+        assert_eq!(theme.verdict("wrong_answer"), style(b | r));
+        assert_eq!(Theme::resolve(&user, false, true).palette, expected);
     }
 }

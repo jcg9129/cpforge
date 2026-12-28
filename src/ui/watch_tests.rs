@@ -308,6 +308,7 @@ fn watch_and_stale_change_labels_fit_small_large_and_monochrome_screens() {
             for screen in [Screen::Workspace, Screen::Problem, Screen::Live] {
                 let mut state = fixture();
                 state.no_color = no_color;
+                state.theme = crate::ui::theme::Theme::new(no_color);
                 let generation = enable(&mut state);
                 change(&mut state, generation, "solution.py");
                 state.live.job = "20260101000000000-0000000000000002".into();

@@ -394,6 +394,10 @@ def run(cpf, env, cwd, *args, expected=0):
 
 def setup(recipe, root, cpf, env):
     """Each capture gets a fresh workspace; only public synthetic pages are read."""
+    if recipe == "ui-light":
+        work = setup("ui", root, cpf, env)
+        write(work, "light-user.toml", 'schema = 1\ndefault_language = "cpp"\n[ui.theme]\npreset = "light"\n')
+        return work
     work = root / "demo"
     work.mkdir()
     if recipe == "empty":

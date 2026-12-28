@@ -22,8 +22,8 @@ use state::{Effect, Picker};
 use std::collections::VecDeque;
 
 impl Picker {
-    fn draw(&mut self, frame: &mut Frame<'_>, output: Option<&VecDeque<String>>) {
-        let theme = Theme::new(!crate::color::enabled());
+    fn draw(&mut self, frame: &mut Frame<'_>, output: Option<&VecDeque<String>>, theme: Theme) {
+        frame.render_widget(Block::default().style(theme.text()), frame.area());
         let areas = Layout::vertical([
             Constraint::Length(3),
             Constraint::Min(1),
@@ -121,7 +121,7 @@ impl Picker {
         let mut selection = ListState::default().with_selected(Some(selected));
         frame.render_stateful_widget(
             List::new(rows)
-                .highlight_style(theme.accent())
+                .highlight_style(theme.selection())
                 .highlight_symbol("> ")
                 .block(
                     Block::default()
@@ -208,7 +208,9 @@ pub(crate) fn run(session: Session) -> Result<ExitCode, Error> {
     use std::sync::mpsc;
     use std::time::{Duration, Instant};
     let cwd = std::env::current_dir().map_err(|error| Error::Workspace(error.to_string()))?;
-    let bindings = bindings::Bindings::new(bindings::load(&cwd, session.config.clone())?);
+    let settings = bindings::load_settings(&cwd, session.config.clone())?;
+    let theme = settings.theme;
+    let bindings = bindings::Bindings::new(settings.keys);
     let runner = ProcessRunner {
         cwd,
         config: session.config.clone(),
@@ -304,7 +306,7 @@ pub(crate) fn run(session: Session) -> Result<ExitCode, Error> {
         };
         if dirty {
             terminal
-                .draw(|frame| picker.draw(frame, output.as_ref()))
+                .draw(|frame| picker.draw(frame, output.as_ref(), theme))
                 .map_err(ui_error)?;
             dirty = false;
         }

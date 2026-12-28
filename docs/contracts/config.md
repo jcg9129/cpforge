@@ -72,6 +72,8 @@ and the problem record, not to configuration.
 | `languages.<l>` | language table | 1, 2 | below; `<l>` is a name (§1.1 names) |
 | `build`, `run` | stage table | 1, 2 | global tables, precedence row 2; build policy keys `cache`, `cache_salt`, `cache_bytes` are separate (§9.3) |
 | `commands.<c>` | command table | 1, 2 | §8.1 |
+| `ui.theme.preset` | `"dark"` (default), `"light"`, `"mono"` | 1 only (including `--config`) | §9.8; terminal UI palette |
+| `ui.theme.styles.<role>` | style string | 1 only (including `--config`) | §9.8; replaces a complete role style |
 | `ui.bell` | boolean, default `false` | 1 only (including `--config`) | §9.8; ring on background-tab completion |
 | `ui.tabs.max_running` | integer 1–9, default `2` | 1 only (including `--config`) | §9.8; concurrent UI job tabs, further jobs wait FIFO |
 | `ui.keys` | UI key tables and optional leader | 1 only (including `--config`) | §9.8; rejected in workspace and problem config |
@@ -2060,6 +2062,25 @@ error naming that key. The containing `[check.interactive]` table remains
 invalid for run-twice even when `persistent = false` (§9.1.1).
 
 ### 9.8 UI settings and key bindings
+
+`[ui.theme]` is a user setting (layer 1, including `--config`); workspace
+and problem config reject it with the same `ui.keys is a user setting`
+diagnostic. `preset` is `"dark"` (default), `"light"` or `"mono"`.
+`[ui.theme.styles]` maps each documented role to a complete replacement style.
+The [colors and styles reference](../commands.md#colors-and-styles) specifies
+all 20 roles, concrete preset values, ANSI name mappings and the shared token
+grammar. Empty strings, unknown presets/roles/keys, invalid colors or indices,
+duplicate foreground/background/modifier tokens, `none` with other tokens,
+and wrong types are config errors with source locations; unknown roles get a
+close-match suggestion. Normal colored text uses the terminal foreground
+(`default` / `Color::Reset`). Truecolor detection only changes preset
+backgrounds; explicit RGB overrides apply as written. Disabled color forces
+mono and ignores every override; explicit mono with color enabled applies
+overrides. ASCII mode is independent. `cpf config show ui.theme` lists the
+preset and every normalized effective role style, identifying `preset` or
+`user` origins; JSON includes origins and user file locations, like `ui.keys`.
+Inspection reflects configuration even when its output uses no color. This
+setting affects terminal interfaces only; plain CLI output keeps its colors.
 
 `ui.bell` is a boolean, default `false`. A job finishing in a background work
 tab always posts a footer notice until the next key; only `true` adds a terminal
