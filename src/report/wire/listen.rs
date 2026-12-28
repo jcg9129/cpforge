@@ -161,7 +161,15 @@ mod tests {
             canonical.extend_from_slice(line);
         }
         canonical.push(b']');
-        assert_eq!(canonical, include_bytes!("fixtures/listen_events.json"));
+        // The fixture uses the neutral version 0.1.0; the header carries the crate's own.
+        let expected = std::str::from_utf8(include_bytes!("fixtures/listen_events.json"))
+            .unwrap()
+            .replacen(
+                r#""cpf_version":"0.1.0""#,
+                &format!(r#""cpf_version":"{}""#, env!("CARGO_PKG_VERSION")),
+                1,
+            );
+        assert_eq!(String::from_utf8(canonical).unwrap(), expected);
         for (field, bad) in [
             ("schema", json!(2)),
             ("document", json!("tabs")),

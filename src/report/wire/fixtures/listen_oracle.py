@@ -17,7 +17,7 @@ def documents():
 def events():
     doc = documents()[1]
     return [dict(schema=1, document="event_stream", platform="unix", command="listen",
-                 cpf_version="0.8.0", output=False),
+                 cpf_version="0.1.0", output=False),
             dict(event="problem_received", seq=1, problem=doc["problems"][0]),
             dict(event="report", report=doc)]
 

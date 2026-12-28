@@ -212,7 +212,7 @@ fn registrations_match_complete_env_and_normal_parsing_is_unchanged() {
             .output()
             .unwrap();
         assert!(output.status.success());
-        assert!(String::from_utf8_lossy(&output.stdout).contains("0.8.0"));
+        assert!(String::from_utf8_lossy(&output.stdout).contains(env!("CARGO_PKG_VERSION")));
     }
     assert!(success(command(&dir, &["--help"]).output().unwrap()).contains("completions"));
 }
