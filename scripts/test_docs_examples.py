@@ -19,7 +19,7 @@ class GuideExampleTests(unittest.TestCase):
     def test_chapters_and_recipes_share_the_cpp_sources_and_config(self):
         expected = {
             'quick-start': ([examples.WEIRD_BAD, examples.WEIRD_GOOD], []),
-            'testing': ([examples.SUM_GOOD], []),
+            'testing': ([examples.SUM_GOOD, examples.BOUNDS_BAD], []),
             'judging': ([examples.CHECKER, examples.VALIDATOR], [examples.CHECKER_CONFIG]),
             'interactive': ([examples.GUESS_GOOD, examples.INTERACTOR, examples.GUESS_BAD,
                              examples.ADAPTIVE_INTERACTOR],

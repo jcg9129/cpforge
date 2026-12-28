@@ -10,6 +10,18 @@ int main() {
 """
 SUM_BAD = SUM_GOOD.replace("a + b", "a - b")
 
+BOUNDS_BAD = r"""#include <iostream>
+#include <vector>
+int main() {
+    std::vector<int> values(1);
+    values.reserve(8);
+    volatile unsigned index = 3;
+    volatile int bad = values[index];
+    (void)bad;
+    std::cout << 0 << '\n';
+}
+"""
+
 WEIRD_GOOD = r"""#include <iostream>
 
 int main() {

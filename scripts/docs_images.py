@@ -31,7 +31,7 @@ import time
 import tomllib
 import xml.etree.ElementTree as ET
 
-from docs_examples import (SUM_GOOD, SUM_BAD, WEIRD_GOOD as CPP_GOOD,
+from docs_examples import (SUM_GOOD, SUM_BAD, BOUNDS_BAD, WEIRD_GOOD as CPP_GOOD,
                            WEIRD_BAD as CPP_BAD, PRODUCT_GOOD, PRODUCT_BAD,
                            GENERATOR, CHECKER, VALIDATOR, GUESS_GOOD, GUESS_BAD,
                            INTERACTOR, ADAPTIVE_INTERACTOR, GENERATOR_CONFIG, STRESS_CONFIG,
@@ -477,7 +477,7 @@ def setup(recipe, root, cpf, env):
         run(cpf, env, work, "add", "bounds", "--language", "cpp")
         run(cpf, env, work, "switch", "bounds")
         problem = work / "problems/local/bounds"
-        write(problem, "main.cpp", "#include <iostream>\n#include <vector>\nint main() { std::vector<int> v(1); v.reserve(8); volatile unsigned i=3; volatile int bad=v[i]; (void)bad; std::cout << 0 << std::endl; }\n")
+        write(problem, "main.cpp", BOUNDS_BAD)
         write(work, "empty.in", "")
         write(work, "zero.out", "0\n")
         run(cpf, env, work, "test", "add", "--input", "empty.in", "--answer", "zero.out")
