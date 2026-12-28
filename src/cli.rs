@@ -1193,6 +1193,26 @@ fn shrink_attempt_budget(value: &str) -> Result<u32, String> {
         .ok_or_else(|| "expected a decimal attempt count in 1..=1000".into())
 }
 
+/// Competitive Companion receiver options.
+#[derive(Debug, Args)]
+pub struct ListenArgs {
+    /// Loopback TCP port (Competitive Companion also tries 10043)
+    #[arg(long, default_value_t = 27121, value_parser = clap::value_parser!(u16).range(1..))]
+    pub port: u16,
+    /// Exit after the first complete batch
+    #[arg(long)]
+    pub once: bool,
+    /// Switch to each stored problem using normal switch hooks
+    #[arg(long)]
+    pub switch: bool,
+    /// Write the final listen report as JSON
+    #[arg(long, conflicts_with = "events")]
+    pub json: bool,
+    /// Stream one event per received problem and a final report
+    #[arg(long, conflicts_with = "json")]
+    pub events: bool,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1596,24 +1616,4 @@ mod tests {
         }
         assert!(Cli::try_parse_from(["cpf", "search"]).is_err());
     }
-}
-
-/// Competitive Companion receiver options.
-#[derive(Debug, Args)]
-pub struct ListenArgs {
-    /// Loopback TCP port (Competitive Companion also tries 10043)
-    #[arg(long, default_value_t = 27121, value_parser = clap::value_parser!(u16).range(1..))]
-    pub port: u16,
-    /// Exit after the first complete batch
-    #[arg(long)]
-    pub once: bool,
-    /// Switch to each stored problem using normal switch hooks
-    #[arg(long)]
-    pub switch: bool,
-    /// Write the final listen report as JSON
-    #[arg(long, conflicts_with = "events")]
-    pub json: bool,
-    /// Stream one event per received problem and a final report
-    #[arg(long, conflicts_with = "json")]
-    pub events: bool,
 }
