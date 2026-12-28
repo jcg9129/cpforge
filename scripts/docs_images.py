@@ -130,13 +130,25 @@ ANSI = {
     "brightcyan": "#7edce5", "brightwhite": "#ffffff",
 }
 FG, BG = "#d8dee9", "#1b1d23"
+# A light terminal for captures that set `terminal = "light"`.
+LIGHT_ANSI = {
+    "black": "#24292f", "red": "#cf222e", "green": "#116329",
+    "brown": "#9a6700", "blue": "#0969da", "magenta": "#8250df",
+    "cyan": "#1b7c83", "white": "#6e7781",
+    "brightblack": "#57606a", "brightred": "#a40e26",
+    "brightgreen": "#1a7f37", "brightbrown": "#633c01",
+    "brightblue": "#218bff", "brightmagenta": "#a475f9",
+    "brightcyan": "#3192aa", "brightwhite": "#ffffff",
+}
+LIGHT_FG, LIGHT_BG = "#24292f", "#ffffff"
+SCHEMES = {"dark": (ANSI, FG, BG), "light": (LIGHT_ANSI, LIGHT_FG, LIGHT_BG)}
 
 
-def colour(value: str, default: str) -> str:
+def colour(value: str, default: str, ansi=ANSI) -> str:
     if value == "default":
         return default
-    if value in ANSI:
-        return ANSI[value]
+    if value in ansi:
+        return ansi[value]
     # pyte resolves indexed (256) and truecolour SGR to six hex digits.
     if re.fullmatch(r"[0-9a-fA-F]{6}", value):
         return "#" + value.lower()
@@ -218,8 +230,9 @@ def normalise_cells(cells, replacements=(), metrics=True, job_ids=()):
     return cells
 
 
-def render(screen, title, *, metrics=True, replacements=(), job_ids=(), trim=False) -> str:
+def render(screen, title, *, metrics=True, replacements=(), job_ids=(), trim=False, terminal="dark") -> str:
     """Render cells, including styled spaces; no fonts, JS or linked resources."""
+    ansi, FG, BG = SCHEMES[terminal]
     cell_w, cell_h, margin, bar = 9, 19, 16, 38
     cells = [screen.buffer[y][x] for y in range(screen.lines) for x in range(screen.columns)]
     # Command listings can wrap an ISO timestamp across PTY rows. Match it
@@ -236,7 +249,7 @@ def render(screen, title, *, metrics=True, replacements=(), job_ids=(), trim=Fal
         # Styled spaces can be visible. Only discard genuinely empty bottom rows.
         while len(rows) > MIN_OUTPUT_LINES and all(
                 cell.data in ("", " ") and not cell.underscore
-                and colour(cell.fg if cell.reverse else cell.bg, FG if cell.reverse else BG) == BG
+                and colour(cell.fg if cell.reverse else cell.bg, FG if cell.reverse else BG, ansi) == BG
                 for cell in rows[-1]):
             rows.pop()
     width = screen.columns * cell_w + 2 * margin
@@ -250,7 +263,7 @@ def render(screen, title, *, metrics=True, replacements=(), job_ids=(), trim=Fal
     for y, cells in enumerate(rows):
         backgrounds, foregrounds = [], []
         for x, cell in enumerate(cells):
-            fg, bg = colour(cell.fg, FG), colour(cell.bg, BG)
+            fg, bg = colour(cell.fg, FG, ansi), colour(cell.bg, BG, ansi)
             if cell.reverse:
                 fg, bg = bg, fg
             px, py = margin + x * cell_w, bar + margin + y * cell_h
@@ -621,7 +634,8 @@ def generate(item, cpf, destination):
                                           replacements=[(str(root), "/tmp/cpf-demo")],
                                           job_ids=job_ids,
                                           trim=not bool(item.get("steps")),
-                                          metrics=item.get("metrics", True)), encoding="utf-8")
+                                          metrics=item.get("metrics", True),
+                                          terminal=item.get("terminal", "dark")), encoding="utf-8")
         finally:
             terminal.close(ui=bool(item.get("steps")))
 

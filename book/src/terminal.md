@@ -46,9 +46,6 @@ and their origins. See the [complete grammar, roles and preset values](https://g
 
 ![Light palette on the problems screen](images/generated/ui-light.svg)
 
-This capture shows the light palette on the renderer's fixed dark terminal
-background; presets use your terminal's own background.
-
 ## Work tabs
 
 Keep up to nine problems or contests open while you work. Each tab remembers

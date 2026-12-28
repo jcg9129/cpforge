@@ -105,6 +105,12 @@ class RendererTests(unittest.TestCase):
         self.assertIsNone(reset.get('font-weight'))
         self.assertEqual(reset.get('fill'), images.FG)
 
+    def test_light_terminal_uses_its_own_background_and_palette(self):
+        svg = self.svg(b'\x1b[31mX\x1b[0mY', terminal='light')
+        self.assertIsNotNone(svg.find(f".//svg:rect[@fill='{images.LIGHT_BG}']", NS))
+        self.assertEqual(svg.find(".//svg:text[@x='16'][@y='69']", NS).get('fill'), images.LIGHT_ANSI['red'])
+        self.assertEqual(svg.find(".//svg:text[@x='25'][@y='69']", NS).get('fill'), images.LIGHT_FG)
+
     def test_inverse_and_underline_spaces_are_drawn(self):
         svg = self.svg(b'\x1b[7m \x1b[0;4m ')
         self.assertIsNotNone(svg.find(".//svg:rect[@fill='#d8dee9']", NS))
