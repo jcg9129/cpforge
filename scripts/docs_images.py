@@ -141,6 +141,12 @@ LIGHT_ANSI = {
     "brightcyan": "#3192aa", "brightwhite": "#ffffff",
 }
 LIGHT_FG, LIGHT_BG = "#24292f", "#ffffff"
+# pyte resolves the 16 indexed colors (`38;5;0`-`15`, which crossterm emits
+# for named colors) to these xterm values. A light terminal remaps them to
+# its own palette, so the light scheme does too; RGB values stay as given.
+XTERM_16 = ("000000", "cd0000", "00cd00", "cdcd00", "0000ee", "cd00cd", "00cdcd", "e5e5e5",
+            "7f7f7f", "ff0000", "00ff00", "ffff00", "5c5cff", "ff00ff", "00ffff", "ffffff")
+LIGHT_INDEXED = dict(zip(XTERM_16, LIGHT_ANSI.values()))
 SCHEMES = {"dark": (ANSI, FG, BG), "light": (LIGHT_ANSI, LIGHT_FG, LIGHT_BG)}
 
 
@@ -151,6 +157,8 @@ def colour(value: str, default: str, ansi=ANSI) -> str:
         return ansi[value]
     # pyte resolves indexed (256) and truecolour SGR to six hex digits.
     if re.fullmatch(r"[0-9a-fA-F]{6}", value):
+        if ansi is LIGHT_ANSI and value.lower() in LIGHT_INDEXED:
+            return LIGHT_INDEXED[value.lower()]
         return "#" + value.lower()
     raise ValueError(f"unsupported pyte colour: {value!r}")
 

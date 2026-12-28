@@ -12,10 +12,10 @@
 <text x="25" y="69" fill="#000000" font-weight="bold" textLength="9" lengthAdjust="spacingAndGlyphs" xml:space="preserve">c</text>
 <text x="34" y="69" fill="#000000" font-weight="bold" textLength="9" lengthAdjust="spacingAndGlyphs" xml:space="preserve">p</text>
 <text x="43" y="69" fill="#000000" font-weight="bold" textLength="9" lengthAdjust="spacingAndGlyphs" xml:space="preserve">f</text>
-<text x="70" y="69" fill="#ffffff" font-weight="bold" textLength="9" lengthAdjust="spacingAndGlyphs" xml:space="preserve">d</text>
-<text x="79" y="69" fill="#ffffff" font-weight="bold" textLength="9" lengthAdjust="spacingAndGlyphs" xml:space="preserve">e</text>
-<text x="88" y="69" fill="#ffffff" font-weight="bold" textLength="9" lengthAdjust="spacingAndGlyphs" xml:space="preserve">m</text>
-<text x="97" y="69" fill="#ffffff" font-weight="bold" textLength="9" lengthAdjust="spacingAndGlyphs" xml:space="preserve">o</text>
+<text x="70" y="69" fill="#d8dee9" font-weight="bold" textLength="9" lengthAdjust="spacingAndGlyphs" xml:space="preserve">d</text>
+<text x="79" y="69" fill="#d8dee9" font-weight="bold" textLength="9" lengthAdjust="spacingAndGlyphs" xml:space="preserve">e</text>
+<text x="88" y="69" fill="#d8dee9" font-weight="bold" textLength="9" lengthAdjust="spacingAndGlyphs" xml:space="preserve">m</text>
+<text x="97" y="69" fill="#d8dee9" font-weight="bold" textLength="9" lengthAdjust="spacingAndGlyphs" xml:space="preserve">o</text>
 <text x="115" y="69" fill="#7f7f7f" textLength="9" lengthAdjust="spacingAndGlyphs" xml:space="preserve">╭</text>
 <text x="133" y="69" fill="#00cdcd" font-weight="bold" textLength="9" lengthAdjust="spacingAndGlyphs" xml:space="preserve">K</text>
 <text x="142" y="69" fill="#00cdcd" font-weight="bold" textLength="9" lengthAdjust="spacingAndGlyphs" xml:space="preserve">e</text>
@@ -196,9 +196,9 @@
 <text x="16" y="126" fill="#00cdcd" font-weight="bold" textLength="9" lengthAdjust="spacingAndGlyphs" xml:space="preserve">│</text>
 <text x="34" y="126" fill="#ffffff" font-weight="bold" textLength="9" lengthAdjust="spacingAndGlyphs" xml:space="preserve">O</text>
 <text x="43" y="126" fill="#ffffff" font-weight="bold" textLength="9" lengthAdjust="spacingAndGlyphs" xml:space="preserve">K</text>
-<text x="79" y="126" fill="#ffffff" textLength="9" lengthAdjust="spacingAndGlyphs" xml:space="preserve">s</text>
-<text x="88" y="126" fill="#ffffff" textLength="9" lengthAdjust="spacingAndGlyphs" xml:space="preserve">u</text>
-<text x="97" y="126" fill="#ffffff" textLength="9" lengthAdjust="spacingAndGlyphs" xml:space="preserve">m</text>
+<text x="79" y="126" fill="#d8dee9" textLength="9" lengthAdjust="spacingAndGlyphs" xml:space="preserve">s</text>
+<text x="88" y="126" fill="#d8dee9" textLength="9" lengthAdjust="spacingAndGlyphs" xml:space="preserve">u</text>
+<text x="97" y="126" fill="#d8dee9" textLength="9" lengthAdjust="spacingAndGlyphs" xml:space="preserve">m</text>
 <text x="115" y="126" fill="#7f7f7f" textLength="9" lengthAdjust="spacingAndGlyphs" xml:space="preserve">│</text>
 <text x="133" y="126" fill="#00cdcd" font-weight="bold" textLength="9" lengthAdjust="spacingAndGlyphs" xml:space="preserve">F</text>
 <text x="151" y="126" fill="#00cdcd" font-weight="bold" textLength="9" lengthAdjust="spacingAndGlyphs" xml:space="preserve">/</text>
@@ -1111,9 +1111,9 @@
 <text x="520" y="639" fill="#e5e5e5" textLength="9" lengthAdjust="spacingAndGlyphs" xml:space="preserve">9</text>
 <text x="529" y="639" fill="#e5e5e5" textLength="9" lengthAdjust="spacingAndGlyphs" xml:space="preserve">)</text>
 <text x="808" y="639" fill="#7f7f7f" textLength="9" lengthAdjust="spacingAndGlyphs" xml:space="preserve">│</text>
-<rect x="25" y="643" width="9" height="19" fill="#ffffff"/>
-<rect x="34" y="643" width="9" height="19" fill="#ffffff"/>
-<rect x="43" y="643" width="9" height="19" fill="#ffffff"/>
+<rect x="25" y="643" width="9" height="19" fill="#d8dee9"/>
+<rect x="34" y="643" width="9" height="19" fill="#d8dee9"/>
+<rect x="43" y="643" width="9" height="19" fill="#d8dee9"/>
 <text x="34" y="658" fill="#1b1d23" textLength="9" lengthAdjust="spacingAndGlyphs" xml:space="preserve">W</text>
 <text x="61" y="658" fill="#e5e5e5" textLength="9" lengthAdjust="spacingAndGlyphs" xml:space="preserve">w</text>
 <text x="70" y="658" fill="#e5e5e5" textLength="9" lengthAdjust="spacingAndGlyphs" xml:space="preserve">a</text>

@@ -110,6 +110,9 @@ class RendererTests(unittest.TestCase):
         self.assertIsNotNone(svg.find(f".//svg:rect[@fill='{images.LIGHT_BG}']", NS))
         self.assertEqual(svg.find(".//svg:text[@x='16'][@y='69']", NS).get('fill'), images.LIGHT_ANSI['red'])
         self.assertEqual(svg.find(".//svg:text[@x='25'][@y='69']", NS).get('fill'), images.LIGHT_FG)
+        svg = self.svg(b'\x1b[38;5;2mX\x1b[38;2;1;2;3mY', terminal='light')
+        self.assertEqual(svg.find(".//svg:text[@x='16'][@y='69']", NS).get('fill'), images.LIGHT_ANSI['green'])
+        self.assertEqual(svg.find(".//svg:text[@x='25'][@y='69']", NS).get('fill'), '#010203')
 
     def test_inverse_and_underline_spaces_are_drawn(self):
         svg = self.svg(b'\x1b[7m \x1b[0;4m ')
