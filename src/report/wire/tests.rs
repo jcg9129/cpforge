@@ -182,7 +182,7 @@ pub(super) fn passing() -> e::ReportData {
             },
             internal_message: String::new(),
         },
-        schema: 2,
+        schema: 3,
         document: "job_report",
         platform: "unix",
         outcome: "finished",
@@ -455,7 +455,7 @@ fn report_refusal_error_golden_bytes() {
     let report = passing();
     let actual = encode_report_data(&report).unwrap();
     assert_eq!(actual, include_bytes!("fixtures/passing.json"));
-    assert!(actual.starts_with(b"{\"schema\":2,\"document\":\"job_report\",\"platform\":"));
+    assert!(actual.starts_with(b"{\"schema\":3,\"document\":\"job_report\",\"platform\":"));
     let stdout = encode_stdout_report_data(
         &report,
         &ReportPersistence::Failed {
@@ -845,7 +845,7 @@ fn diagnostics_are_embedded_verbatim_and_event_chunks_preserve_bytes() {
 #[test]
 fn missing_evidence_and_out_of_domain_values_fail_encoding() {
     let mut report = passing();
-    report.schema = 3;
+    report.schema = 4;
     assert!(encode_report_data(&report).is_err());
     let event = e::Event {
         seq: 0,
@@ -1202,6 +1202,7 @@ fn stage_submission_report_matches_independent_vector() {
     report.details.fact = None;
     report.target = Some(fixture.target("python", ""));
     report.details.target = Some(e::Target {
+        debug: None,
         pattern: None,
         name: Some("solution".into()),
         language: Some("python".into()),
@@ -1511,4 +1512,28 @@ fn problem_directory_bound_remains_75_for_schema_one() {
     assert!(read::validate_job_source(&value, bytes.len()).is_err());
     report.details.problem.as_mut().unwrap().dir = too_long.split('/').collect();
     assert!(encode_report_data(&report).is_err());
+}
+
+#[test]
+fn debug_report_schema_three_and_legacy_absence_are_validated() {
+    let raw = include_bytes!("fixtures/debug_report.json");
+    let value = read::read_json(raw).unwrap();
+    read::validate_job_source(&value, raw.len()).unwrap();
+    let mut old = value.clone();
+    old["schema"] = json!(2);
+    assert!(read::validate_job_source(&old, raw.len()).is_err());
+    let mut missing = value.clone();
+    missing["target"].as_object_mut().unwrap().remove("debug");
+    assert!(read::validate_job_source(&missing, raw.len()).is_err());
+    for key in ["execution", "iteration", "location"] {
+        let mut missing = value.clone();
+        missing["target"]["debug"]["findings"][0]
+            .as_object_mut()
+            .unwrap()
+            .remove(key);
+        assert!(read::validate_job_source(&missing, raw.len()).is_err());
+    }
+    let mut bad = value;
+    bad["target"]["debug"]["findings"][0]["execution"] = json!(99);
+    assert!(read::validate_job_source(&bad, raw.len()).is_err());
 }

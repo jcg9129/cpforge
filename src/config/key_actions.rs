@@ -137,6 +137,10 @@ pub const ACTIONS: &[Spec] = &[
         parameter: None,
     },
     Spec {
+        action: Action::DebugTests,
+        parameter: None,
+    },
+    Spec {
         action: Action::RunTests { failed: false },
         parameter: Some(("failed", "bool")),
     },

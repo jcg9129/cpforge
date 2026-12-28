@@ -75,7 +75,7 @@ leader = "ctrl-a"
         let keys = valid(&format!("[ui.keys.global]\nx = {name:?}"));
         assert_eq!(keys.bindings[0].target, Target::Action(*action));
     }
-    assert_eq!(key_actions::ACTIONS.len(), 62);
+    assert_eq!(key_actions::ACTIONS.len(), 63);
     for spec in key_actions::ACTIONS {
         let value = key_actions::text(spec.action);
         let keys = valid(&format!("[ui.keys.global]\nx = {value}"));

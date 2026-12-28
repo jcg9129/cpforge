@@ -657,3 +657,12 @@ keys = "\u001b3"
 wait = "Problems"
 contains = ["1068 ✓", "1/1 ✓", "Product"]
 absent = ["Loading"]
+
+[[capture]]
+id = "debug"
+columns = 110
+lines = 28
+setup = "debug"
+cwd = "."
+command = "cpf test && cpf test --debug"
+exit = 1

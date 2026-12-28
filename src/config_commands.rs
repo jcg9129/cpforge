@@ -137,7 +137,14 @@ pub(crate) fn run(
     problem: Option<&str>,
     config_path: Option<PathBuf>,
 ) -> Result<ExitCode, Error> {
-    if !matches!(command, ConfigCommand::Show { json: true, .. }) {
+    if !matches!(
+        command,
+        ConfigCommand::Show {
+            debug: _,
+            json: true,
+            ..
+        }
+    ) {
         return run_command(command, problem, config_path);
     }
     // A panic before any machine output still delivers the `error` document
@@ -1415,6 +1422,7 @@ pub(crate) fn doctor(
     }
     if !invalid {
         output.push_str(&tool_lines(&loaded, &request, selected.as_ref()));
+        output.push_str(&crate::debug_doctor::check(&request, &loaded));
     }
     if let Some(root) = &request.workspace_root {
         let layout = crate::workspace::layout::Layout::read(root)?;
@@ -1438,7 +1446,9 @@ pub(crate) fn doctor(
         output
             .push_str("supervisor footprint probe: live child (zombie accounting not validated)\n");
     } else {
-        output.push_str("supervisor runtime launch probe: not performed (no child launched)\n");
+        output.push_str(
+            "supervisor runtime launch probe: not performed (C++ debug probe is separate)\n",
+        );
     }
     let capabilities = crate::supervisor::capabilities();
     let unsupported_memory = Err("unsupported_platform".to_owned());

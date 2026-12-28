@@ -1191,6 +1191,13 @@ pub(super) fn apply(state: &mut State, action: Action) -> Vec<Effect> {
                 }
             }
         }
+        Action::DebugTests if state.screen == Screen::Problem && !state.active && !state.busy => {
+            if let Some(id) = state.problem.clone() {
+                let mut request = Request::tests(id, &[]);
+                request.args.push("--debug".into());
+                return state.start_tests(request, &[]);
+            }
+        }
         Action::RunTests { failed } if !state.active && !state.busy => {
             let id = if state.screen == Screen::Workspace {
                 state.selected_problem().map(|p| p.id.clone())
@@ -1308,6 +1315,15 @@ mod tests {
                 .collect::<Vec<_>>()
         );
         assert_eq!(request.problem.as_deref(), Some("local:p"));
+    }
+
+    #[test]
+    fn debug_tests_action_uses_solution_debug_profile() {
+        let mut state = scored_problem();
+        assert_request(
+            &key(&mut state, KeyCode::Char('D')),
+            &["test", "--events", "--debug"],
+        );
     }
 
     #[test]

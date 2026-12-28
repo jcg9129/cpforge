@@ -40,3 +40,5 @@ mod display_tests;
 mod group_tests;
 #[cfg(test)]
 mod tests;
+
+pub mod debug;

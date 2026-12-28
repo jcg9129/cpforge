@@ -493,6 +493,7 @@ fn max_header(binary: bool) -> Value {
             ("name", s("x".repeat(64))),
             ("language", s("x".repeat(64))),
             ("profile", s("x".repeat(64))),
+            ("debug", Value::Null),
             ("build_free", b(false)),
             ("compare", Value::Object(dec_fields)),
             ("check", max_check_config()),
@@ -722,7 +723,7 @@ fn every_arithmetic_row_in_both_native_forms() {
         row(
             "report header",
             &max_header(binary),
-            120954,
+            120967,
             REPORT_HEADER_BOUND,
         );
         // Every shape uses the same header allowance.
@@ -1719,5 +1720,45 @@ impl std::io::Write for CountBytes {
     }
     fn flush(&mut self) -> std::io::Result<()> {
         Ok(())
+    }
+}
+
+#[test]
+fn debug_evidence_fits_the_existing_header_allowance() {
+    let evidence = crate::report::debug::DebugReport {
+        unapplied_inherited_limits: [
+            "address_space",
+            "cgroup_memory",
+            "sampled_memory",
+            "job_commit",
+            "cpu_time",
+            "deadline_s",
+        ]
+        .map(str::to_owned)
+        .to_vec(),
+        safety_deadline: false,
+        findings: (0..16)
+            .map(|_| crate::report::debug::SanitizerFinding {
+                execution: Some(u32::MAX),
+                iteration: None,
+                sanitizer: crate::report::debug::Sanitizer::UndefinedBehaviorSanitizer,
+                message: "\"".repeat(512),
+                location: Some("\"".repeat(512)),
+            })
+            .collect(),
+        findings_dropped: u32::MAX,
+    };
+    for binary in [false, true] {
+        let mut header = max_header(binary);
+        let Value::Object(fields) = &mut header else {
+            unreachable!()
+        };
+        let target = &mut fields.iter_mut().find(|(k, _)| *k == "target").unwrap().1;
+        replace(
+            target,
+            "debug",
+            super::judging::serialized(&evidence).unwrap(),
+        );
+        assert!(encode(&header).len() <= REPORT_HEADER_BOUND);
     }
 }

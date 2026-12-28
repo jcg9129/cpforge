@@ -29,7 +29,7 @@ pub fn nullable_text(v: &Value) -> Result<Option<&str>> {
 pub fn envelope(v: &Value, kind: &str) -> Result<()> {
     if !(read::read_u32(member(v, "schema")?).map_err(|e| e.to_string())? == 1
         || matches!(kind, "job_report" | "fetch" | "status" | "ls" | "search") && v["schema"] == 2
-        || matches!(kind, "status" | "ls") && v["schema"] == 3
+        || matches!(kind, "status" | "ls" | "job_report") && v["schema"] == 3
         || kind == "fetch" && (v["schema"] == 3 || v["schema"] == 4))
         || text(member(v, "document")?)? != kind
         || !matches!(text(member(v, "platform")?)?, "unix" | "windows")
@@ -420,6 +420,31 @@ impl Report {
                 }
             }
         }
+        if let Ok(debug) = serde_json::from_value::<crate::report::debug::DebugReport>(
+            v["target"]["debug"].clone(),
+        ) {
+            for test in &mut result.tests {
+                if let Some(raw) = v["tests"]
+                    .as_array()
+                    .and_then(|tests| tests.iter().find(|t| t["id"] == test.id))
+                {
+                    let indices = [
+                        raw["solution"].as_u64(),
+                        raw["passes"]["run1"].as_u64(),
+                        raw["passes"]["run2"].as_u64(),
+                    ];
+                    if let Some(finding) = debug.findings.iter().find(|f| {
+                        f.execution
+                            .is_some_and(|index| indices.contains(&Some(u64::from(index))))
+                    }) {
+                        test.reason = finding.human();
+                        test.message = finding.human();
+                    } else if test.verdict == "wall_deadline" && debug.safety_deadline {
+                        test.reason = "debug safety deadline".into();
+                    }
+                }
+            }
+        }
         result.tests.sort_by(|a, b| a.group.cmp(&b.group));
         result.summary = format!(
             "{} | {} tests | {}",
@@ -434,6 +459,18 @@ impl Report {
                 playback.summary,
                 result.job
             );
+        }
+        if !v["target"]["debug"].is_null() {
+            result.summary.push_str(" [debug]");
+            if v["command"] == "stress" || result.tests.is_empty() {
+                if let Ok(debug) = serde_json::from_value::<crate::report::debug::DebugReport>(
+                    v["target"]["debug"].clone(),
+                ) {
+                    if let Some(finding) = debug.findings.first() {
+                        result.summary.push_str(&format!(" | {}", finding.human()));
+                    }
+                }
+            }
         }
         Ok(result)
     }

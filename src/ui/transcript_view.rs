@@ -46,9 +46,20 @@ fn label(data: &Data, row: &Row) -> String {
         Kind::Error(text) => format!("ERROR: {}", clean(text)),
     }
 }
+fn debug_line(state: &State) -> Option<String> {
+    let report = state.report().filter(|r| r.summary.contains("[debug]"))?;
+    Some(report.tests.get(state.test_selected).map_or_else(
+        || clean(&report.summary),
+        |test| format!("[debug] {}", clean(&test.reason)),
+    ))
+}
+
 pub fn summary(state: &State, frame: &mut Frame<'_>, area: Rect, theme: Theme) {
     let session = super::transcript_state::session(state);
     let mut lines = vec![Line::from("I | open transcript timeline")];
+    if let Some(debug) = debug_line(state) {
+        lines.push(Line::from(debug));
+    }
     if let Some(session) = session {
         lines.extend([
             Line::from(clean(&session.header)),
@@ -103,7 +114,9 @@ pub fn summary(state: &State, frame: &mut Frame<'_>, area: Rect, theme: Theme) {
 pub fn view(state: &State, frame: &mut Frame<'_>, area: Rect, theme: Theme) {
     let timeline = &state.timeline;
     let hits = &state.mouse.hits;
-    let header_height = area.height.min(6);
+    let debug = debug_line(state);
+    let wanted_header = if debug.is_some() { 7 } else { 6 };
+    let header_height = area.height.min(wanted_header);
     let header = Rect::new(area.x, area.y, area.width, header_height);
     let mut lines = vec![Line::from(format!(
         "{}Transcript | {} | {}",
@@ -125,6 +138,9 @@ pub fn view(state: &State, frame: &mut Frame<'_>, area: Rect, theme: Theme) {
             )),
         ]);
     }
+    if let Some(debug) = debug {
+        lines.push(Line::from(debug));
+    }
     let message = if timeline.message.is_empty() {
         "Playback | diagnostic heuristic | P current / B preserved / E eager"
     } else {
@@ -140,7 +156,7 @@ pub fn view(state: &State, frame: &mut Frame<'_>, area: Rect, theme: Theme) {
         clean(&format!("termination{termination}"))
     }));
     frame.render_widget(Paragraph::new(lines).style(theme.text()), header);
-    if header_height == 6 {
+    if header_height == wanted_header {
         let time_width = 14.min(area.width);
         let width = area.width.saturating_sub(time_width);
         let half = width / 2;

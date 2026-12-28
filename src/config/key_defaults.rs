@@ -350,10 +350,11 @@ const DEFAULTS: &[Row] = &[
         suffix: "",
         compact: false,
         label: "test",
-        description: Some("Run all / failed tests"),
+        description: Some("Run all / failed / debug tests"),
         bindings: &[
             ("t", Action::RunTests { failed: false }),
             ("T", Action::RunTests { failed: true }),
+            ("D", Action::DebugTests),
         ],
     },
     Row {

@@ -214,7 +214,7 @@ impl Live {
     }
     fn apply_report(&mut self, v: &Value) -> Result<()> {
         let report = doc::Report::parse(v)?;
-        self.verdict = if report.verdict == "refused" {
+        self.verdict = if report.verdict == "refused" || report.summary.contains("[debug]") {
             report.summary
         } else {
             report.verdict

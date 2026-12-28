@@ -44,6 +44,7 @@ mod cancel;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 mod connected;
 mod cwd;
+mod debug;
 mod events;
 mod executor;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
@@ -2320,8 +2321,19 @@ impl<'probe> Engine<'probe> {
             }
             // Even a caught adapter panic must produce a stress document.
             details.stress = Some(Box::new(stress::StressReport::new(request.schedule)));
+            let debug_sources: Vec<String> = ready
+                .target
+                .as_ref()
+                .map(|t| {
+                    t.sources
+                        .iter()
+                        .map(|s| s.value.components().join("/"))
+                        .collect()
+                })
+                .unwrap_or_default();
             match caught(context.stress_loop(
                 *request,
+                &debug_sources,
                 iteration_progress,
                 builds_succeeded,
                 report_refused,
@@ -2826,6 +2838,51 @@ impl<'probe> Engine<'probe> {
             &mut build,
             &mut details,
         );
+        if let Some(debug) = details.target.as_mut().and_then(|t| t.debug.as_mut()) {
+            let sources: Vec<String> = ready
+                .target
+                .as_ref()
+                .map(|t| {
+                    t.sources
+                        .iter()
+                        .map(|s| s.value.components().join("/"))
+                        .collect()
+                })
+                .unwrap_or_default();
+            let failed_tests: std::collections::BTreeSet<u32> = tests
+                .iter()
+                .filter(|test| {
+                    test.verdict.as_ref().is_some_and(|v| {
+                        !matches!(
+                            v,
+                            report::TestVerdict::Passed | report::TestVerdict::Unchecked
+                        )
+                    })
+                })
+                .flat_map(|test| test.first_execution..test.first_execution + test.execution_count)
+                .collect();
+            for execution in &executions {
+                let failed_test = failed_tests.contains(&execution.plan.index)
+                    || (matches!(execution.plan.role, Role::Session { .. })
+                        && !failed_tests.is_empty());
+                if execution.plan.stage != Stage::Run
+                    || (execution.result.class == Some(RunClass::ExitedZero) && !failed_test)
+                {
+                    continue;
+                }
+                if let Some(finding) = execution
+                    .evidence
+                    .as_deref()
+                    .and_then(|record| debug::from_record(record, &sources, execution.plan.index))
+                {
+                    if debug.findings.len() < 16 {
+                        debug.findings.push(finding);
+                    } else {
+                        debug.findings_dropped = debug.findings_dropped.saturating_add(1);
+                    }
+                }
+            }
+        }
         let mut report = {
             let mut state = cancel.lock();
             if state.internal.is_some() {
@@ -2880,7 +2937,7 @@ impl<'probe> Engine<'probe> {
             let report = FinalizedReport {
                 data: Arc::new(ReportData {
                     details,
-                    schema: 2,
+                    schema: 3,
                     document: "job_report",
                     platform: if cfg!(windows) { "windows" } else { "unix" },
                     outcome: "finished",
@@ -4273,6 +4330,7 @@ fn report_details(
                 _ => "configured",
             };
             Target {
+                debug: target.debug.clone().map(Into::into),
                 name: if target.output_only.is_some() {
                     Some("solution".into())
                 } else {

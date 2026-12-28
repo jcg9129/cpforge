@@ -1246,3 +1246,36 @@ fn unsupported_cpu_and_pids_requests_fail_during_planning() {
         );
     }
 }
+
+#[test]
+fn builtin_sanitizer_env_defaults_preserve_caller_values_but_explicit_config_wins() {
+    let dir = Directory::new();
+    for (extra, expected) in [
+        ("", "user-choice"),
+        (
+            "[languages.cpp.profiles.debug.run.env]\nASAN_OPTIONS='configured'\n",
+            "configured",
+        ),
+    ] {
+        fs::write(dir.path("config.toml"), extra).unwrap();
+        let target = load_config(&ConfigRequest {
+            current_dir: dir.0.clone(),
+            config_path: Some(dir.path("config.toml")),
+            language: Some("cpp".into()),
+            profile: Some("debug".into()),
+            ..ConfigRequest::default()
+        })
+        .target()
+        .unwrap();
+        let baseline = Baseline::from_entries(pairs(&[("ASAN_OPTIONS", "user-choice")]));
+        let env = super::prepare::environment(&baseline, &target.run.environment, Platform::host());
+        assert_eq!(
+            env.iter().find(|(k, _)| k == "ASAN_OPTIONS").unwrap().1,
+            expected
+        );
+        assert_eq!(
+            env.iter().find(|(k, _)| k == "UBSAN_OPTIONS").unwrap().1,
+            "print_stacktrace=1"
+        );
+    }
+}

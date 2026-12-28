@@ -31,7 +31,7 @@ def unique(pairs):
 
 
 def schema_version(kind):
-    return 4 if kind == "fetch" else 3 if kind in ["status", "ls"] else 2 if kind in ["job_report", "search"] else 1
+    return 4 if kind == "fetch" else 3 if kind in ["status", "ls", "job_report"] else 2 if kind in ["search"] else 1
 
 
 def document(kind, **fields):

@@ -311,6 +311,7 @@ fn every_action_and_parameter_is_reachable_in_its_original_contexts() {
                 StressControl,
             ],
         ),
+        (DebugTests, &[On(Screen::Problem)]),
         (Filter, &[On(Screen::Workspace)]),
         (
             Edit,
@@ -743,4 +744,41 @@ fn work_tab_defaults_are_distinct_and_sequences_resolve_in_every_screen() {
             );
         }
     }
+}
+
+#[test]
+fn debug_report_renders_marker_and_sanitizer_reason() {
+    let value = crate::report::wire::read::read_json(include_bytes!(
+        "../report/wire/fixtures/debug_report.json"
+    ))
+    .unwrap();
+    let report = super::documents::Report::parse(&value).unwrap();
+    assert!(report.summary.contains("[debug]"));
+    assert!(
+        report.tests[0]
+            .reason
+            .contains("heap-buffer-overflow (AddressSanitizer) at main.cpp:5:2")
+    );
+    let mut state = State::new(true);
+    state.problem = Some(report.problem.clone());
+    state.screen = Screen::Problem;
+    state
+        .reports
+        .insert(report.problem.clone(), Box::new(report));
+    let mut terminal = Terminal::new(TestBackend::new(120, 45)).unwrap();
+    terminal
+        .draw(|frame| super::view::view(&mut state, frame))
+        .unwrap();
+    let text = super::test_support::buffer_text(terminal.backend().buffer());
+    assert!(text.contains("[debug]"), "{text}");
+    assert!(text.contains("heap-buffer-overflow"), "{text}");
+    state.screen = Screen::Transcript;
+    terminal
+        .draw(|frame| super::view::view(&mut state, frame))
+        .unwrap();
+    let transcript = super::test_support::buffer_text(terminal.backend().buffer());
+    assert!(
+        transcript.contains("[debug]") && transcript.contains("heap-buffer-overflow"),
+        "{transcript}"
+    );
 }

@@ -27,6 +27,7 @@ pub mod completions;
 pub mod config;
 mod config_commands;
 pub mod contests;
+mod debug_doctor;
 mod edit;
 mod editor;
 pub mod error;
@@ -78,8 +79,9 @@ use crate::{
 };
 
 /// Run the parsed CLI.
-pub fn run(cli: Cli) -> Result<exit::ExitCode, Error> {
+pub fn run(mut cli: Cli) -> Result<exit::ExitCode, Error> {
     let _layout = workspace::layout::Scope::enter();
+    cli.resolve_debug();
     cli.validate_surfaces()?;
     if cli.problem.is_some() && matches!(&cli.command, Some(Command::Switch { .. })) {
         return Err(crate::cli::usage_error(
@@ -166,6 +168,7 @@ pub fn run(cli: Cli) -> Result<exit::ExitCode, Error> {
         }
 
         Some(Command::Cmd {
+            debug: _,
             cache,
             name,
             profile,
@@ -182,6 +185,7 @@ pub fn run(cli: Cli) -> Result<exit::ExitCode, Error> {
             );
         }
         Some(Command::Build {
+            debug: _,
             profile,
             machine,
             cache,
@@ -196,6 +200,7 @@ pub fn run(cli: Cli) -> Result<exit::ExitCode, Error> {
             );
         }
         Some(Command::Run {
+            debug: _,
             profile,
             deadline,
             cache,
@@ -226,6 +231,7 @@ pub fn run(cli: Cli) -> Result<exit::ExitCode, Error> {
             );
         }
         Some(Command::InteractorTest {
+            debug: _,
             cache,
             cases,
             profile,
@@ -256,6 +262,7 @@ pub fn run(cli: Cli) -> Result<exit::ExitCode, Error> {
             );
         }
         Some(Command::Test {
+            debug: _,
             jobs,
             cache,
             playback,

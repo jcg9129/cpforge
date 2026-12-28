@@ -3003,7 +3003,7 @@ have only their variant's members. Lists are complete, never truncated.
 | `document` | string, exactly `build_cache_manifest` |
 | `platform` | `unix` or `windows`, the native encoding platform |
 | `key` | `hex64`, equal to the containing key directory name |
-| `key_version` | string, exactly `cpf-build-cache-v1` |
+| `key_version` | string, exactly `cpf-build-cache-v2`; W7b adds selected-profile identity |
 | `os` | `linux`, `macos` or `windows`; must agree with platform |
 | `arch` | architecture token used by E §2.2's key |
 | `source_job` | `jid`, creating job |
@@ -3030,12 +3030,12 @@ Artifact = {kind: "file", mode: u32, bytes: u64, sha256: hex64}
 TreeEntry = {kind: "directory", path: ns, mode: u32}
           | {kind: "file", path: ns, mode: u32, bytes: u64, sha256: hex64}
 
-Recipe = {key_version: "cpf-build-cache-v1", os: token, arch: token,
+Recipe = {key_version: "cpf-build-cache-v2", os: token, arch: token,
           cache_root: ns, salt: ns, program: ns, program_sha256: hex64,
           argv: [Value], cwd: Value, env: [EnvEntry],
           stdin: {kind: "null"}, stdout: Stream, stderr: Stream,
           wall_deadline_us: dur, limits: [Limit; ≤4],
-          declaration: Declaration, language: ns, entry: ns?,
+          declaration: Declaration, language: ns, profile: ident?, entry: ns?,
           lists: InputLists, inputs: [Input]}
 Value = [Part]
 Part = {kind: "literal", value: ns}
@@ -3370,7 +3370,7 @@ EOF/close events and hashes. Old formats are diagnostic-only. Saved stress
 transcripts copy these files byte-for-byte with their `[[file]]` rows;
 pruning their source job cannot affect a promoted failure. The transcript's
 own schema changes independently of the enclosing report/manifest (new job
-reports use schema 2; schema-1 reports remain readable).
+reports use schema 3; schema-1/2 reports remain readable).
 
 ## 8. Test-store interface
 

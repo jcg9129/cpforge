@@ -130,7 +130,7 @@ def header(binary=False):
     compare = dict(kind="float")
     for key in ["abs", "rel", "rel_base", "combine", "ulps", "int_exact", "reserved_a", "reserved_b"]:
         compare[key] = dict(text="x" * 32, bits="f" * 16)
-    value["target"] = dict(kind="program", pattern=None, name="x" * 64, language="x" * 64, profile="x" * 64, build_free=False, compare=compare, check=dict(kind=TOKEN, answer=TOKEN, scoring=dict(kind=TOKEN, scale=SCORE, aggregation=TOKEN), display=TOKEN, interactive=dict(checking=TOKEN, mode=TOKEN, persistent=False, idle_us=U64, early_reader_close=False, interactor_allowance_us=U64, peer_allowance_us=U64, solution_seed=TOKEN, interactor_seed=TOKEN), run_twice=None), io=None, run_deadline=dict(us=U64, source=TOKEN), published_limits=dict(time_ms=U32, memory_bytes=U64), local_limits=[limit()] * 4)
+    value["target"] = dict(kind="program", pattern=None, name="x" * 64, language="x" * 64, profile="x" * 64, debug=None, build_free=False, compare=compare, check=dict(kind=TOKEN, answer=TOKEN, scoring=dict(kind=TOKEN, scale=SCORE, aggregation=TOKEN), display=TOKEN, interactive=dict(checking=TOKEN, mode=TOKEN, persistent=False, idle_us=U64, early_reader_close=False, interactor_allowance_us=U64, peer_allowance_us=U64, solution_seed=TOKEN, interactor_seed=TOKEN), run_twice=None), io=None, run_deadline=dict(us=U64, source=TOKEN), published_limits=dict(time_ms=U32, memory_bytes=U64), local_limits=[limit()] * 4)
     value["capture"] = capture(binary)
     value["fingerprints"] = dict(source=HEX, tests=HEX, judge=HEX)
     value["build"] = build(binary)
@@ -266,7 +266,7 @@ def verify_file_io():
         assert len(encode(warning["message"])) == 260
         assert len(encode(warning)) <= 351
     report = fixture("file_io_report.json")
-    assert list(report["target"]) == ["kind", "pattern", "name", "language", "profile", "build_free", "compare", "check", "io", "run_deadline", "published_limits", "local_limits"]
+    assert list(report["target"]) == ["kind", "pattern", "name", "language", "profile", "debug", "build_free", "compare", "check", "io", "run_deadline", "published_limits", "local_limits"]
     file_io_config(report["target"]["io"])
     output_file(report["tests"][0]["output_file"])
     assert list(report["tests"][0])[-1] == "output_file"
@@ -697,10 +697,12 @@ def rerun_read(test):
 def job_report_members(report, path):
     """Appendix A order with every always-present member (report §3.6)."""
     members = list(report)
-    expected = REPORT_MEMBERS if report["schema"] == 2 else [k for k in REPORT_MEMBERS if k != "sessions"]
+    expected = REPORT_MEMBERS if report["schema"] >= 2 else [k for k in REPORT_MEMBERS if k != "sessions"]
     assert members in [expected, expected + ["persistence"]], path
     if report["target"] is not None:
-        assert list(report["target"]) == ["kind", "pattern", "name", "language", "profile", "build_free", "compare", "check", "io", "run_deadline", "published_limits", "local_limits"], path
+        fields = ["kind", "pattern", "name", "language", "profile", "debug", "build_free", "compare", "check", "io", "run_deadline", "published_limits", "local_limits"]
+        if report["schema"] < 3: fields.remove("debug")
+        assert list(report["target"]) == fields, path
     if report["fingerprints"] is not None:
         assert list(report["fingerprints"]) == ["source", "tests", "judge"], path
     if any(t["rerun"] is not None for t in report["tests"]):
@@ -1135,7 +1137,7 @@ def verify():
         for key in ["job", "workspace", "problem", "result", "warnings", "warnings_dropped", "events", "timing", "persistence"]:
             refusal[key] = head[key]
         refusal["refusal"] = dict([("class", TOKEN), ("error", dict(kind=TOKEN, message=TEXT, path=native(256, binary))), ("diagnostics", [diagnostic(binary)] * 64), ("diagnostics_dropped", U32)])
-        rows = [("Cause", cause(), 129, 129), ("class", cls(), 1122, 1122), ("non-infrastructure class", signal(), 169, 169), ("execution summary", execution(), 804, 804), ("stream", stream(), 608, 608), ("Sampling", sampling(), 115, 115), ("Measurement", dict(measurement(), sampling=sampling()), 475, 475), ("Measurement null sampling", measurement(), 364, 364), ("OomKillObserved", oom_note(), 103, 103), ("InstalledLimit", limit(), 482, 482), ("RunSummary", summary(), 8749, 9216), ("Ref", reference(), 451, 451), ("executions entry", entry(binary), 10826, 11264), ("tests entry with diagnostic", test(signal(), check()), 3037, 3584), ("tests entry infrastructure", test(cls(), dict(kind="passed")), 3037, 3584), ("aggregate", aggregate(), 224, 256), ("warning", warning(binary), 741, 768), ("hook", hook(), 244, 244), ("capture", capture(binary), 13311, 13311), ("build", build(binary), 7176, 7176), ("report header", head, 120954, 163840), ("Diagnostic", diagnostic(binary), 1237, 1237), ("refusal", refusal, 104018, 110592), ("run_finished event", dict(event="run_finished", seq=U64, run="r99999", summary=summary()), 8848, 9216), ("output_chunk event", dict(event="output_chunk", seq=U64, run="r99999", stream=TOKEN, bytes=dict(bytes_b64=base64.b64encode(b"\xff" * 4096).decode())), 5621, 8192)]
+        rows = [("Cause", cause(), 129, 129), ("class", cls(), 1122, 1122), ("non-infrastructure class", signal(), 169, 169), ("execution summary", execution(), 804, 804), ("stream", stream(), 608, 608), ("Sampling", sampling(), 115, 115), ("Measurement", dict(measurement(), sampling=sampling()), 475, 475), ("Measurement null sampling", measurement(), 364, 364), ("OomKillObserved", oom_note(), 103, 103), ("InstalledLimit", limit(), 482, 482), ("RunSummary", summary(), 8749, 9216), ("Ref", reference(), 451, 451), ("executions entry", entry(binary), 10826, 11264), ("tests entry with diagnostic", test(signal(), check()), 3037, 3584), ("tests entry infrastructure", test(cls(), dict(kind="passed")), 3037, 3584), ("aggregate", aggregate(), 224, 256), ("warning", warning(binary), 741, 768), ("hook", hook(), 244, 244), ("capture", capture(binary), 13311, 13311), ("build", build(binary), 7176, 7176), ("report header", head, 120967, 163840), ("Diagnostic", diagnostic(binary), 1237, 1237), ("refusal", refusal, 104018, 110592), ("run_finished event", dict(event="run_finished", seq=U64, run="r99999", summary=summary()), 8848, 9216), ("output_chunk event", dict(event="output_chunk", seq=U64, run="r99999", stream=TOKEN, bytes=dict(bytes_b64=base64.b64encode(b"\xff" * 4096).decode())), 5621, 8192)]
         # Every shape uses the same header allowance.
         assert len(encode(head)) <= 163840
         for name, value, total, bound in rows:
@@ -1712,7 +1714,7 @@ def session_size_vectors():
 def verify_persistent_report():
     report = json.loads((ROOT / "persistent_report.json").read_bytes(), object_pairs_hook=unique)
     job_report_members(report, "persistent_report.json")
-    assert report["schema"] == 2 and report["target"]["check"]["interactive"]["persistent"] is True
+    assert report["schema"] == 3 and report["target"]["check"]["interactive"]["persistent"] is True
     assert len(report["sessions"]) == 1
     session = report["sessions"][0]
     assert list(session) == ["index", "solution", "tests", "ended_by", "unconsumed"]
@@ -1743,7 +1745,7 @@ def interactive_report_vector():
     session = session_vectors()[0]
     report["tests"][0].update(check=None, judges=[dict(role="interactor", name=None, execution=0, profile="testlib", result=dict(kind="passed"), message=None, stderr=None, report=None)], session=session)
     import copy
-    report["target"] = dict(kind="program", pattern=None, name="solution", language="python", profile=None, build_free=True, compare=None,
+    report["target"] = dict(kind="program", pattern=None, name="solution", language="python", profile=None, debug=None, build_free=True, compare=None,
                             check=dict(kind="interactive", answer="file", scoring=dict(kind="pass_fail"), display="cpf",
                                        interactive=dict(checking="interactor", mode="relay", persistent=False, idle_us=None, early_reader_close=False,
                                                         interactor_allowance_us="1000000", peer_allowance_us="1000000", solution_seed="none", interactor_seed="env"), run_twice=None),
@@ -1831,7 +1833,32 @@ def verify_cli_judge_fingerprint():
     print("ordinary judge fingerprint: original byte/SHA-256 vector and three OS facts")
 
 
+def verify_debug_report():
+    report = json.loads((ROOT / "debug_report.json").read_bytes(), object_pairs_hook=unique)
+    assert report["schema"] == 3 and report["target"]["profile"] == "debug"
+    debug = report["target"]["debug"]
+    assert list(debug) == ["unapplied_inherited_limits", "safety_deadline", "findings", "findings_dropped"]
+    assert debug["unapplied_inherited_limits"] == ["address_space", "cpu_time", "deadline_s"]
+    finding = debug["findings"][0]
+    assert list(finding) == ["execution", "iteration", "sanitizer", "message", "location"]
+    assert finding == dict(execution=0, iteration=None, sanitizer="address_sanitizer",
+                           message="heap-buffer-overflow", location="main.cpp:5:2")
+    assert report["executions"][finding["execution"]]["stage"] == "run"
+    assert report["tests"][0]["verdict"] == dict(kind="nonzero_exit")
+    maximum = dict(unapplied_inherited_limits=["address_space", "cgroup_memory", "sampled_memory", "job_commit", "cpu_time", "deadline_s"],
+                   safety_deadline=False, findings=[dict(execution=U32, iteration=None,
+                       sanitizer="undefined_behavior_sanitizer", message='"' * 512,
+                       location='"' * 512)] * 16, findings_dropped=U32)
+    assert len(encode(maximum)) <= 36 * 1024
+    for binary in [False, True]:
+        value = header(binary)
+        value["target"]["debug"] = maximum
+        assert len(encode(value)) <= 160 * 1024
+    print("debug schema 3: typed finding, unchanged verdict and sixteen-finding header bound")
+
+
 if __name__ == "__main__":
+    verify_debug_report()
     from schema_oracle import verify as verify_schema
     verify_schema()
     from tabs_oracle import verify as verify_tabs

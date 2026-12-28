@@ -471,13 +471,14 @@ is never published, and no dependent run uses an old output after failure.
 uses §2 little-endian `u64`, counted vectors, length-prefixed byte strings
 and native encoding; fields occur in the order listed:
 
-1. ASCII `cpf-build-cache-v1`, OS and architecture tokens, the absolute
+1. ASCII `cpf-build-cache-v2`, OS and architecture tokens, the absolute
    cache root as located (native string), and user salt;
 2. the fully composed build recipe: resolved program path, executable
    SHA-256 (§2 program identity), argv, cwd, the **keyed environment**
    (below) sorted by native name bytes, stream policies, deadline and local limits;
 3. the artefact kind: `file` with its name, or `dir` with its required paths
-   in declared order; language name and effective entry;
+   in declared order; language name, selected profile name (the
+   empty string for no profile), then effective entry;
 4. all captured target files (including support/solution files and, for a
    role, assets): count, then native relative path, mode and content SHA-256,
    in native path byte order. A file present in two declared lists is encoded

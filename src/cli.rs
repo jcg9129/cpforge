@@ -35,6 +35,30 @@ pub struct Cli {
     pub command: Option<Command>,
 }
 
+impl Cli {
+    /// Normalize the shorthand before dispatch, including watch and inspection.
+    pub fn resolve_debug(&mut self) {
+        let pair = match self.command.as_mut() {
+            Some(
+                Command::Build { profile, debug, .. }
+                | Command::Run { profile, debug, .. }
+                | Command::Test { profile, debug, .. }
+                | Command::Cmd { profile, debug, .. }
+                | Command::InteractorTest { profile, debug, .. },
+            ) => Some((profile, debug)),
+            Some(Command::Stress(args)) => Some((&mut args.profile, &mut args.debug)),
+            Some(Command::SubmitPrep(args)) => Some((&mut args.profile, &mut args.debug)),
+            Some(Command::Config {
+                command: ConfigCommand::Show { profile, debug, .. },
+            }) => Some((profile, debug)),
+            _ => None,
+        };
+        if let Some((profile, true)) = pair {
+            *profile = Some("debug".into());
+        }
+    }
+}
+
 /// Workspace commands.
 #[derive(Debug, Subcommand)]
 pub enum Command {
@@ -95,6 +119,9 @@ pub enum Command {
         /// Select a language profile
         #[arg(long, value_name = "NAME")]
         profile: Option<String>,
+        /// Use the debug solution profile.
+        #[arg(long, conflicts_with = "profile")]
+        debug: bool,
         /// Replay a recorded failed session against the current interactor
         #[arg(long, value_parser = interactor_transcript_selector, conflicts_with = "cases", value_name = "SOURCE")]
         replay_transcript: Option<String>,
@@ -165,6 +192,9 @@ pub enum Command {
         /// Select a language profile
         #[arg(long, value_name = "NAME")]
         profile: Option<String>,
+        /// Use the debug solution profile.
+        #[arg(long, conflicts_with = "profile")]
+        debug: bool,
         #[command(flatten)]
         machine: MachineArgs,
         /// Arguments appended verbatim to the configured command.
@@ -178,6 +208,9 @@ pub enum Command {
         /// Select a language profile for this build.
         #[arg(long, value_name = "NAME")]
         profile: Option<String>,
+        /// Use the debug solution profile.
+        #[arg(long, conflicts_with = "profile")]
+        debug: bool,
         #[command(flatten)]
         machine: MachineArgs,
     },
@@ -188,6 +221,9 @@ pub enum Command {
         /// Select a language profile.
         #[arg(long, value_name = "NAME")]
         profile: Option<String>,
+        /// Use the debug solution profile.
+        #[arg(long, conflicts_with = "profile")]
+        debug: bool,
         /// Override only the run deadline (e.g. 500ms, 2s, 1m).
         #[arg(long, allow_hyphen_values = true, value_name = "DURATION")]
         deadline: Option<String>,
@@ -213,6 +249,9 @@ pub enum Command {
         /// Select a language profile.
         #[arg(long, value_name = "NAME")]
         profile: Option<String>,
+        /// Use the debug solution profile.
+        #[arg(long, conflicts_with = "profile")]
+        debug: bool,
         /// Override only the run deadline (e.g. 500ms, 2s, 1m).
         #[arg(long, allow_hyphen_values = true, value_name = "DURATION")]
         deadline: Option<String>,
@@ -415,6 +454,9 @@ pub enum ConfigCommand {
         /// Select a target profile
         #[arg(long, value_name = "NAME")]
         profile: Option<String>,
+        /// Use the debug solution profile.
+        #[arg(long, conflicts_with = "profile")]
+        debug: bool,
     },
     /// Validate all layers, languages, profiles and commands.
     Check {
@@ -600,6 +642,9 @@ pub struct StressArgs {
     /// Select a language profile
     #[arg(long, conflicts_with = "replay_binaries", value_name = "NAME")]
     pub profile: Option<String>,
+    /// Use the debug solution profile.
+    #[arg(long, conflicts_with_all = ["profile", "replay_binaries"])]
+    pub debug: bool,
     // Validated as for `cpf test` (a configuration error, not a usage error).
     /// Override the solution run deadline (e.g. 500ms, 2s, 1m)
     #[arg(long, allow_hyphen_values = true, value_name = "DURATION")]
@@ -660,7 +705,7 @@ pub struct TestPlaybackArgs {
     #[arg(long, value_parser = transcript_selector, conflicts_with_all = ["rerun", "cases"], value_name = "JOB/TEST-OR-RUN")]
     pub replay_transcript: Option<String>,
     /// Use the retained solution program with current run stages and limits.
-    #[arg(long, requires = "replay_transcript", conflicts_with = "profile")]
+    #[arg(long, requires = "replay_transcript", conflicts_with_all = ["profile", "debug"])]
     pub replay_binaries: bool,
     /// Feed recorded successful input prefixes without output-byte gates.
     #[arg(long, requires = "replay_transcript")]
@@ -748,7 +793,7 @@ pub struct SubmitArgs {
     #[command(flatten)]
     pub cache: CacheArgs,
     /// Copy solution sources instead of running a submission stage
-    #[arg(long, conflicts_with_all = ["profile", "judge", "events"])]
+    #[arg(long, conflicts_with_all = ["profile", "debug", "judge", "events"])]
     pub source_copy: bool,
     /// Skip artifact tests in stage mode
     #[arg(long)]
@@ -756,6 +801,9 @@ pub struct SubmitArgs {
     /// Select a language profile for stage mode
     #[arg(long, value_name = "NAME")]
     pub profile: Option<String>,
+    /// Use the debug solution profile.
+    #[arg(long, conflicts_with = "profile")]
+    pub debug: bool,
     /// Override the submit stage's judge value
     #[arg(long, value_name = "NAME")]
     pub judge: Option<String>,

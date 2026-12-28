@@ -1175,6 +1175,7 @@ fn run_job(
                 lines.push(format!("cpf: error: {error}"));
             }
             lines.extend(cache_summary(&report));
+            lines.extend(debug_summary(&report));
             if let Some(replay) = &report.data().details.replay {
                 if report.data().result.verdict == JobVerdict::BuildFailed {
                     lines.extend(build_summary(&report));
@@ -2163,6 +2164,52 @@ pub(crate) fn final_warnings(report: &FinalizedReport) -> Vec<String> {
             }
         }
         ReportPersistence::Refusal => {}
+    }
+    lines
+}
+
+fn debug_summary(report: &FinalizedReport) -> Vec<String> {
+    let Some(debug) = report
+        .data()
+        .details
+        .target
+        .as_ref()
+        .and_then(|t| t.debug.as_ref())
+    else {
+        return Vec::new();
+    };
+    let mut lines = vec![
+        "[debug] solution profile; inherited time and memory limits disabled unless explicit in profile"
+            .into(),
+    ];
+    for finding in &debug.findings {
+        let prefix = if finding
+            .execution
+            .and_then(|index| report.data().executions.get(index as usize))
+            .is_some_and(|e| e.result.class != Some(RunClass::ExitedZero))
+        {
+            "RE"
+        } else {
+            "sanitizer finding"
+        };
+        lines.push(format!("{prefix}  {}", finding.human()));
+    }
+    let wall = report.data().executions.iter().any(|e| {
+        e.plan.stage == crate::jobs::engine::Stage::Run
+            && e.result.class == Some(RunClass::WallDeadline)
+    }) || report.data().details.stress.as_ref().is_some_and(|stress| {
+        stress
+            .classes
+            .iter()
+            .flatten()
+            .flat_map(|class| &class.diagnostics)
+            .any(|diag| {
+                diag.decision.class == crate::jobs::engine::stress::IterationClass::CandidateFailure
+                    && diag.decision.reason == "wall_deadline"
+            })
+    });
+    if debug.safety_deadline && wall {
+        lines.push("TLE  debug safety deadline".into());
     }
     lines
 }

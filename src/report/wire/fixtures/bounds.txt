@@ -1,6 +1,10 @@
+debug schema 3: typed finding, unchanged verdict and sixteen-finding header bound
 schema documents: six minimal/maximal pairs; reservations, prune, cache provenance, 15 save outcomes, replay, six shrink events
+tabs: empty and nine-entry documents; positions, current, duplicates, missing and contest status
 cache maintenance: scalar validation and 256-byte bound on both platforms
-94 golden fixtures: compact UTF-8, unique members, canonical order/prefix
+fetch schema 4: file names, nullable sides, warning details and invalid declarations
+query schemas: ls/status 3, search 2; typed query/score and date-only provenance
+104 golden fixtures: compact UTF-8, unique members, canonical order/prefix
 utf8 Cause: 109 <= table 129 <= bound 129
 utf8 class: 944 <= table 1122 <= bound 1122
 utf8 non-infrastructure class: 100 <= table 169 <= bound 169
@@ -21,7 +25,7 @@ utf8 warning: 716 <= table 741 <= bound 768
 utf8 hook: 226 <= table 244 <= bound 244
 utf8 capture: 13249 <= table 13311 <= bound 13311
 utf8 build: 6729 <= table 7176 <= bound 7176
-utf8 report header: 117582 <= table 120954 <= bound 163840
+utf8 report header: 117595 <= table 120967 <= bound 163840
 utf8 Diagnostic: 1236 <= table 1237 <= bound 1237
 utf8 refusal: 103406 <= table 104018 <= bound 110592
 utf8 run_finished event: 8143 <= table 8848 <= bound 9216
@@ -46,18 +50,18 @@ base64 warning: 637 <= table 741 <= bound 768
 base64 hook: 226 <= table 244 <= bound 244
 base64 capture: 10721 <= table 13311 <= bound 13311
 base64 build: 5465 <= table 7176 <= bound 7176
-base64 report header: 99369 <= table 120954 <= bound 163840
+base64 report header: 99382 <= table 120967 <= bound 163840
 base64 Diagnostic: 1073 <= table 1237 <= bound 1237
 base64 refusal: 90240 <= table 104018 <= bound 110592
 base64 run_finished event: 8143 <= table 8848 <= bound 9216
 base64 output_chunk event: 5601 <= table 5621 <= bound 8192
-10000 full entries: 131367579 <= table 143560954 <= reservation 151203840
+10000 full entries: 131367592 <= table 143560954 <= reservation 151203840
 file I/O target.io (member): 562 <= bound 562
 file I/O output_file (member): 190 <= bound 190
 file I/O test class (3 streams): 86 <= bound 204
 file I/O test entry with output file: 3057 <= bound 3776
-file I/O utf8 10000 full entries: 133078131 <= bound 153123840; reservation 306247680
-file I/O base64 10000 full entries: 131429918 <= bound 153123840; reservation 306247680
+file I/O utf8 10000 full entries: 133078144 <= bound 153123840; reservation 306247680
+file I/O base64 10000 full entries: 131429931 <= bound 153123840; reservation 306247680
 batch judging: result/validation/score vectors; full 4 KiB message + 1 KiB diagnostic fit T
 roles: provenance, builds, capture lists, warnings, interactive configuration and run events fit their bounds
 judge fingerprint: 5 independent full byte/SHA-256 vectors
@@ -73,7 +77,7 @@ utf8 output_chunk event with irid: 5636 <= table 5656 <= bound 8192
 utf8 iteration_started event: 203 <= table 400 <= bound 400
 utf8 iteration_run_started event: 273 <= table 400 <= bound 400
 utf8 iteration_finished event: 310 <= table 400 <= bound 400
-utf8 stress report: header 159800 <= 167936, report 791483 <= B_S 2097152
+utf8 stress report: header 159813 <= 167936, report 791496 <= B_S 2097152
 base64 StressDiag: 1719 <= table 2401 <= bound 2401
 base64 class aggregate: 27719 <= table 38631 <= bound 38631
 base64 failure run: 1473 <= table 1681 <= bound 1681
@@ -85,7 +89,7 @@ base64 output_chunk event with irid: 5636 <= table 5656 <= bound 8192
 base64 iteration_started event: 203 <= table 400 <= bound 400
 base64 iteration_run_started event: 273 <= table 400 <= bound 400
 base64 iteration_finished event: 310 <= table 400 <= bound 400
-base64 stress report: header 133687 <= 167936, report 675384 <= B_S 2097152
+base64 stress report: header 133700 <= 167936, report 675397 <= B_S 2097152
 stress: irid/fid widths, stress member and B_S, iteration event order and identities
 memory: measurement/sampling, limits/swap, sample trigger and local OOM evidence vectors
 resources: CPU/pids installation, CPU evidence, local/hierarchical pids notes and natural exit facts
@@ -95,8 +99,8 @@ transcript: 367 <= table 379 <= bound 379
 session: 9411 <= table 19295 <= bound 19456
 sessions: all verdicts, decisions, ten fact kinds, canonical scores and escaped text bounds
 persistent report: shared solution, ordered unique membership, case deltas, schema-1 absence and reserved size
-transcripts: independent partial-prefix order, counters, EOF/close, raw and event hashes, reservation
-playback: 26 side/source/outcome/judge vectors, schema-2 test/stress reports, retained schema-1 report, 2 KiB bound
+transcripts: independent partial-prefix order, counters, EOF/close, raw and event hashes, format-3 boundary and membership, reservation
+playback: 26 side/source/outcome/judge vectors, schema-3 test/stress reports, retained schema-1 report, 2 KiB bound
 two-pass stress: 46 independent terminal-class/order vectors
 two-pass stress: ten run records, nullable pass and timings fit 704 KiB; full report fits B_S 2 MiB
 shrinking: exact schedules, 68 attempts, upper-bound arithmetic, summary/report/event bounds

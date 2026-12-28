@@ -320,7 +320,7 @@ class SubstitutionTests(unittest.TestCase):
 class DeterminismTests(unittest.TestCase):
     def test_two_generations_for_all_ids_then_committed_check(self):
         items = images.captures()
-        self.assertEqual(len(items), 58)
+        self.assertEqual(len(items), 59)
         with tempfile.TemporaryDirectory(dir=images.ROOT) as temp:
             committed = Path(temp)
             calls = []
@@ -434,7 +434,7 @@ class BookTests(unittest.TestCase):
         self.assertEqual(ids, refs)
 
     def test_all_capture_recipes_exist_and_ui_waits_are_bounded(self):
-        recipes = {'active-link', 'submit', 'sites', 'selection', 'empty', 'init', 'saved-html', 'quick-bad', 'quick-good', 'local', 'checker',
+        recipes = {'debug', 'active-link', 'submit', 'sites', 'selection', 'empty', 'init', 'saved-html', 'quick-bad', 'quick-good', 'local', 'checker',
                    'interactive', 'interactive-good', 'interactive-register', 'stress',
                    'interactive-adaptive-good', 'interactive-adaptive-bad',
                    'stress-samples', 'stress-config', 'stress-details', 'stress-promote',

@@ -411,6 +411,13 @@ pub(super) fn environment(
                     env_name_fold_os(platform, key) != folded
                 });
             }
+            EnvEdit::Set { name, value }
+                if matches!(name.value.as_str(), "ASAN_OPTIONS" | "UBSAN_OPTIONS")
+                    && matches!(value.provenance, crate::config::Provenance::BuiltIn)
+                    && entries.iter().any(|(key, _)| {
+                        env_name_fold_os(platform, key)
+                            == env_name_fold_os(platform, OsStr::new(&name.value))
+                    }) => {}
             EnvEdit::Set { name, value } => install(
                 &mut entries,
                 name.value.clone().into(),

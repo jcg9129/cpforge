@@ -139,6 +139,7 @@ impl Recipe {
         }
         f.declaration(&self.declaration);
         f.native(&self.language);
+        f.text(self.profile.as_deref().unwrap_or(""));
         match &self.entry {
             None => f.text("none"),
             Some(entry) => {
@@ -342,6 +343,7 @@ pub struct ResolvedRecipeInputs {
     pub output_events: bool,
     pub declaration: Declaration,
     pub language: Native,
+    pub profile: Option<String>,
     pub entry: Option<Native>,
     pub lists: InputLists,
     pub inputs: Vec<Input>,
@@ -428,6 +430,7 @@ impl Recipe {
             limits: resolved.limits,
             declaration: resolved.declaration,
             language: resolved.language,
+            profile: resolved.profile,
             entry: resolved.entry,
             lists: resolved.lists,
             inputs: resolved.inputs,

@@ -130,7 +130,7 @@ fn versioned_replay_members_are_required_only_in_schema_two() {
     let reports =
         super::super::read::read_json(include_bytes!("../fixtures/playback_reports.json")).unwrap();
     for report in reports.as_array().unwrap() {
-        assert_eq!(report["schema"], 2);
+        assert_eq!(report["schema"], 3);
         for key in ["side", "judge"] {
             let mut missing = report.clone();
             missing["replay"].as_object_mut().unwrap().remove(key);
@@ -148,6 +148,9 @@ fn versioned_replay_members_are_required_only_in_schema_two() {
     }
     let mut legacy = reports[0].clone();
     legacy["schema"] = 1.into();
+    if let Some(target) = legacy["target"].as_object_mut() {
+        target.remove("debug");
+    }
     legacy.as_object_mut().unwrap().remove("sessions");
     if let Some(interactive) = legacy["target"]["check"]["interactive"].as_object_mut() {
         interactive.remove("persistent");

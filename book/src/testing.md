@@ -92,3 +92,31 @@ For file-I/O problems, `cpf test` uses the names in `[config] io` in
 Codeforces, USACO and infoarena fetches record these names when creating the problem.
 Refetch warns about differences and preserves your declaration. File-based
 I/O remains unsupported by `cpf stress`.
+
+## Catch undefined behaviour
+
+Run `cpf test --debug` while developing (or press **D** on the Problem screen).
+C++ gets sanitizers and library bounds checks; Python gets development mode;
+Java gets assertions. For example, this read is outside the vector's size,
+even though `reserve` allocated enough storage that a normal run may pass:
+
+```cpp
+#include <iostream>
+#include <vector>
+int main() {
+    std::vector<int> values(1);
+    values.reserve(8);
+    volatile unsigned index = 3;
+    volatile int bad = values[index];
+    (void)bad;
+    std::cout << 0 << '\n';
+}
+```
+
+`cpf test --debug` catches the invalid subscript and names the library or
+sanitizer finding. Full stderr remains in the run's files. Debug runs ignore
+inherited time and memory limits and use a generous hang deadline; use a
+normal run when assessing speed. `--deadline` still overrides the safety
+deadline. `cpf doctor` checks the installed C++ debug toolchain.
+
+![Debug catches an out-of-bounds read](images/generated/debug.svg)

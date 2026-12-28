@@ -166,6 +166,7 @@ fn legacy_interactive_reports_remain_readable_without_new_members() {
         .as_object_mut()
         .unwrap()
         .remove("persistent");
+    value["target"].as_object_mut().unwrap().remove("debug");
     for version in [1, 2] {
         value["schema"] = version.into();
         let bytes = serde_json::to_vec(&value).unwrap();
@@ -197,6 +198,7 @@ fn engine_report() -> e::ReportData {
     data.target = Some(fixture.target("python", ""));
     data.details.problem.as_mut().unwrap().kind = "interactive".into();
     data.details.target = Some(e::Target {
+        debug: None,
         pattern: None,
         name: Some("solution".into()),
         language: Some("python".into()),

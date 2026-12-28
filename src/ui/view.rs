@@ -198,6 +198,15 @@ fn header(state: &State, frame: &mut Frame<'_>, area: Rect, theme: Theme) {
         state.report().map(|r| r.job.as_str()).unwrap_or("")
     };
     let mut right = vec![Span::styled(status, style)];
+    if matches!(
+        state.screen,
+        Screen::Problem | Screen::Stress | Screen::Transcript
+    ) && state
+        .report()
+        .is_some_and(|r| r.summary.contains("[debug]"))
+    {
+        right.push(Span::styled(" [debug]", theme.accent()));
+    }
     if !job.is_empty() && area.width >= 100 {
         right.push(Span::styled(
             format!("  job {}", fmt::short_id(job)),
@@ -2235,7 +2244,7 @@ mod tests {
                 }
                 Screen::Guided => ["Choose form field", "Back to previous screen"],
                 Screen::Workspace => ["Open problem / fold contest", "Fold contest"],
-                Screen::Problem => ["Run all / failed tests", "Run selected test"],
+                Screen::Problem => ["Run all / failed / debug tests", "Run selected test"],
                 Screen::Live => ["Cancel; repeat to kill", "Back to workspace"],
                 Screen::Stress => ["New stress search", "Confirm promotion to test"],
                 Screen::Transcript => ["First / last event", "Next / previous gap or marker"],

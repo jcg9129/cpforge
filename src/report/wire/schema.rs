@@ -167,6 +167,14 @@ pub(super) fn target(v: &Target) -> Result<Value> {
                 .transpose()?
                 .unwrap_or(Value::Null),
         ),
+        (
+            "debug",
+            v.debug
+                .as_ref()
+                .map(super::judging::serialized)
+                .transpose()?
+                .unwrap_or(Value::Null),
+        ),
         ("build_free", b(v.build_free)),
         (
             "compare",
@@ -212,7 +220,7 @@ pub(super) fn target(v: &Target) -> Result<Value> {
         ),
         (
             "local_limits",
-            checked_array(&v.local_limits, 4, |v| limit(v, false))?,
+            checked_array(&v.local_limits, 6, |v| limit(v, false))?,
         ),
     ]);
     Ok(value)

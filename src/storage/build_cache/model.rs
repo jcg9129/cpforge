@@ -2,7 +2,7 @@ use crate::report::wire;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use std::ffi::{OsStr, OsString};
 
-pub const KEY_VERSION: &str = "cpf-build-cache-v1";
+pub const KEY_VERSION: &str = "cpf-build-cache-v2";
 pub const MANIFEST_LIMIT: usize = 1_048_576;
 pub const TREE_LIMIT: usize = 4096;
 
@@ -223,6 +223,8 @@ pub struct Recipe {
     pub limits: Vec<Limit>,
     pub declaration: Declaration,
     pub language: Native,
+    #[serde(deserialize_with = "required_option")]
+    pub profile: Option<String>,
     #[serde(deserialize_with = "required_option")]
     pub entry: Option<Native>,
     pub lists: InputLists,

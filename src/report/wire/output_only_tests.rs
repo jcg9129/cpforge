@@ -25,6 +25,7 @@ fn report(output: r::SubmittedOutput) -> e::ReportData {
     data.target = Some(target);
     data.details.problem.as_mut().unwrap().kind = "output_only".into();
     data.details.target = Some(e::Target {
+        debug: None,
         pattern: Some("outputs/{test}.out".into()),
         name: Some("solution".into()),
         language: None,

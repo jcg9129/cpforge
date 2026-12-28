@@ -558,6 +558,7 @@ pub enum Artifacts {
 /// Effective language settings and stages, obtained only after target resolution.
 #[derive(Clone, Debug, PartialEq)]
 pub struct TargetPlan {
+    pub debug: Option<super::DebugRun>,
     pub output_only: Option<String>,
     pub language: Sourced<String>,
     pub language_source: LanguageSource,
@@ -634,6 +635,7 @@ impl TargetPlan {
             ),
         };
         Self {
+            debug: None,
             output_only: None,
             language,
             language_source: LanguageSource::Problem,
@@ -711,6 +713,7 @@ impl TargetPlan {
         };
         let settings = &target.settings;
         Self {
+            debug: target.debug.clone(),
             output_only: None,
             language,
             language_source,
@@ -1045,6 +1048,7 @@ impl LoadedConfig {
             .at(&["run", "stdout_cap"])
             .map_or_else(|| built_in("run.stdout_cap", 64 * 1024 * 1024), quantity);
         TargetPlan {
+            debug: None,
             output_only: Some(super::output_only::pattern(&self.merged).into()),
             language: built_in("language", String::new()),
             language_source: LanguageSource::Problem,

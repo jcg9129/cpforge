@@ -37,6 +37,7 @@ impl Trigger {
 enum Selection {
     #[default]
     All,
+    DebugAll,
     Failed,
     Cases(Vec<String>),
 }
@@ -506,7 +507,9 @@ fn started(
             .filter(|pair| pair[0] == "--case")
             .map(|pair| pair[1].to_string_lossy().into_owned())
             .collect();
-        let selection = selection.unwrap_or(if cases.is_empty() {
+        let selection = selection.unwrap_or(if request.args.iter().any(|arg| arg == "--debug") {
+            Selection::DebugAll
+        } else if cases.is_empty() {
             Selection::All
         } else {
             Selection::Cases(cases)
@@ -660,7 +663,7 @@ pub(super) fn after_update(
         .cloned()
         .unwrap_or_default();
     let cases = match &selection {
-        Selection::All => Vec::new(),
+        Selection::All | Selection::DebugAll => Vec::new(),
         Selection::Cases(cases) => cases.clone(),
         Selection::Failed => state
             .reports
@@ -682,7 +685,10 @@ pub(super) fn after_update(
         return extra;
     }
     let trigger = state.watch.pending.take();
-    let request = Request::tests(problem, &cases);
+    let mut request = Request::tests(problem, &cases);
+    if selection == Selection::DebugAll {
+        request.args.push("--debug".into());
+    }
     extra.extend(state.start_tests(request.clone(), &cases));
     started(state, &request, Some(selection), trigger);
     extra

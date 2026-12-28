@@ -272,6 +272,12 @@ fn recipe(
             output_events,
             declaration,
             language: c::Native(pending.recipe.target.language.value.clone().into()),
+            profile: pending
+                .recipe
+                .target
+                .profile
+                .as_ref()
+                .map(|p| p.value.clone()),
             entry: pending
                 .recipe
                 .target

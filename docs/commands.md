@@ -331,6 +331,81 @@ end the watch. `--watch` conflicts with `--json`, `--events`, `--rerun`,
 `--replay-transcript` and catalog subcommands (2). Windows uses the ordinary
 pre-admission execution refusal (10).
 
+## Debug runs
+
+Use `cpf test --debug` to look for crashes, out-of-bounds access and undefined
+behaviour. `--debug` means `--profile debug`; using both flags is a usage error
+(exit 2). The shorthand also works with `build`, `run`, `stress`, `cmd`,
+`interactor-test`, `submit-prep` and `config show`. `cpf test --debug --watch`
+keeps debug mode across reruns. The Problem screen's **D** action runs debug
+tests; rebind `debug_tests` through the action registry.
+
+The built-in profiles are:
+
+- **C++:** `g++ -std=gnu++23 -O1 -g -fno-omit-frame-pointer
+  -fsanitize=address,undefined -fno-sanitize-recover=all -D_GLIBCXX_DEBUG
+  -D_GLIBCXX_DEBUG_PEDANTIC
+  -D_LIBCPP_HARDENING_MODE=_LIBCPP_HARDENING_MODE_DEBUG -Wall`, followed by
+  sources and `-o` artifact. AddressSanitizer leak checking is disabled with
+  `ASAN_OPTIONS=detect_leaks=0:abort_on_error=0:symbolize=1`;
+  `UBSAN_OPTIONS=print_stacktrace=1` adds UBSan stack traces. Existing values
+  in your environment win over these built-in defaults. Explicit config env
+  values still win over your environment.
+- **Python:** `python3 -X dev -B {source}` (`python` on Windows).
+- **Java:** `java -ea -cp {artifact_dir} {entry}` enables assertions.
+
+On macOS, `g++` normally invokes Apple clang; the libc++ hardening define is
+included for it. Install the command-line developer tools and use `cpf doctor`
+to check your installed compiler and sanitizer runtime. On Windows, MinGW
+builds use `-O0 -g` with the library debug defines and no sanitizers; bounds
+checks and assertions remain useful. Build-cache keys include the selected
+profile, so debug and ordinary artifacts stay separate.
+
+Override a built-in profile in your user config or `cpforge.toml`, using the
+usual stage merge rules. For example:
+
+```toml
+[languages.cpp.profiles.debug.build]
+argv = ["clang++", "-std=c++23", "-O1", "-g", "-fsanitize=address,undefined",
+        "-fno-sanitize-recover=all", "{sources}", "-o", "{artifact}"]
+[languages.cpp.profiles.debug.run]
+deadline_s = 120
+# Optional explicit local limits; ASan needs a large virtual address space.
+limits = { cpu_time = 90 }
+```
+
+Debug semantics depend on the solution profile's **name**, including when you
+replace every built-in flag. Debug runs measure neither contest speed nor
+contest memory usage. Published time limits do not produce verdicts. The
+ordinary deadline is replaced by a safety deadline of `max(60 s, published
+time × 20)`, or 60 s without a published time. `--deadline` wins, followed by
+`deadline_s` in the debug profile's own run stage. A deadline from the base run
+stage, globals or problem overrides is ignored. Hitting the safety deadline
+still records `wall_deadline`; human output calls it the debug safety deadline.
+
+Inherited `address_space`, `cgroup_memory`, `sampled_memory`, `job_commit` and
+`cpu_time` limits are omitted. Limits explicitly set in the debug profile's own
+run stage apply. Output caps, pids limits and workspace/byte quotas still apply.
+The report records debug mode and the inherited limits that were omitted.
+Checker, validator, interactor, brute and generator roles retain their own
+settings and normal limits. Judge `profile` values (`simple` / `testlib`) are
+separate from solution language profiles; they are never rewritten to `debug`
+(the current judge-role schema does not accept `profile = "debug"`).
+
+For a failed solution run, cpf scans a bounded stderr prefix for the first
+AddressSanitizer, UBSan, libstdc++ debug or libc++ assertion diagnostic. Human
+output and UI results show the finding, for example
+`RE  heap-buffer-overflow (AddressSanitizer)`, and a location when it matches a
+captured source file. The report keeps a typed finding and full stderr remains
+in its existing capture. Detection is advisory and never changes the verdict.
+Each report retains up to 16 findings and a dropped count. Stress findings
+include iteration numbers.
+
+`cpf doctor` builds and runs a tiny C++ program with the effective cpp debug
+profile. Its `cpp debug: OK` or `cpp debug: failed (...)` line explains missing
+compilers, rejected flags or runtime failures. Compilation and execution share
+a two-second safety deadline. Doctor retains its existing text-only interface.
+
 ## Test catalog commands
 
 ```text
@@ -903,6 +978,7 @@ The table is checked against the Rust catalogue by unit tests and
 | `history` | — | `"history"` | Open job History |
 | `open` | — | `"open"` | Open problem / fold contest |
 | `fold` | — | `"fold"` | Fold contest |
+| `debug_tests` | — | `"debug_tests"` | Run tests in debug mode |
 | `run_tests` | failed: bool | `{ action = "run_tests", failed = false }` | Run tests |
 | `filter` | — | `"filter"` | Filter (query: words, tag:dp, -status:solved, OR) |
 | `edit` | — | `"edit"` | Edit solution |

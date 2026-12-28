@@ -139,8 +139,8 @@ def verify():
             assert all(stress[k] == "0" for k in ["runs", "captured_bytes", "binaries_bytes", "failures_dropped"])
     legacy = json.loads((ROOT / "schema1_passing.json").read_bytes())
     assert legacy["schema"] == 1 and legacy["replay"] is None
-    assert all(report["schema"] == 2 for report in full)
-    print("playback: 26 side/source/outcome/judge vectors, schema-2 test/stress reports, retained schema-1 report, 2 KiB bound")
+    assert all(report["schema"] == 3 for report in full)
+    print("playback: 26 side/source/outcome/judge vectors, schema-3 test/stress reports, retained schema-1 report, 2 KiB bound")
 
 
 if __name__ == "__main__":

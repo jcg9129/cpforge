@@ -24,6 +24,7 @@ pub struct Problem {
 }
 #[derive(Clone, Debug)]
 pub struct Target {
+    pub debug: Option<crate::report::debug::DebugReport>,
     pub pattern: Option<String>,
     pub name: Option<String>,
     pub language: Option<String>,

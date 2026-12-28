@@ -439,6 +439,7 @@ fn file_report() -> e::ReportData {
     let mut report = tests::passing();
     report.target = Some(fixture.target("python", ""));
     report.details.target = Some(Target {
+        debug: None,
         pattern: None,
         name: Some("solution".into()),
         language: Some("python".into()),

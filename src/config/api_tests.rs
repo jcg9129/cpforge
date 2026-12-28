@@ -1584,3 +1584,109 @@ fn sampled_memory_phase_three_uses_the_u64_maximum_and_checked_page_rounding() {
         errors[0].ends_with("limits.sampled_memory outside the platform range after page rounding")
     );
 }
+
+#[test]
+fn debug_profiles_resolve_on_every_platform_and_user_argv_replaces_builtin() {
+    let dir = Directory::new();
+    for platform in [Platform::Linux, Platform::Macos, Platform::Windows] {
+        for language in ["cpp", "python", "java"] {
+            let mut request = dir.request(false);
+            request.workspace_root = None;
+            request.language = Some(language.into());
+            request.profile = Some("debug".into());
+            request.platform = platform;
+            // Native discovery paths use the host; overlay coverage lives in built_in tests too.
+            if (platform == Platform::Windows) != cfg!(windows) {
+                continue;
+            }
+            let loaded = load_config(&request);
+            let target = loaded.target().unwrap();
+            assert_eq!(target.profile.as_ref().unwrap().value, "debug");
+            assert!(target.debug.is_some());
+            assert_eq!(target.run.deadline.milliseconds.value, 60_000);
+        }
+    }
+    dir.user("[languages.cpp.profiles.debug.build]\nargv = ['my-debug-compiler', '{sources}', '-o', '{artifact}']\n");
+    let mut request = dir.request(false);
+    request.language = Some("cpp".into());
+    request.profile = Some("debug".into());
+    let target = load_config(&request).target().unwrap();
+    let StageCommand::Argv(argv) = target.build.unwrap().command else {
+        panic!()
+    };
+    assert!(format!("{:?}", argv[0]).contains("my-debug-compiler"));
+}
+
+#[test]
+fn debug_discards_inherited_resources_preserves_safety_limits_and_profile_opt_ins() {
+    let dir = Directory::new();
+    dir.user("default_language='cpp'\n[run]\ndeadline_s=2\n[run.limits]\naddress_space='128MiB'\ncgroup_memory='128MiB'\nsampled_memory='128MiB'\njob_commit='128MiB'\ncpu_time=1\ncgroup_pids=20\n");
+    let mut request = dir.request(false);
+    request.profile = Some("debug".into());
+    let target = load_config(&request).target().unwrap();
+    assert_eq!(
+        target.run.limits,
+        Limits {
+            cgroup_pids: target.run.limits.cgroup_pids.clone(),
+            ..Limits::default()
+        }
+    );
+    assert_eq!(target.run.limits.cgroup_pids.unwrap().value, 20);
+    assert_eq!(target.debug.unwrap().unapplied_inherited_limits.len(), 6);
+    dir.workspace("[languages.cpp.profiles.debug.run]\ndeadline_s=7\nlimits={address_space='512MiB',cpu_time=4}\n");
+    let target = load_config(&request).target().unwrap();
+    assert_eq!(target.run.deadline.milliseconds.value, 7000);
+    assert!(!target.debug.unwrap().safety_deadline);
+    assert_eq!(target.run.limits.address_space.unwrap().value, 512 << 20);
+    assert_eq!(target.run.limits.cpu_time.unwrap().value, 4);
+    assert!(target.run.limits.cgroup_memory.is_none());
+}
+
+#[test]
+fn debug_safety_deadline_scales_and_cli_wins() {
+    let dir = Directory::new();
+    dir.user("default_language='cpp'\n");
+    dir.problem("[config]\nlanguage='cpp'\n[config.run]\ndeadline_s=1\n");
+    let mut request = dir.request(true);
+    request.profile = Some("debug".into());
+    request.operation = Operation::Test;
+    for (published, expected) in [(None, 60_000), (Some(1000), 60_000), (Some(4000), 80_000)] {
+        request.published_limit = published.map(|milliseconds| PublishedLimit {
+            milliseconds,
+            provenance: Provenance::BuiltIn,
+            origin: super::super::stages::origin("limits.time", "problem.toml"),
+        });
+        let target = load_config(&request).target().unwrap();
+        assert_eq!(target.run.deadline.milliseconds.value, expected);
+        assert!(target.debug.unwrap().safety_deadline);
+    }
+    request.deadline_ms = Some(250);
+    let target = load_config(&request).target().unwrap();
+    assert_eq!(target.run.deadline.milliseconds.value, 250);
+    assert!(!target.debug.unwrap().safety_deadline);
+}
+
+#[test]
+fn debug_solution_does_not_change_judge_role_limits_or_profiles() {
+    let dir = Directory::new();
+    dir.user("default_language='python'\n[run]\ndeadline_s=2\nlimits={address_space='128MiB',cpu_time=1}\n");
+    dir.problem("[config]\nlanguage='python'\n[check]\nkind='checker'\nchecker={sources=['checker.py'],language='python',profile='simple'}\nvalidator={sources=['validator.py'],language='python',profile='simple'}\n");
+    let mut request = dir.request(true);
+    request.profile = Some("debug".into());
+    let loaded = load_config(&request);
+    let target = loaded.target().unwrap();
+    assert!(target.run.limits.address_space.is_none());
+    assert!(target.run.limits.cpu_time.is_none());
+    let check = loaded.judging().unwrap().unwrap();
+    for role in [&check.checker, &check.validator] {
+        let role = role.as_ref().unwrap();
+        assert_eq!(role.profile.value, crate::report::JudgeProfile::Simple);
+        let super::super::RoleInput::Built(built) = &role.input else {
+            panic!()
+        };
+        let plan = StagePlan::from_composed(&built.run);
+        assert_eq!(plan.deadline.milliseconds.value, 2000);
+        assert_eq!(plan.limits.address_space.unwrap().value, 128 << 20);
+        assert_eq!(plan.limits.cpu_time.unwrap().value, 1);
+    }
+}

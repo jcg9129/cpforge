@@ -291,6 +291,39 @@ const INSTALLED_LIMIT: Schema = Read(|v| {
     }
     Ok(())
 });
+const DEBUG: Schema = Read(|v| {
+    let debug: crate::report::debug::DebugReport =
+        serde_json::from_value(v.clone()).map_err(|_| Error("invalid debug evidence"))?;
+    wire::value::required(
+        v,
+        &serde_json::to_value(&debug).map_err(|_| Error("invalid debug evidence"))?,
+    )?;
+    if debug.unapplied_inherited_limits.len() > 6
+        || debug.findings.len() > 16
+        || debug.unapplied_inherited_limits.iter().any(|s| {
+            !matches!(
+                s.as_str(),
+                "address_space"
+                    | "cgroup_memory"
+                    | "sampled_memory"
+                    | "job_commit"
+                    | "cpu_time"
+                    | "deadline_s"
+            )
+        })
+        || debug.findings.iter().any(|f| {
+            f.execution.is_some() == f.iteration.is_some()
+                || f.iteration
+                    .as_ref()
+                    .is_some_and(|s| super::read_u64(&Json::String(s.clone())).is_err())
+                || f.message.len() > 512
+                || f.location.as_ref().is_some_and(|s| s.len() > 512)
+        })
+    {
+        return Err(Error("debug evidence exceeds bounds"));
+    }
+    Ok(())
+});
 const TARGET: Schema = Object(&[
     ("kind", Enum(&["program", "files"])),
     ("pattern", Nullable(&Read(summary::<1024>))),
@@ -321,7 +354,7 @@ const TARGET: Schema = Object(&[
             ("memory_bytes", Nullable(&U64)),
         ])),
     ),
-    ("local_limits", List(&LOCAL_LIMIT, 4)),
+    ("local_limits", List(&LOCAL_LIMIT, 6)),
 ]);
 const PERSIST_ERROR: Schema = Variant(&[
     ("timeout", EMPTY),
@@ -1478,9 +1511,9 @@ const REPORT: Schema = Object(&[
     (
         "schema",
         Read(|v| {
-            matches!(v.as_u64(), Some(1 | 2))
+            matches!(v.as_u64(), Some(1..=3))
                 .then_some(())
-                .ok_or(Error("expected schema-1 or schema-2 job report"))
+                .ok_or(Error("expected schema-1, schema-2 or schema-3 job report"))
         }),
     ),
     ("document", Enum(&["job_report"])),
@@ -1580,6 +1613,30 @@ const REPORT: Schema = Object(&[
 
 pub(super) fn validate(v: &Json) -> Result<()> {
     REPORT.validate(v)?;
+    if v["schema"] != 3 && v["target"].get("debug").is_some() {
+        return Err(Error("schema-3 debug member in older report"));
+    }
+    if v["schema"] == 3 && !v["target"].is_null() {
+        Nullable(&DEBUG).validate(member(&v["target"], "debug")?)?;
+        if !v["target"]["debug"].is_null() && v["target"]["profile"] != "debug" {
+            return Err(Error("debug evidence on another profile"));
+        }
+        if let Some(findings) = v["target"]["debug"]["findings"].as_array() {
+            for finding in findings {
+                if let Some(index) = finding["execution"].as_u64() {
+                    if v["executions"]
+                        .get(index as usize)
+                        .is_none_or(|e| e["stage"] != "run")
+                    {
+                        return Err(Error("invalid debug execution locator"));
+                    }
+                } else if v["command"] != "stress" {
+                    return Err(Error("stress finding on another command"));
+                }
+            }
+        }
+    }
+
     if !v["replay"].is_null() {
         wire::playback::read_version(&v["replay"], super::read_u32(&v["schema"])?)?;
     }

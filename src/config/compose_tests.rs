@@ -863,7 +863,7 @@ fn built_in_layer_is_valid_on_every_platform_and_has_no_stage_defaults() {
         );
         assert_eq!(
             value(result.at(&["languages", "java"]).unwrap()),
-            json!({"extensions":["java"],"sources":["Main.java"],"entry":"Main","artifacts":{"dir":true},"build":{"argv":["javac","-d","{artifact_dir}","{sources}"]},"run":{"argv":["java","-cp","{artifact_dir}","{entry}"]}})
+            json!({"extensions":["java"],"sources":["Main.java"],"entry":"Main","artifacts":{"dir":true},"build":{"argv":["javac","-d","{artifact_dir}","{sources}"]},"run":{"argv":["java","-cp","{artifact_dir}","{entry}"]},"profiles":{"debug":{"run":{"argv":["java","-ea","-cp","{artifact_dir}","{entry}"]}}}})
         );
         let language = result.language("python").unwrap();
         assert!(language.build().unwrap().node.reset_occurred);

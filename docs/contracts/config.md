@@ -833,6 +833,26 @@ supply a contestant stub write the stub there instead of the template: one
 producer per destination, never a second write. Checking
 configuration alone does not report it.
 
+The built-in cpp, python and java languages each define a `debug` profile.
+C++ enables ASan/UBSan, library hardening and symbols on Unix; Windows uses
+`-O0 -g` and library checks without sanitizers. Python enables development
+mode; Java enables assertions. These profiles merge and override like any
+other profile. Built-in sanitizer environment values act as defaults when
+inheriting a value from the caller; an explicit configured value wins.
+
+Selecting the solution profile named `debug` (including `--debug`, shorthand
+for `--profile debug`, mutually exclusive) applies a solution-only policy after
+rows 2–5, before row 6. Remove inherited run `address_space`, `cgroup_memory`,
+`sampled_memory`, `job_commit`, `cpu_time` and `deadline_s`. Retain resource
+limits and a deadline supplied by the selected debug profile's own generic or
+matched-site run stage. Otherwise the deadline is `max(60000 ms, published
+milliseconds × 20)` (60000 ms without a published limit); row 6 still wins.
+Output caps, pids and storage quotas retain ordinary precedence. Report the
+omitted inherited fields. Judge roles never inherit the selected solution
+profile; their `simple` / `testlib` profile is a separate schema and remains
+unchanged. A judge `profile = "debug"` is currently invalid, not a request to
+select this solution policy.
+
 ### 6.6 Per-site settings
 
 User and workspace files may configure build, run and submit stages for a problem's

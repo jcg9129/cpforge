@@ -703,7 +703,7 @@ impl Inspection<'_, '_> {
                 let value = serde_json::from_slice::<serde_json::Value>(&bytes);
                 match value {
                     Ok(value) => match value.get("schema").and_then(serde_json::Value::as_u64) {
-                        Some(schema @ (1 | 2))
+                        Some(schema @ (1..=3))
                             if path.file_name().is_some_and(|name| name == "report.json") =>
                         {
                             let result =

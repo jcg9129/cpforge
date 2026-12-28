@@ -97,7 +97,11 @@ pub fn read_document_kind(bytes: &[u8]) -> Result<crate::report::DocumentKind> {
             ));
     let supported = supported
         || (matches!(schema, Some(3 | 4)) && value["document"] == "fetch")
-        || (schema == Some(3) && matches!(value["document"].as_str(), Some("status" | "ls")));
+        || (schema == Some(3)
+            && matches!(
+                value["document"].as_str(),
+                Some("status" | "ls" | "job_report")
+            ));
     if !supported
         || !matches!(
             value.get("platform").and_then(serde_json::Value::as_str),

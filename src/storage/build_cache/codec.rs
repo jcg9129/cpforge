@@ -25,7 +25,7 @@ fn newer_key_version(value: &str) -> bool {
         .is_some_and(|version| {
             version
                 .parse::<u64>()
-                .is_ok_and(|number| number > 1 && version == number.to_string())
+                .is_ok_and(|number| number > 2 && version == number.to_string())
         })
 }
 pub(super) fn hex(value: &str) -> bool {
@@ -114,6 +114,15 @@ impl Recipe {
             return Err(Invalid::Malformed);
         }
         require(matches!(self.os.as_str(), "linux" | "macos" | "windows") && token(&self.arch))?;
+        if self.profile.as_ref().is_some_and(|p| {
+            !p.as_bytes().first().is_some_and(u8::is_ascii_alphabetic)
+                || p.len() > 64
+                || !p
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
+        }) {
+            return Err(Invalid::Malformed);
+        }
         let windows = self.os == "windows";
         let platform = if windows {
             crate::config::Platform::Windows

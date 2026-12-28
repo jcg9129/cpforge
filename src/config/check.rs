@@ -931,7 +931,8 @@ pub fn check(merged: &MergedConfig, selection: &Selection) -> CheckReport {
                 }
             }
             if let Some(limit) = selection.published_time_limit.as_ref().filter(|_| problem) {
-                if stages::derived_deadline(limit).is_none()
+                if target.debug.is_none()
+                    && stages::derived_deadline(limit).is_none()
                     && !marked(merged, &language_inputs)
                     && !target.run.explicitly_set("deadline_s")
                     && !validator.blocked(&target.run, &[&["deadline_s"]])

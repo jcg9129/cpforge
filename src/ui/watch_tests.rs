@@ -98,7 +98,12 @@ fn recovered(state: &mut State, job: &str) -> Vec<Effect> {
 
 #[test]
 fn idle_change_uses_last_all_failed_or_one_selection_and_keeps_runner_contract() {
-    for selection in [KeyCode::Char('t'), KeyCode::Char('T'), KeyCode::Enter] {
+    for selection in [
+        KeyCode::Char('t'),
+        KeyCode::Char('T'),
+        KeyCode::Char('D'),
+        KeyCode::Enter,
+    ] {
         let mut state = fixture();
         let first = update(
             &mut state,

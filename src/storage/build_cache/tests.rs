@@ -337,6 +337,7 @@ fn recipe() -> Recipe {
         declaration: Declaration::File {
             name: Native::new("a"),
         },
+        profile: None,
         language: Native::new("c"),
         entry: None,
         lists: InputLists {
@@ -585,7 +586,7 @@ fn strict_schema_rejects_duplicates_types_ranges_and_mismatches() {
     newer["schema"] = json!(2);
     assert_eq!(decode(&newer, &m.key), Err(Invalid::Newer));
     newer["schema"] = json!(1);
-    newer["key_version"] = json!("cpf-build-cache-v2");
+    newer["key_version"] = json!("cpf-build-cache-v3");
     assert_eq!(decode(&newer, &m.key), Err(Invalid::Newer));
 }
 #[test]
@@ -1010,7 +1011,7 @@ fn newer_entries_are_kept_and_destination_errors_are_not_corrupt_misses() {
 #[cfg(unix)]
 #[test]
 fn fixed_binary_key_and_tree_vectors() {
-    // E §2 framing, expanded by hand: key has 1,568 bytes, with 38
+    // E §2 framing, expanded by hand: key has 1,576 bytes, with 38
     // fixed keyed names (all absent), one captured file and four input lists.
     // The 146-byte tree frame contains the root and one empty file.
     let mut recipe = recipe();
@@ -1018,7 +1019,7 @@ fn fixed_binary_key_and_tree_vectors() {
     recipe.arch = "x86_64".into();
     assert_eq!(
         recipe.key().unwrap(),
-        "e2c486a7e54462b965e045e8f18cd7d96094ad02a8d58cb0d6b1a83876b65a06"
+        "5a0a59c2567ab0e2947f041c33841371dc096e4d10a9572f6f509dc0a5804c75"
     );
     let tree = [
         TreeEntry::Directory {
@@ -1289,7 +1290,7 @@ fn malformed_recipe_limits_values_lists_and_salt_are_rejected() {
         ("/recipe/lists/sources", json!([])),
         ("/recipe/lists/assets", json!([{"utf8":"missing"}])),
         ("/recipe/env", json!([])),
-        ("/recipe/key_version", json!("cpf-build-cache-v2")),
+        ("/recipe/key_version", json!("cpf-build-cache-v3")),
         ("/key_version", json!("garbage")),
     ] {
         let mut changed = serde_json::to_value(&m).unwrap();
@@ -1323,6 +1324,7 @@ fn recipe_builder_uses_the_composed_stage_and_frozen_inputs() {
         current_dir: f.root.clone(),
         workspace_root: Some(f.root.clone()),
         config_path: Some(path),
+        profile: None,
         language: Some("cpp".into()),
         ..ConfigRequest::default()
     });
@@ -1342,6 +1344,7 @@ fn recipe_builder_uses_the_composed_stage_and_frozen_inputs() {
         limits: Vec::new(),
         output_events: true,
         declaration: base.declaration,
+        profile: None,
         language: base.language,
         entry: base.entry,
         lists: base.lists,
@@ -1409,7 +1412,7 @@ fn unsupported_versions_are_kept_without_interpreting_future_body_fields() {
     json["key_version"] = json!({"future": true});
     assert_eq!(decode(&json, &m.key), Err(Invalid::Newer));
     json["schema"] = json!(1);
-    json["key_version"] = json!("cpf-build-cache-v2");
+    json["key_version"] = json!("cpf-build-cache-v3");
     assert_eq!(decode(&json, &m.key), Err(Invalid::Newer));
     json["key_version"] = json!(KEY_VERSION);
     assert_eq!(decode(&json, &m.key), Err(Invalid::Malformed));
@@ -1878,4 +1881,17 @@ fn os_tag_alone_changes_the_key() {
     let mut changed = original.clone();
     changed.os = "macos".into();
     assert_ne!(original.key().unwrap(), changed.key().unwrap());
+}
+
+#[test]
+fn debug_profile_separates_even_identical_build_recipes() {
+    let normal = recipe();
+    let mut debug = normal.clone();
+    debug.profile = Some("debug".into());
+    assert_ne!(normal.key().unwrap(), debug.key().unwrap());
+    let encoded = serde_json::to_vec(&debug).unwrap();
+    let decoded: Recipe = serde_json::from_slice(&encoded).unwrap();
+    assert_eq!(decoded.key().unwrap(), debug.key().unwrap());
+    debug.profile = Some("Custom-Debug".into());
+    assert!(debug.key().is_ok());
 }

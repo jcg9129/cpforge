@@ -107,9 +107,18 @@ pub struct TargetSettings {
     pub build_free: bool,
 }
 
+/// Solution-only debug policy, retained as report evidence.
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DebugRun {
+    pub unapplied_inherited_limits: Vec<String>,
+    pub safety_deadline: bool,
+}
+
 /// Declarative, inspectable output; it may still contain phase-1/2 errors.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ComposedTarget {
+    pub debug: Option<DebugRun>,
     pub language: String,
     pub profile: Option<String>,
     pub build: Option<ComposedStage>,
@@ -563,6 +572,7 @@ pub(super) fn target(
     let problem = selection.is_some_and(|s| has_problem(merged, s));
     let mut ignored: StageHistory = BTreeMap::new();
     let mut build_history = BTreeMap::new();
+    let mut debug = (profile == Some("debug")).then(DebugRun::default);
     let mut compose_stage = |kind| {
         let key = if kind == StageKind::Build {
             "build"
@@ -682,6 +692,62 @@ pub(super) fn target(
         if problem {
             apply_row(&mut node, &mut history, merged, &row5, ResetMode::Preserve);
         }
+        if kind == StageKind::Run {
+            if let Some(debug) = &mut debug {
+                // Only profile-owned fields opt back into judge resource limits.
+                let mut own = table("run", NodeKind::Stage);
+                let mut own_history = BTreeMap::new();
+                for row in rows
+                    .iter()
+                    .filter(|row| row.iter().any(|part| part == "profiles"))
+                {
+                    apply_row(&mut own, &mut own_history, merged, row, ResetMode::Discard);
+                }
+                if let EffectiveValue::Table(fields) = &mut node.value {
+                    for key in [
+                        "address_space",
+                        "cgroup_memory",
+                        "sampled_memory",
+                        "job_commit",
+                        "cpu_time",
+                    ] {
+                        if let Some(limits) = fields.get_mut("limits") {
+                            if let EffectiveValue::Table(values) = &mut limits.value {
+                                if values.remove(key).is_some()
+                                    && own.at(&["limits", key]).is_none()
+                                {
+                                    debug.unapplied_inherited_limits.push(key.into());
+                                }
+                                if let Some(value) = own.at(&["limits", key]) {
+                                    values.insert(key.into(), value.clone());
+                                }
+                            }
+                        }
+                    }
+                    if let Some(deadline) = own.get("deadline_s") {
+                        fields.insert("deadline_s".into(), deadline.clone());
+                    } else {
+                        if history.get(&path(&["deadline_s"])).is_some_and(|events| {
+                            events.iter().any(|e| {
+                                !matches!(
+                                    e.provenance,
+                                    Provenance::BuiltIn | Provenance::Derived { .. }
+                                )
+                            })
+                        }) {
+                            debug.unapplied_inherited_limits.push("deadline_s".into());
+                        }
+                        let ms = selection
+                            .and_then(|s| s.published_time_limit.as_ref())
+                            .map_or(60_000, |limit| {
+                                limit.milliseconds.saturating_mul(20).max(60_000)
+                            });
+                        fields.insert("deadline_s".into(), duration(ms));
+                        debug.safety_deadline = true;
+                    }
+                }
+            }
+        }
         let mut explicit: BTreeSet<_> = node
             .table()
             .into_iter()
@@ -704,6 +770,9 @@ pub(super) fn target(
                 .and_then(|s| s.deadline_ms)
                 .filter(|ms| (1..=86_400_000).contains(ms))
             {
+                if let Some(debug) = &mut debug {
+                    debug.safety_deadline = false;
+                }
                 let mut cli = table(key, NodeKind::Stage);
                 let mut deadline = duration(ms);
                 deadline.provenance = Provenance::Cli {
@@ -798,6 +867,7 @@ pub(super) fn target(
     }
     let (submit, submit_history) = submit(merged, language);
     ComposedTarget {
+        debug,
         language: language.into(),
         profile: profile.map(str::to_owned),
         settings: TargetSettings {

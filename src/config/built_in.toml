@@ -31,3 +31,19 @@ bell = false
 
 [ui.tabs]
 max_running = 2
+
+[languages.cpp.profiles.debug.build]
+argv = ["g++", "-std=gnu++23", "-O1", "-g", "-fno-omit-frame-pointer", "-fsanitize=address,undefined", "-fno-sanitize-recover=all", "-D_GLIBCXX_DEBUG", "-D_GLIBCXX_DEBUG_PEDANTIC", "-D_LIBCPP_HARDENING_MODE=_LIBCPP_HARDENING_MODE_DEBUG", "-Wall", "{sources}", "-o", "{artifact}"]
+[languages.cpp.profiles.debug.windows.build]
+argv = ["g++", "-std=gnu++23", "-O0", "-g", "-D_GLIBCXX_DEBUG", "-D_GLIBCXX_DEBUG_PEDANTIC", "-D_LIBCPP_HARDENING_MODE=_LIBCPP_HARDENING_MODE_DEBUG", "-Wall", "{sources}", "-o", "{artifact}"]
+[languages.cpp.profiles.debug.run.env]
+ASAN_OPTIONS = "detect_leaks=0:abort_on_error=0:symbolize=1"
+UBSAN_OPTIONS = "print_stacktrace=1"
+
+[languages.python.profiles.debug.run]
+argv = ["python3", "-X", "dev", "-B", "{source}"]
+[languages.python.profiles.debug.windows.run]
+argv = ["python", "-X", "dev", "-B", "{source}"]
+
+[languages.java.profiles.debug.run]
+argv = ["java", "-ea", "-cp", "{artifact_dir}", "{entry}"]

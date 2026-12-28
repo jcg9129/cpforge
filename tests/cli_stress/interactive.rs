@@ -835,7 +835,7 @@ fn saved_failure_replays_current_interactor_after_source_job_pruning() {
         }
         let output = f.run(&args, 0);
         let report = wire::read::read_json(&output.stdout).unwrap();
-        assert_eq!(report["schema"], 2);
+        assert_eq!(report["schema"], 3);
         assert_eq!(report["replay"]["side"], "interactor");
         assert_eq!(report["replay"]["source"]["kind"], "failure");
         assert_eq!(report["replay"]["source"]["failure"], failure);

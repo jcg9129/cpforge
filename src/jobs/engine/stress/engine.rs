@@ -207,6 +207,7 @@ impl e::Context<'_> {
     pub(crate) async fn stress_loop(
         &self,
         request: StressRequest,
+        debug_sources: &[String],
         iteration_progress: bool,
         builds_succeeded: bool,
         report_refused: bool,
@@ -892,6 +893,28 @@ impl e::Context<'_> {
             } else {
                 live.classify_batch(&classification)
             };
+            if let Some(debug) = details.target.as_mut().and_then(|t| t.debug.as_mut()) {
+                for run in runs.iter().filter(|run| {
+                    matches!(
+                        run.id.role,
+                        BatchRole::Candidate | BatchRole::CandidateRun1 | BatchRole::CandidateRun2
+                    )
+                }) {
+                    if decision.class == IterationClass::Passed {
+                        continue;
+                    }
+                    if let Some(mut finding) = e::debug::from_record(&run.record, debug_sources, 0)
+                    {
+                        finding.execution = None;
+                        finding.iteration = Some(k.to_string());
+                        if debug.findings.len() < 16 {
+                            debug.findings.push(finding);
+                        } else {
+                            debug.findings_dropped = debug.findings_dropped.saturating_add(1);
+                        }
+                    }
+                }
+            }
             // Stress §9: the deciding run's evidence text. A file sink keeps no
             // stderr in memory, so a non-judge's head is one read bounded by
             // its frozen length, outside the verdict lock and only for an

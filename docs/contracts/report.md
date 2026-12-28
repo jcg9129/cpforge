@@ -4,7 +4,7 @@ The combined cache, file-set, shrinking, transcript-playback and two-pass
 amendment specifies release behavior; its fixture rows are requirements,
 not a claim of implementation.
 
-Status: job-report schema 2 (2026-12-18), retaining schema-1 readers. Execution
+Status: job-report schema 3 (2026-12-28), retaining schema-1/2 readers. Execution
 spec metadata uses schema 2 (C45), retaining schema-1 readers and adding
 configuration-origin file/key/position evidence (execution contract §2).
 The job-report envelope is unchanged.
@@ -1280,8 +1280,7 @@ List of n items: 2 + Σ items + (n − 1).
   accounting; adding enum values after the freeze requires a new schema.
   Encoder vectors and independent oracle round trips cover the reservations.
 - **Schema 2 (2026-12-18)** is schema 1 plus exactly the additions in
-  §4.17. Every new `job_report`, including refused reports and reports
-  embedded in event envelopes, declares `schema: 2`. Capture manifests,
+  §4.17. Schema-2 `job_report` documents declare `schema: 2`. Capture manifests,
   stress failure records, spec/record files, event-stream headers, listings,
   caches, archives and all other documents retain their independent versions.
   The independent `fetch` schema-2/3/4 and `status` / `ls` schema-2 deltas are in §6.1.
@@ -1291,8 +1290,29 @@ List of n items: 2 + Σ items + (n − 1).
   Unknown enum values are errors. Unknown members otherwise remain ignored.
   Schema 1 is frozen; its pre-freeze reconciliation is §4.16. Removing or
   renaming members, changing types/meanings or adding enum values requires
-  another version. A reader meeting schema 3 or later uses only `schema`,
+  another version. A reader meeting schema 4 or later uses only `schema`,
   `document`, `platform` (S §9: raw display only); cpf never prunes such jobs.
+
+- **Schema 3 (2026-12-28, W7b):** every new job report, including refusal
+  documents and final event envelopes, declares `schema: 3`. A non-null target
+  adds required nullable `debug` immediately after `profile`. It is non-null
+  only for a solution language profile named `debug`:
+  `{ unapplied_inherited_limits: [name...], safety_deadline: bool,
+  findings: [finding...], findings_dropped: u32 }`.
+  The omitted names are `address_space`, `cgroup_memory`, `sampled_memory`,
+  `job_commit`, `cpu_time`, `deadline_s`, at most six. `safety_deadline` is true
+  only when the default debug deadline applies. Findings are advisory and
+  cannot change any verdict, class, exit code or raw stderr capture.
+  A finding is `{ execution: u32?, iteration: decimal-u64-string?, sanitizer,
+  message: string, location: string? }`. Exactly one locator is non-null:
+  an index into compacted `executions`, or a stress iteration. `sanitizer` is
+  `address_sanitizer`, `undefined_behavior_sanitizer`, `libstdcxx` or `libcxx`.
+  Detection examines at most the first 65536 stderr bytes and retains the
+  first matching report per failed solution execution. Message and location
+  are bounded to 512 UTF-8 bytes each. Source locations must match captured
+  solution source names. Each report keeps at most 16 findings and increments the
+  dropped count thereafter. The debug evidence fits the existing header bound (at most 36 KiB,
+  including sixteen worst-case findings). Earlier schemas have no debug member.
 
 ### 3.7 Size bounds
 
@@ -1494,13 +1514,13 @@ run's admission the job's reserved bytes are therefore the report
 reservation plus that run's own reservations; the capture manifest is
 already retained.
 
-## 4. Report schema (`job_report`, schemas 1 and 2)
+## 4. Report schema (`job_report`, schemas 1, 2 and 3)
 
 ### 4.1 Top level
 
 | Member | Type | Content |
 |---|---|---|
-| `schema` | `u32` | `2` for writers; readers also accept `1` (§3.6) |
+| `schema` | `u32` | `3` for writers; readers also accept `1` and `2` (§3.6) |
 | `document` | `token` | `job_report` |
 | `platform` | `token` | `unix`, `windows` |
 | `outcome` | `token` | `finished` (a ready job ran) or `refused` (§4.12) |
@@ -1573,10 +1593,10 @@ already retained.
 
 ### 4.3 Target and evidence
 
-`target`: `{name: ident?, language: ident?, profile: ident?, build_free:
+`target`: `{name: ident?, language: ident?, profile: ident?, debug: Debug?, build_free:
 bool, compare: Comparator?, run_deadline: {us: dur, source: token}?,
 published_limits: {time_ms: u32?, memory_bytes: u64?}?, local_limits:
-[LocalLimit; ≤4]}`.
+[LocalLimit; ≤6]}`. `Debug` is the schema-3 evidence in §3.6.
 
 - `check` (member after `compare`; `CheckConfig?`, `null`
   for a job without checks): `{kind: token, answer: token, scoring:
