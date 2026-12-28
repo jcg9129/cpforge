@@ -597,19 +597,22 @@ selection = "bg:#1e2830"
 passed = "none"
 ```
 
-Each override **replaces the entire role style**: foreground, background and
-modifiers. Styles are case-insensitive tokens separated by spaces, in any
+Each override **replaces the entire role style** of the preset: foreground,
+background and modifiers. A role is drawn over its surroundings, such as the
+selected row or the pane's `text` style, so a color it leaves out shows the
+surrounding one; write `default` or `bg:default` to force the terminal's own.
+Styles are case-insensitive tokens separated by spaces, in any
 order:
 
 - Foreground: `black red green yellow blue magenta cyan white`, their
   `bright-<name>` variants, an integer `0`–`255`, `#rrggbb`, or `default`
   (the terminal's foreground). `gray` aliases `white`; `dark-gray` aliases
-  `bright-black`. Names follow ANSI: `white`/`gray` is ratatui `Gray`,
-  `bright-black`/`dark-gray` is `DarkGray`, and `bright-white` is `White`.
+  `bright-black`. Names are the 16 ANSI colors, so `white` is the terminal's
+  light gray and `bright-white` its brightest white.
 - Background: `bg:<color>`, accepting every foreground color form, including
   `bg:default` (the terminal's background).
 - Modifiers: `bold dim italic underline reverse`.
-- `none`: terminal defaults with no modifiers; it must stand alone.
+- `none`: no style of its own (the surroundings show); it must stand alone.
 
 Empty strings, duplicate foregrounds/backgrounds or modifiers, unknown
 roles, keys, presets and invalid values are errors with their config location.
