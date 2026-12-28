@@ -1,0 +1,12 @@
+{
+  "status": "OK",
+  "result": [
+    {
+      "id": 109101,
+      "name": "Synthetic Gym",
+      "phase": "FINISHED",
+      "durationSeconds": 18000,
+      "startTimeSeconds": 1798416000
+    }
+  ]
+}

@@ -25,6 +25,7 @@ MAX_ARCHIVE = MAX_TOTAL + MAX_ENTRIES * 1024 + 10240
 HASH = re.compile(r"[0-9a-f]{64}\Z")
 VERSION = re.compile(r"\d{4}-\d{2}-\d{2}\.(0|[1-9][0-9]*)\Z", re.ASCII)
 PATH = re.compile(r"[A-Za-z0-9._/-]{1,100}\Z", re.ASCII)
+MAX_EXCERPT = 64 * 1024
 
 
 class FixtureError(Exception):
@@ -87,6 +88,96 @@ def checked_path(value):
             and all(part not in ("", ".", "..") for part in value.split("/")),
             "invalid fixture member path")
     return value
+
+
+def utc_timestamp(value):
+    if not isinstance(value, str) or re.fullmatch(
+            r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\.[0-9]{1,9})?Z", value) is None:
+        return False
+    try:
+        datetime.datetime.fromisoformat(value)
+        return True
+    except ValueError:
+        return False
+
+
+def validate_contest_list(record):
+    site = record.get("adapter")
+    require(site in ("codeforces", "atcoder") and record.get("input") == site,
+            "invalid contest_list site")
+    require(utc_timestamp(record.get("now")), "invalid contest_list now")
+    for key, adapter in (("gym", "codeforces"), ("archive", "atcoder")):
+        if key in record:
+            require(site == adapter and type(record[key]) is bool, "invalid contest_list flag")
+    expected = record.get("expect")
+    require(isinstance(expected, dict), "invalid contest_list expectations")
+    errors = set(expected) & {"error", "failure"}
+    if errors:
+        require(len(errors) == 1 and set(expected) <= errors | {"reason"}
+                and all(isinstance(value, str) for value in expected.values()),
+                "invalid contest_list error expectations")
+        return
+    require(set(expected) <= {"count", "phases", "fetchable", "entries"},
+            "unknown contest_list expectation key")
+    for key in ("count", "fetchable"):
+        if key in expected:
+            require(type(expected[key]) is int and expected[key] >= 0,
+                    "invalid contest_list count")
+    phases = expected.get("phases", {})
+    require(isinstance(phases, dict) and set(phases) <= {"running", "upcoming", "ended"}
+            and all(type(value) is int and value >= 0 for value in phases.values()),
+            "invalid contest_list phases")
+    entries = expected.get("entries", [])
+    require(isinstance(entries, list), "invalid contest_list entries")
+    for entry in entries:
+        require(isinstance(entry, dict) and isinstance(entry.get("identity"), str)
+                and set(entry) <= {"identity", "title", "phase", "start",
+                                   "duration_seconds", "fetchable", "url"},
+                "invalid contest_list entry")
+        for key in ("identity", "title", "url"):
+            if key in entry:
+                require(isinstance(entry[key], str), "invalid contest_list entry field")
+        if "phase" in entry:
+            require(entry["phase"] in ("running", "upcoming", "ended"),
+                    "invalid contest_list entry phase")
+        if "start" in entry:
+            require(utc_timestamp(entry["start"]), "invalid contest_list entry start")
+        if "duration_seconds" in entry:
+            require(type(entry["duration_seconds"]) is int and entry["duration_seconds"] >= 0,
+                    "invalid contest_list entry duration")
+        if "fetchable" in entry:
+            require(type(entry["fetchable"]) is bool, "invalid contest_list entry fetchable")
+
+
+def case_body_limits(record):
+    require(record.get("selection") in ("problem", "contest", "section", "contest_list"),
+            "invalid fixture selection")
+    limit = MAX_EXCERPT
+    if record["selection"] == "contest_list":
+        validate_contest_list(record)
+        # Match the production decoded response caps; listings are full responses.
+        limit = (16 if record["adapter"] == "codeforces" else 8) * 1024 * 1024
+    exchanges = record.get("exchange", [])
+    require(isinstance(exchanges, list), "invalid fixture exchanges")
+    limits = {}
+    for exchange in exchanges:
+        require(isinstance(exchange, dict), "invalid fixture exchange")
+        limits[checked_path(exchange.get("body"))] = limit
+    return limits
+
+
+def validate_cases(files):
+    for name, data in files.items():
+        if not name.endswith("/case.toml"):
+            continue
+        record = parse_toml(data)
+        limits = case_body_limits(record)
+        if record["selection"] == "contest_list":
+            require(record.get("adapter") == name.split("/")[0], "invalid contest_list adapter")
+        for body, limit in limits.items():
+            member = f'{name.rsplit("/", 1)[0]}/{body}'
+            require(member in files, "fixture body missing")
+            require(len(files[member]) <= limit, "fixture body exceeds size bound")
 
 
 def number(field):
@@ -174,6 +265,7 @@ def validate(data, lock):
             "fixture case count does not match lock")
     for name, expected in listed.items():
         require(digest(files[name]) == expected, "fixture member hash mismatch")
+    validate_cases(files)
     return files
 
 
@@ -217,16 +309,28 @@ def build(source, version):
                 and not adapter.is_symlink(), "invalid fixture adapter directory")
         for case in sorted(adapter.iterdir()):
             require(case.is_dir() and not case.is_symlink(), "invalid fixture case directory")
+            case_file = case / "case.toml"
+            require(case_file.is_file() and not case_file.is_symlink(),
+                    "fixture case or provenance missing")
+            limits = case_body_limits(parse_toml(read_bounded(case_file, MAX_EXCERPT)))
             names = set()
-            for entry in sorted(case.iterdir()):
-                require(stat.S_ISREG(entry.lstat().st_mode), "fixture source is not a regular file")
-                name = checked_path(f"{adapter.name}/{case.name}/{entry.name}")
-                require(entry.stat().st_size <= 64 * 1024, "private fixture file exceeds 64 KiB")
+            for entry in sorted(case.rglob("*")):
+                mode = entry.lstat().st_mode
+                require(stat.S_ISREG(mode) or stat.S_ISDIR(mode),
+                        "fixture source is not a regular file")
+                relative = entry.relative_to(case).as_posix()
+                name = checked_path(f"{adapter.name}/{case.name}/{relative}")
+                if stat.S_ISDIR(mode):
+                    continue
+                limit = limits.get(relative, MAX_EXCERPT)
+                require(entry.stat().st_size <= limit,
+                        "private fixture file exceeds size bound" if limit != MAX_EXCERPT
+                        else "private fixture file exceeds 64 KiB")
                 require(len(files) + 1 < MAX_ENTRIES, "too many fixture members")
                 total += entry.stat().st_size
                 require(total <= MAX_TOTAL, "fixture payload too large")
                 files[name] = entry.read_bytes()
-                names.add(entry.name)
+                names.add(relative)
             require({"case.toml", "provenance.toml"} <= names, "fixture case or provenance missing")
     cases = sum(name.endswith("/case.toml") for name in files)
     require(cases > 0, "private fixture corpus is empty")
@@ -304,6 +408,19 @@ def check_count(path, cases):
 def run_harness(lock, root, count):
     count.unlink(missing_ok=True)
     count.with_name(count.name + ".passed").unlink(missing_ok=True)
+    # Validate case schemas here too, including a corpus supplied directly to run.
+    files = {}
+    total = 0
+    for path in root.rglob("*"):
+        mode = path.lstat().st_mode
+        if stat.S_ISDIR(mode):
+            continue
+        require(stat.S_ISREG(mode), "fixture source is not a regular file")
+        require(len(files) < MAX_ENTRIES, "too many fixture members")
+        name = checked_path(path.relative_to(root).as_posix())
+        files[name] = read_bounded(path, MAX_TOTAL - total)
+        total += len(files[name])
+    validate_cases(files)
     env = {**os.environ, "CPF_PRIVATE_SITE_FIXTURES": str(root),
            "CPF_PRIVATE_SITE_COUNT": str(count), "RUST_BACKTRACE": "0"}
     # A second boundary: even a compiler or panic diagnostic must not expose a

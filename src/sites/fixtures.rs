@@ -1,4 +1,6 @@
 //! Public synthetic cases and private excerpts share the schema and replay path.
+mod contest_list_cases;
+
 use super::*;
 use crate::{
     http::{
@@ -135,12 +137,14 @@ async fn case(path: &Path, scratch: &Path) {
         let body_name = exchange["body"].as_str().unwrap();
         assert!(
             !body_name.is_empty()
-                && body_name != "."
-                && body_name != ".."
+                && body_name.len() <= 100
+                && body_name
+                    .split('/')
+                    .all(|part| !matches!(part, "" | "." | ".."))
                 && body_name
                     .bytes()
-                    .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b)),
-            "fixture body must be one file name"
+                    .all(|b| b.is_ascii_alphanumeric() || b"._/-".contains(&b)),
+            "invalid fixture body path"
         );
         let body = fs::read(path.join(body_name)).unwrap();
         final_response = Some((
@@ -201,17 +205,24 @@ async fn case(path: &Path, scratch: &Path) {
     .with_test_transport(Transport::replay(replay.clone()).unwrap());
     let mut http = CachedDispatcher::new(directory.0.clone(), dispatcher, false);
     let cancel = CancelToken::new();
-    let reference = match resolve(document["input"].as_str().unwrap()) {
-        Ok(reference) => reference,
-        Err(error) => {
-            assert!(result::<()>(expected, Err(error)).is_none());
-            replay.assert_finished(0);
-            return;
+    let selection = document["selection"].as_str().unwrap();
+    let reference = if selection == "contest_list" {
+        None
+    } else {
+        match resolve(document["input"].as_str().unwrap()) {
+            Ok(reference) => Some(reference),
+            Err(error) => {
+                assert!(result::<()>(expected, Err(error)).is_none());
+                replay.assert_finished(0);
+                return;
+            }
         }
     };
-    let selection = document["selection"].as_str().unwrap();
     match (selection, reference) {
-        ("problem", Resolved::Problem(p)) => {
+        ("contest_list", None) => {
+            contest_list_cases::run(&document, &mut http.dispatcher, &cancel).await;
+        }
+        ("problem", Some(Resolved::Problem(p))) => {
             assert_eq!(
                 p.identity.site().as_str(),
                 document["adapter"].as_str().unwrap()
@@ -359,7 +370,7 @@ async fn case(path: &Path, scratch: &Path) {
                 assert_eq!(cached.warnings, got.warnings);
             }
         }
-        ("contest", Resolved::Contest(c)) => {
+        ("contest", Some(Resolved::Contest(c))) => {
             if let Some(got) = result(expected, fetch_contest(&mut http, &c, &cancel).await) {
                 envelope(expected, &got, &c.url, &final_response);
                 assert_eq!(got.parsed.identity, string(expected, "identity"));
@@ -380,7 +391,7 @@ async fn case(path: &Path, scratch: &Path) {
                 check_members(expected, &cached.parsed.members);
             }
         }
-        ("section", Resolved::Problem(p)) => {
+        ("section", Some(Resolved::Problem(p))) => {
             if let Some(got) = result(
                 expected,
                 fetch_section(&mut http, &SectionRef { task: Some(p) }, &cancel).await,
@@ -400,7 +411,10 @@ async fn case(path: &Path, scratch: &Path) {
     }
     replay.assert_finished(http.dispatcher.wire_requests());
     if matches!(
-        expected.get("failure").and_then(Item::as_str),
+        expected
+            .get("failure")
+            .or_else(|| expected.get("error"))
+            .and_then(Item::as_str),
         Some("auth_required" | "challenge")
     ) {
         let host = match document["adapter"].as_str().unwrap() {
@@ -744,8 +758,13 @@ fn private_harness_with_synthetic_cases() {
         .join("sites");
     for (adapter, name) in [
         ("atcoder", "modern-english"),
+        ("atcoder", "contest-list"),
+        ("atcoder", "contest-list-archive"),
         ("cses", "ordinary"),
         ("codeforces", "ordinary"),
+        ("codeforces", "contest-list"),
+        ("codeforces", "contest-list-gym"),
+        ("codeforces", "contest-list-failed"),
         ("kattis", "ordinary"),
         ("yukicoder", "ordinary"),
         ("dmoj", "ordinary"),
@@ -834,7 +853,7 @@ fn private_harness_with_synthetic_cases() {
         "synthetic private corpus failed: {}",
         String::from_utf8_lossy(&success.stderr)
     );
-    assert_eq!(fs::read_to_string(&count).unwrap(), "executed = 45\n");
+    assert_eq!(fs::read_to_string(&count).unwrap(), "executed = 50\n");
 
     // An invalid TOML diagnostic normally contains its source. The private
     // process must suppress it and leave no stale success count behind.

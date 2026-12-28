@@ -1,0 +1,16 @@
+adapter = "codeforces"
+selection = "contest_list"
+input = "codeforces"
+now = "2026-12-28T00:00:00Z"
+gym = true
+expect = { count = 1, phases = { ended = 1 }, fetchable = 1, entries = [
+  { identity = "codeforces:gym109101", title = "Synthetic Gym", phase = "ended", start = "2026-12-28T00:00:00Z", duration_seconds = 18000, fetchable = true, url = "https://codeforces.com/gym/109101" },
+] }
+
+[[exchange]]
+url = "https://codeforces.com/api/contest.list?gym=true"
+conditional = false
+status = 200
+headers = [["Content-Type", "application/json;charset=UTF-8"]]
+body = "body-0.json"
+body_encoding = "identity"

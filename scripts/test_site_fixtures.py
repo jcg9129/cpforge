@@ -1,6 +1,7 @@
 """Synthetic, offline delivery checks. No age key, downloads, or Rust builds."""
 
 from contextlib import redirect_stderr, redirect_stdout
+import copy
 import html
 import io
 import json
@@ -377,6 +378,70 @@ class BuilderTests(TemporaryTest):
         files = fixtures.validate(archive, lock)
         self.assertEqual(files["codeforces/ordinary/body-0.html"],
                          (public / "body-0.html").read_bytes())
+
+    def test_contest_lists_round_trip_through_build_validate_and_lock(self):
+        source, _ = self.source()
+        public = ROOT / "tests" / "fixtures" / "sites"
+        for adapter, name in (("codeforces", "contest-list"),
+                              ("codeforces", "contest-list-gym"),
+                              ("codeforces", "contest-list-failed"),
+                              ("atcoder", "contest-list"),
+                              ("atcoder", "contest-list-archive")):
+            case = source / adapter / name
+            shutil.copytree(public / adapter / name, case)
+            (case / "provenance.toml").write_bytes(PROVENANCE_BYTES)
+        data, lock = fixtures.build(source, VERSION)
+        self.assertEqual(lock["cases"], 6)
+        files = fixtures.validate(data, lock)
+        self.assertEqual(files["codeforces/contest-list/body-0.json"],
+                         (public / "codeforces/contest-list/body-0.json").read_bytes())
+        archive, bundle = self.base / "archive", self.base / "bundle"
+        archive.write_bytes(data)
+        bundle.write_bytes(b"synthetic ciphertext")
+        status, text = self.cli("lock", "--source", str(source), "--version", VERSION,
+                                "--archive", str(archive), "--bundle", str(bundle))
+        self.assertEqual(status, 0)
+        self.assertEqual(fixtures.parse_toml(text.encode())["cases"], 6)
+        count = self.base / "count"
+
+        def child(*args, **kwargs):
+            count.write_text("executed=6")
+            return subprocess.CompletedProcess(args, 0)
+
+        with patch.object(fixtures.subprocess, "run", side_effect=child):
+            with redirect_stdout(io.StringIO()):
+                fixtures.run_harness(lock, source, count)
+        record = source / "codeforces" / "contest-list" / "case.toml"
+        record.write_bytes(record.read_bytes().replace(b'now = "2026-12-28T00:00:00Z"\n', b""))
+        with patch.object(fixtures.subprocess, "run") as run:
+            with self.assertRaisesRegex(fixtures.FixtureError, "now"):
+                fixtures.run_harness(lock, source, count)
+            run.assert_not_called()
+
+    def test_contest_list_full_response_limits_and_nested_json_body(self):
+        source, _ = self.source()
+        public = ROOT / "tests" / "fixtures" / "sites"
+        for adapter, cap in (("codeforces", 16), ("atcoder", 8)):
+            case = source / adapter / "contest-list"
+            shutil.copytree(public / adapter / "contest-list", case)
+            (case / "provenance.toml").write_bytes(PROVENANCE_BYTES)
+            suffix = "json" if adapter == "codeforces" else "html"
+            body = case / f"body-0.{suffix}"
+            body.write_bytes(body.read_bytes().ljust(65537, b" "))
+            nested = case / "bodies" / body.name
+            nested.parent.mkdir()
+            body.rename(nested)
+            record = case / "case.toml"
+            record.write_bytes(record.read_bytes().replace(body.name.encode(),
+                                                          f"bodies/{body.name}".encode()))
+            data, lock = fixtures.build(source, VERSION)
+            files = fixtures.validate(data, lock)
+            self.assertEqual(len(files[f"{adapter}/contest-list/bodies/{body.name}"]), 65537)
+            with nested.open("wb") as output:
+                output.truncate(cap * 1024 * 1024 + 1)
+            with self.assertRaisesRegex(fixtures.FixtureError, "size bound"):
+                fixtures.build(source, VERSION)
+            shutil.rmtree(case)
 
     def test_szkopul_uses_the_shared_builder_and_validator(self):
         source, _ = self.source()
@@ -890,6 +955,60 @@ class WorkflowTests(unittest.TestCase):
 
 
 class PublicReplayTests(unittest.TestCase):
+    def contest_list_files(self):
+        public = ROOT / "tests" / "fixtures" / "sites" / "codeforces" / "contest-list"
+        return {f"codeforces/contest-list/{entry.name}": entry.read_bytes()
+                for entry in public.iterdir()}
+
+    def test_contest_list_schema_rejects_bad_options_and_expectations(self):
+        files = self.contest_list_files()
+        record = fixtures.parse_toml(files["codeforces/contest-list/case.toml"])
+        changes = [
+            {"now": None}, {"now": "2026-02-30T00:00:00Z"},
+            {"now": "2026-12-28T00:00:00+00:00"}, {"now": 42},
+            {"input": "atcoder"}, {"adapter": "cses"},
+            {"gym": "false"}, {"archive": False},
+            {"expect": {"unexpected": 1}}, {"expect": {"count": True}},
+            {"expect": {"fetchable": -1}}, {"expect": {"phases": {"unknown": 0}}},
+            {"expect": {"phases": {"ended": True}}}, {"expect": {"entries": {}}},
+            {"expect": {"entries": [{}]}},
+            {"expect": {"entries": [{"identity": "codeforces:9101", "unknown": 1}]}},
+            {"expect": {"entries": [{"identity": "codeforces:9101", "phase": "BEFORE"}]}},
+            {"expect": {"entries": [{"identity": "codeforces:9101", "start": "bad"}]}},
+            {"expect": {"entries": [{"identity": "codeforces:9101", "duration_seconds": True}]}},
+            {"expect": {"entries": [{"identity": "codeforces:9101", "fetchable": 1}]}},
+            {"expect": {"error": "parser_failure", "count": 0}},
+            {"expect": {"error": "parser_failure", "failure": "parser_failure"}},
+        ]
+        fixtures.validate_contest_list(record)
+        for change in changes:
+            with self.subTest(change=change), self.assertRaises(fixtures.FixtureError):
+                fixtures.validate_contest_list({**copy.deepcopy(record), **change})
+        for key in ("failure", "error"):
+            fixtures.validate_contest_list({**record, "expect": {key: "parser_failure",
+                                                                 "reason": "metadata"}})
+        # A partial expectation checks only the requested phases and entry fields.
+        fixtures.validate_contest_list({**record, "expect": {"phases": {"ended": 1},
+                                      "entries": [{"identity": "codeforces:9105"}]}})
+
+    def test_contest_list_body_paths_and_selection_are_checked(self):
+        files = self.contest_list_files()
+        name = "codeforces/contest-list/case.toml"
+        fixtures.validate_cases(files)
+        for body in ("../body-0.json", "/body-0.json", "a//b.json", "./body-0.json",
+                     "a\\b.json", "bad name.json", "a" * 101, "missing.json"):
+            changed = files[name].replace(b'body-0.json', body.encode())
+            with self.subTest(body=body), self.assertRaises(fixtures.FixtureError):
+                data = corpus({**files, name: changed})
+                fixtures.validate(data, lock_for(data))
+        nested = files[name].replace(b'body-0.json', b'bodies/body-0.json')
+        fixtures.validate_cases({name: nested,
+                                "codeforces/contest-list/bodies/body-0.json":
+                                files["codeforces/contest-list/body-0.json"]})
+        with self.assertRaisesRegex(fixtures.FixtureError, "selection"):
+            fixtures.validate_cases({**files, name: files[name].replace(
+                b'selection = "contest_list"', b'selection = "unknown"')})
+
     def test_short_rate_limits_record_both_retries(self):
         for name, prefix in (("description-429", 0), ("samples-429", 1)):
             with self.subTest(case=name):

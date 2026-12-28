@@ -1,0 +1,21 @@
+adapter = "codeforces"
+selection = "contest_list"
+input = "codeforces"
+now = "2026-12-28T00:00:00Z"
+gym = false
+expect = { count = 6, phases = { running = 3, upcoming = 2, ended = 1 }, fetchable = 6, entries = [
+  { identity = "codeforces:9105", title = "Synthetic Contest 5", phase = "ended", start = "2026-12-28T00:00:00Z", duration_seconds = 7200, fetchable = true, url = "https://codeforces.com/contest/9105" },
+  { identity = "codeforces:9106", phase = "upcoming", fetchable = true },
+  { identity = "codeforces:9101", phase = "upcoming" },
+  { identity = "codeforces:9102", phase = "running" },
+  { identity = "codeforces:9103", phase = "running" },
+  { identity = "codeforces:9104", phase = "running" },
+] }
+
+[[exchange]]
+url = "https://codeforces.com/api/contest.list?gym=false"
+conditional = false
+status = 200
+headers = [["Content-Type", "application/json;charset=UTF-8"]]
+body = "body-0.json"
+body_encoding = "identity"

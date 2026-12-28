@@ -1,0 +1,18 @@
+adapter = "atcoder"
+selection = "contest_list"
+input = "atcoder"
+now = "2026-12-28T00:00:00Z"
+archive = false
+expect = { count = 3, phases = { running = 1, upcoming = 1, ended = 1 }, fetchable = 2, entries = [
+  { identity = "atcoder:synthetic1", title = "Synthetic & Running", phase = "running", start = "2026-12-27T23:00:00Z", duration_seconds = 7200, fetchable = true, url = "https://atcoder.jp/contests/synthetic1/tasks" },
+  { identity = "atcoder:synthetic2", title = "Synthetic Upcoming", phase = "upcoming", start = "2026-12-29T12:00:00Z", duration_seconds = 432900, fetchable = false, url = "https://atcoder.jp/contests/synthetic2/tasks" },
+  { identity = "atcoder:synthetic3", title = "Synthetic Ended", phase = "ended", start = "2026-12-26T12:00:00Z", duration_seconds = 6000, fetchable = true, url = "https://atcoder.jp/contests/synthetic3/tasks" },
+] }
+
+[[exchange]]
+url = "https://atcoder.jp/contests/"
+conditional = false
+status = 200
+headers = [["Content-Type", "text/html;charset=UTF-8"]]
+body = "body-0.html"
+body_encoding = "identity"

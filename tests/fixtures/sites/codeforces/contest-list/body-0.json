@@ -1,0 +1,46 @@
+{
+  "status": "OK",
+  "result": [
+    {
+      "id": 9101,
+      "name": "Synthetic Contest 1",
+      "phase": "BEFORE",
+      "durationSeconds": 7200,
+      "startTimeSeconds": 1798416000
+    },
+    {
+      "id": 9102,
+      "name": "Synthetic Contest 2",
+      "phase": "CODING",
+      "durationSeconds": 7200,
+      "startTimeSeconds": 1798416000
+    },
+    {
+      "id": 9103,
+      "name": "Synthetic Contest 3",
+      "phase": "PENDING_SYSTEM_TEST",
+      "durationSeconds": 7200,
+      "startTimeSeconds": 1798416000
+    },
+    {
+      "id": 9104,
+      "name": "Synthetic Contest 4",
+      "phase": "SYSTEM_TEST",
+      "durationSeconds": 7200,
+      "startTimeSeconds": 1798416000
+    },
+    {
+      "id": 9105,
+      "name": "Synthetic Contest 5",
+      "phase": "FINISHED",
+      "durationSeconds": 7200,
+      "startTimeSeconds": 1798416000
+    },
+    {
+      "id": 9106,
+      "name": "Synthetic Contest 6",
+      "phase": "BEFORE",
+      "durationSeconds": 7200
+    }
+  ]
+}

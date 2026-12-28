@@ -3634,16 +3634,16 @@ unchanged.
 | Tier | Where | Content | Runs |
 |---|---|---|---|
 | synthetic | public repo, `tests/fixtures/sites/<adapter>/<case>/` | written from scratch: minimal markup with the marker structure, no site text | every CI job |
-| private excerpts | private notes repo, delivered as an encrypted bundle (§9.3) | reviewed minimal excerpts of real pages: markup skeleton and sample blocks, prose replaced by a placeholder, ≤ 64 KiB each, one provenance file per case (source URL, retrieval date, what was stripped, review date) | site-fixture job (§9.4) |
+| private excerpts | private notes repo, delivered as an encrypted bundle (§9.3) | reviewed minimal excerpts of real pages: markup skeleton and sample blocks, prose replaced by a placeholder, ≤ 64 KiB each (full contest-list bodies use the response caps in §9.2), one provenance file per case (source URL, retrieval date, what was stripped, review date) | site-fixture job (§9.4) |
 | live smoke | the sites, scheduled | real requests | advisory workflow (§10.10) |
 
 ### 9.2 Case format and replay transport
 
 - A case directory holds `case.toml` and its body files:
   - `adapter`, `input` (the URL given to `resolve`), `selection`
-    (`problem` | `contest` | `section`);
+    (`problem` | `contest` | `section` | `contest_list`);
   - `[[exchange]]` in expected order: `url`, `conditional` (bool),
-    `status`, `headers` (array of `[name, value]`), `body` (file name),
+    `status`, `headers` (array of `[name, value]`), `body` (relative file path),
     `body_encoding` (`identity` | `gzip` | `br`, applied by the harness);
     LibreOJ exchanges additionally carry `method = "POST"` and `request_body`
     (the exact UTF-8 request string); absent fields mean GET and no body.
@@ -3654,6 +3654,34 @@ unchanged.
     availability of each, `warnings`, and per pair `input_sha256`,
     `answer_sha256`, `input_len`, `answer_len`; synthetic cases may give
     the bytes inline instead).
+- For `selection = "contest_list"`, `adapter` and `input` are the same
+  `cpf contests` site token (`codeforces` or `atcoder`), bypassing the problem
+  URL resolver. `gym` is an optional Codeforces boolean (default false);
+  `archive` is an optional AtCoder boolean (default false); true fetches
+  `https://atcoder.jp/contests/archive?page=1`. Each case requires a UTC
+  `now`, for example `now = "2026-12-28T00:00:00Z"`. The current parsers
+  derive phases from Codeforces response fields and AtCoder table sections,
+  without consulting the wall clock.
+  - Success expectations may give `count` (total entries), `fetchable`
+    (entries with `fetchable = true`), `phases` (optional counts under
+    `running`, `upcoming`, `ended`), and `entries` (an array of inline tables).
+    Each listed entry requires `identity` and may assert `title`, `phase`,
+    `start` (UTC timestamp), `duration_seconds`, `fetchable`, and `url`.
+    Entries are matched by identity, regardless of response order; a missing
+    identity fails. Omitted fields and phase keys are not checked.
+    Unknown expectation, phase and entry keys are errors.
+  - Errors use `failure = "<class>"` with optional `reason`; the spelling
+    `error = "<class>"` is also accepted for contest lists. Error and success
+    expectations cannot be mixed.
+  - Body files may be `.json` or `.html`, using the relative path grammar
+    and length bound of §9.3. Referenced contest-list bodies may exceed the
+    usual 64 KiB excerpt limit, up to 16 MiB for Codeforces or 8 MiB for
+    AtCoder (the production decoded response caps); the 64 MiB total corpus
+    bound is unchanged. Metadata files retain the 64 KiB bound.
+    The listing uses the same `ContestSource` download/parser as
+    `cpf contests`, including dispatcher budgets and
+    response policy. The Python build/lock, validate and run paths validate
+    the case selection, listing expectations and referenced body paths.
 - The **replay transport** (feature `http-test-hooks`) replaces only the
   client call of §2.2: the dispatcher, permit (in a temporary permit
   directory with the test time scale), caps and decoders run as in

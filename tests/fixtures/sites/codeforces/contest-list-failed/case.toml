@@ -1,0 +1,13 @@
+adapter = "codeforces"
+selection = "contest_list"
+input = "codeforces"
+now = "2026-12-28T00:00:00Z"
+expect = { error = "parser_failure", reason = "metadata" }
+
+[[exchange]]
+url = "https://codeforces.com/api/contest.list?gym=false"
+conditional = false
+status = 200
+headers = [["Content-Type", "application/json;charset=UTF-8"]]
+body = "body-0.json"
+body_encoding = "identity"
