@@ -71,7 +71,7 @@ pub fn archived(dir: &Directory) -> (Directory, String) {
         &format!("{text}\n[archive]\nroots=['{}']\n", root.display()),
     );
     write(&root, ".cpforge-archive/root.toml", "schema=1\n");
-    let path = root.join("local/retired").join(SNAPSHOT);
+    let path = root.join("local").join("retired").join(SNAPSHOT);
     let summary = serde_json::json!({
         "schema": 1, "document": "archive_summary", "platform": if cfg!(windows) { "windows" } else { "unix" },
         "snapshot": SNAPSHOT, "kind": "problem", "identity": "local:retired", "dir": "retired",
