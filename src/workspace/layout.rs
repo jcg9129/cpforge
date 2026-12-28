@@ -417,6 +417,14 @@ pub(crate) struct Entries {
 /// Enumerate parents, leaving stray groups in the result for callers to report.
 /// Links and non-directories are never descended into.
 pub(crate) fn entries(root: &Path, tree: &str, layout: Layout) -> Entries {
+    let mut result = unordered_entries(root, tree, layout);
+    result.paths.sort();
+    result
+}
+
+/// Same checked inventory without sorting full paths. Completion sorts its
+/// final candidate strings instead, avoiding repeated ancestor comparisons.
+pub(crate) fn unordered_entries(root: &Path, tree: &str, layout: Layout) -> Entries {
     fn children(
         root: &Path,
         parent: &Path,
@@ -488,7 +496,6 @@ pub(crate) fn entries(root: &Path, tree: &str, layout: Layout) -> Entries {
             result.paths.push(path);
         }
     }
-    result.paths.sort();
     result
 }
 

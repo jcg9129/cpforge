@@ -58,8 +58,11 @@ pub fn workspace() -> Directory {
     dir
 }
 
-pub fn archived(dir: &Directory) -> String {
-    let root = dir.path("archive with spaces");
+pub fn archived(dir: &Directory) -> (Directory, String) {
+    // Archive roots cannot overlap the workspace. Keep a separate temporary
+    // owner alive until the caller has finished completing its snapshots.
+    let archive = Directory::new();
+    let root = archive.path("archive with spaces");
     let text = fs::read_to_string(dir.path("cpforge.toml")).unwrap();
     // TOML literal strings preserve native Windows separators.
     write(
@@ -78,5 +81,5 @@ pub fn archived(dir: &Directory) -> String {
     });
     write(&path, "summary.json", &summary.to_string());
     write(&path, "manifest.json", "{}");
-    path.to_str().unwrap().to_owned()
+    (archive, path.to_str().unwrap().to_owned())
 }

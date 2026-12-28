@@ -150,7 +150,7 @@ pub enum Command {
     /// Print a dynamic shell completion registration script.
     Completions {
         /// Shell to register (bash, zsh or fish)
-        #[arg(value_enum)]
+        #[arg(value_parser = crate::completions::ShellParser)]
         shell: crate::completions::Shell,
     },
     /// Inspect configuration, toolchains and machine capabilities.

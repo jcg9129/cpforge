@@ -90,6 +90,7 @@ fn help_lists_all_commands_and_each_command_has_help() {
         "restore",
         "clean",
         "config",
+        "completions",
         "doctor",
         "cmd",
         "build",

@@ -66,6 +66,7 @@ starts child processes or prompts. Outside a workspace, or when records or
 configuration cannot be read, workspace candidates are silently omitted.
 The already typed global `--config` and `--problem` selectors are ignored;
 profile and test candidates use the current directory or saved selection.
+Test completion reads catalog IDs without opening test inputs or answers.
 
 Re-source the registration after upgrading `cpf` (bash and zsh do this on
 shell startup with the lines above; regenerate the fish file). Its dynamic

@@ -1,6 +1,6 @@
 //! Dynamic, read-only shell completion. No command execution or storage admission.
 use std::collections::{BTreeMap, BTreeSet};
-use std::ffi::OsStr;
+use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
 
 use clap::CommandFactory;
@@ -29,6 +29,42 @@ impl Shell {
             Self::Zsh => &Zsh,
             Self::Fish => &Fish,
         }
+    }
+}
+
+/// Keep clap's enum candidates while adding usage to unknown-shell errors.
+#[derive(Clone, Debug)]
+pub(crate) struct ShellParser;
+
+impl clap::builder::TypedValueParser for ShellParser {
+    type Value = Shell;
+
+    fn parse_ref(
+        &self,
+        cmd: &clap::Command,
+        arg: Option<&clap::Arg>,
+        value: &OsStr,
+    ) -> Result<Shell, clap::Error> {
+        clap::builder::EnumValueParser::<Shell>::new()
+            .parse_ref(cmd, arg, value)
+            .map_err(|mut error| {
+                error.insert(
+                    clap::error::ContextKind::Usage,
+                    clap::error::ContextValue::StyledStr(cmd.clone().render_usage()),
+                );
+                error
+            })
+    }
+
+    fn possible_values(
+        &self,
+    ) -> Option<Box<dyn Iterator<Item = clap::builder::PossibleValue> + '_>> {
+        use clap::ValueEnum;
+        Some(Box::new(
+            Shell::value_variants()
+                .iter()
+                .filter_map(|shell| shell.to_possible_value()),
+        ))
     }
 }
 
@@ -78,12 +114,10 @@ enum Kind {
 // Attach only to the dynamic command tree. Ordinary CLI parsing is unchanged.
 fn command(cwd: Option<PathBuf>, contests_only: bool) -> clap::Command {
     fn attach(cmd: &mut clap::Command, path: &str, cwd: &Option<PathBuf>, contests_only: bool) {
-        let args = cmd
-            .get_arguments()
-            .map(|arg| arg.get_id().to_string())
-            .collect::<Vec<_>>();
-        for id in args {
-            let kind = match (path, id.as_str()) {
+        // mut_arg removes and appends its argument, which changes implicit
+        // positional indices. Map in place to preserve the ordinary CLI order.
+        *cmd = std::mem::take(cmd).mut_args(|arg| {
+            let kind = match (path, arg.get_id().as_str()) {
                 (_, "problem") => Some(Kind::Problems),
                 (_, "profile") => Some(Kind::Profiles),
                 (_, "cases") => Some(Kind::Cases),
@@ -105,13 +139,13 @@ fn command(cwd: Option<PathBuf>, contests_only: bool) -> clap::Command {
             };
             if let Some(kind) = kind {
                 let cwd = cwd.clone();
-                *cmd = std::mem::take(cmd).mut_arg(&id, |arg| {
-                    arg.add(ArgValueCompleter::new(move |prefix: &OsStr| {
-                        candidates(cwd.as_deref(), contests_only, kind, prefix)
-                    }))
-                });
+                arg.add(ArgValueCompleter::new(move |prefix: &OsStr| {
+                    candidates(cwd.as_deref(), contests_only, kind, prefix)
+                }))
+            } else {
+                arg
             }
-        }
+        });
         for child in cmd.get_subcommands_mut() {
             let path = if path.is_empty() {
                 child.get_name().to_owned()
@@ -153,8 +187,10 @@ fn candidates(
             };
             if matches!(kind, Kind::Tags) {
                 let mut counts = BTreeMap::<String, usize>::new();
-                for doc in problems.iter().map(|p| &p.document) {
-                    count_tags(doc.get("problem").and_then(|p| p.get("tags")), &mut counts);
+                for problem in problems {
+                    for tag in problem.tags {
+                        *counts.entry(tag).or_default() += 1;
+                    }
                 }
                 for (_, doc) in contests(&root, layout) {
                     count_tags(doc.get("tags"), &mut counts);
@@ -170,12 +206,8 @@ fn candidates(
                     .map(|p| p.identity.to_string())
                     .collect::<BTreeSet<_>>();
                 for problem in problems {
-                    let help = title(
-                        problem.document.get("problem"),
-                        &problem.identity.to_string(),
-                    );
-                    values.insert(problem.identity.name().to_string(), help.clone());
-                    values.insert(problem.identity.to_string(), help);
+                    values.insert(problem.identity.name().to_string(), problem.title.clone());
+                    values.insert(problem.identity.to_string(), problem.title);
                 }
                 for (contest, doc) in contests(&root, layout) {
                     if let Some(members) = doc.get("problem").and_then(Item::as_array_of_tables) {
@@ -315,68 +347,118 @@ fn title(fields: Option<&Item>, fallback: &str) -> String {
 
 struct Problem {
     identity: ProblemIdentity,
-    document: DocumentMut,
+    title: String,
+    tags: Vec<String>,
 }
 
 // Layout enumeration is linear; the ordinary organisation reader additionally
 // checks every sibling against every name. Completion needs just bound records.
-fn records(root: &Path, tree: &str, layout: Layout, file: &str) -> Vec<(PathBuf, DocumentMut)> {
-    let mut result = Vec::new();
-    let mut keys = BTreeMap::<(PathBuf, String), usize>::new();
-    let paths = layout::entries(root, tree, layout).paths;
-    for path in &paths {
-        if let (Some(parent), Some(name)) =
-            (path.parent(), path.file_name().and_then(OsStr::to_str))
-        {
-            *keys
-                .entry((parent.to_owned(), crate::names::collision_key(name)))
-                .or_default() += 1;
+fn records<T: Send>(
+    root: &Path,
+    tree: &str,
+    layout: Layout,
+    file: &str,
+    decode: impl Fn(&Path, &DocumentMut) -> Option<T> + Sync,
+) -> Vec<T> {
+    // Native strings compare directly; Path's Ord repeatedly walks the shared
+    // workspace ancestors. Compute each collision key just once, too.
+    let mut keys = BTreeMap::<(OsString, String), usize>::new();
+    let paths = layout::unordered_entries(root, tree, layout)
+        .paths
+        .into_iter()
+        .filter_map(|path| {
+            let key = (
+                path.parent()?.as_os_str().to_owned(),
+                crate::names::collision_key(path.file_name()?.to_str()?),
+            );
+            *keys.entry(key.clone()).or_default() += 1;
+            Some((path, key))
+        })
+        .collect::<Vec<_>>();
+    let paths = paths
+        .into_iter()
+        .filter(|(_, key)| keys.get(key) == Some(&1))
+        .map(|(path, _)| path)
+        .collect::<Vec<_>>();
+    let read = |paths: &[PathBuf]| {
+        let _scope = layout::Scope::enter();
+        let mut result = Vec::new();
+        for path in paths {
+            // entries already checks the tree and each structural group.
+            // Inspect the child once instead of repeating ancestor checks.
+            if !std::fs::symlink_metadata(path)
+                .is_ok_and(|meta| meta.is_dir() && !storage::is_link(&meta))
+            {
+                continue;
+            }
+            if let Record::Valid(Some(value)) =
+                storage::read_user_record(path.join(file), 1, |doc| {
+                    Ok::<_, String>(decode(path, doc))
+                })
+            {
+                result.push(value);
+            }
         }
+        result
+    };
+    if paths.len() < 256 {
+        return read(&paths);
     }
-    for path in paths {
-        let Some(name) = path.file_name().and_then(OsStr::to_str) else {
-            continue;
-        };
-        if !path.parent().is_some_and(|parent| {
-            keys.get(&(parent.to_owned(), crate::names::collision_key(name))) == Some(&1)
-        }) {
-            continue;
-        }
-        if storage::checked_path(root, &path, false).is_err() {
-            continue;
-        }
-        if !std::fs::symlink_metadata(&path)
-            .is_ok_and(|meta| meta.is_dir() && !storage::is_link(&meta))
+    // Metadata syscalls dominate on mounted workspaces. One temporary reader
+    // overlaps that I/O with the calling thread, with no child process or
+    // workspace lock. Small inventories stay serial; thread creation failures
+    // fall back silently. Candidate strings are sorted after both readers join.
+    std::thread::scope(|scope| {
+        let (left, right) = paths.split_at(paths.len() / 2);
+        match std::thread::Builder::new()
+            .name("cpf-completion".into())
+            .spawn_scoped(scope, || read(left))
         {
-            continue;
+            Ok(worker) => {
+                let mut values = read(right);
+                values.extend(worker.join().unwrap_or_default());
+                values
+            }
+            Err(_) => read(&paths),
         }
-        if let Record::Valid(document) =
-            storage::read_user_record(path.join(file), 1, |doc| Ok::<_, String>(doc.clone()))
-        {
-            result.push((path, document));
-        }
-    }
-    result
+    })
 }
 
 fn problems(root: &Path, layout: Layout) -> Vec<Problem> {
-    records(root, "problems", layout, "problem.toml")
-        .into_iter()
-        .filter_map(|(path, document)| {
+    records(
+        root,
+        "problems",
+        layout,
+        "problem.toml",
+        |path, document| {
             let identity =
-                ProblemIdentity::parse(&crate::selection::problem_identity(&document).ok()?)
-                    .ok()?;
-            layout::bound(root, layout, &path, &identity).then_some(Problem { identity, document })
-        })
-        .collect()
+                ProblemIdentity::parse(&crate::selection::problem_identity(document).ok()?).ok()?;
+            if !layout::bound(root, layout, path, &identity) {
+                return None;
+            }
+            // Retain only the fields completion uses, not a cloned TOML tree.
+            let title = title(document.get("problem"), &identity.to_string());
+            let tags =
+                crate::organisation::tags(document.get("problem").and_then(|p| p.get("tags")))
+                    .unwrap_or_default();
+            Some(Problem {
+                identity,
+                title,
+                tags,
+            })
+        },
+    )
 }
 
 fn contests(root: &Path, layout: Layout) -> Vec<(String, DocumentMut)> {
-    records(root, "contests", layout, "contest.toml")
-        .into_iter()
-        .filter_map(|(path, document)| {
-            crate::add::contest_members(&document).ok()?;
-            crate::selection::contest_binding_at(root, &path, &document).ok()?;
+    records(
+        root,
+        "contests",
+        layout,
+        "contest.toml",
+        |path, document| {
+            crate::add::contest_members(document).ok()?;
+            crate::selection::contest_binding_at(root, path, document).ok()?;
             let name = document
                 .get("contest")
                 .and_then(|c| c.get("id"))
@@ -384,9 +466,9 @@ fn contests(root: &Path, layout: Layout) -> Vec<(String, DocumentMut)> {
                 .and_then(|id| crate::names::ContestIdentity::parse(id).ok())
                 .map(|id| id.directory().to_string())
                 .or_else(|| path.file_name()?.to_str().map(str::to_owned))?;
-            Some((name, document))
-        })
-        .collect()
+            Some((name, document.clone()))
+        },
+    )
 }
 
 fn count_tags(item: Option<&Item>, counts: &mut BTreeMap<String, usize>) {
@@ -435,6 +517,11 @@ fn snapshots(
             if !std::fs::symlink_metadata(path.join("manifest.json"))
                 .is_ok_and(|meta| meta.is_file() && !storage::is_link(&meta))
             {
+                return Ok(());
+            }
+            if !std::fs::symlink_metadata(path.join("summary.json")).is_ok_and(|meta| {
+                meta.is_file() && !storage::is_link(&meta) && meta.len() <= 65_536
+            }) {
                 return Ok(());
             }
             if let Ok(Some((_, storage::RecordBytes::Present(bytes)))) =
@@ -497,7 +584,7 @@ mod tests {
     #[test]
     fn problem_forms_contests_archives_and_prefixes() {
         let dir = workspace();
-        let archived_path = archived(&dir);
+        let (_archive, archived_path) = archived(&dir);
         let names = complete(&dir.0, Kind::Problems, "");
         for name in [
             "alpha",
@@ -519,9 +606,17 @@ mod tests {
         );
         assert!(snapshots.contains(&archived_path), "{snapshots:?}");
         assert_eq!(
-            complete(&dir.0, Kind::Snapshots, &archived_path),
-            [archived_path]
+            complete(&dir.0, Kind::Snapshots, &archived_path).as_slice(),
+            std::slice::from_ref(&archived_path)
         );
+        write(
+            Path::new(&archived_path),
+            "summary.json",
+            &" ".repeat(65_537),
+        );
+        assert!(complete(&dir.0, Kind::Snapshots, "p-").is_empty());
+        write(Path::new(&archived_path), "summary.json", "{");
+        assert!(complete(&dir.0, Kind::Snapshots, "p-").is_empty());
     }
 
     #[test]
@@ -621,9 +716,62 @@ mod tests {
         assert!(complete(&dir.0, Kind::Profiles, "").is_empty());
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn linked_directories_are_not_completed() {
+        use std::os::unix::fs::symlink;
+        let dir = workspace();
+        write(
+            &dir.0,
+            "elsewhere/problem.toml",
+            "schema=1\n[problem]\nid='local:linked'\n",
+        );
+        symlink(dir.path("elsewhere"), dir.path("problems/linked")).unwrap();
+        assert!(complete(&dir.0, Kind::Problems, "linked").is_empty());
+
+        std::fs::rename(dir.path("problems"), dir.path("saved-problems")).unwrap();
+        symlink(dir.path("saved-problems"), dir.path("problems")).unwrap();
+        assert!(complete(&dir.0, Kind::Problems, "").is_empty());
+
+        let dir = workspace();
+        write(&dir.0, ".cpforge/layout.toml", "schema=1\nlayout='site'\n");
+        std::fs::rename(dir.path("problems"), dir.path("saved-problems")).unwrap();
+        std::fs::create_dir(dir.path("problems")).unwrap();
+        symlink(dir.path("saved-problems"), dir.path("problems/local")).unwrap();
+        assert!(complete(&dir.0, Kind::Problems, "").is_empty());
+    }
+
+    #[test]
+    fn large_inventory_keeps_all_names_and_tag_counts() {
+        let dir = workspace();
+        for n in 0..300 {
+            write(
+                &dir.0,
+                &format!("problems/bulk-{n:03}/problem.toml"),
+                &format!("schema=1\n[problem]\nid='local:bulk-{n:03}'\ntags=['bulk']\n"),
+            );
+        }
+        write(&dir.0, "problems/bulk-broken/problem.toml", "schema=[");
+        let names = complete(&dir.0, Kind::Problems, "bulk-");
+        assert_eq!(names.len(), 300);
+        assert_eq!(names.first().unwrap(), "bulk-000");
+        assert_eq!(names.last().unwrap(), "bulk-299");
+        assert_eq!(complete(&dir.0, Kind::Problems, "local:bulk-").len(), 300);
+        let tags = candidates(Some(&dir.0), false, Kind::Tags, OsStr::new("bulk"));
+        assert_eq!(tags[0].get_help().unwrap().to_string(), "300 entries");
+        assert!(!dir.path(".cpforge/lock").exists());
+    }
+
     #[test]
     fn dynamic_tree_keeps_static_config_keys_and_all_arguments_have_help() {
-        fn check(cmd: &clap::Command) {
+        fn check(cmd: &clap::Command, ordinary: &clap::Command) {
+            let positions = |command: &clap::Command| {
+                command
+                    .get_arguments()
+                    .map(|arg| (arg.get_id().to_string(), arg.get_index()))
+                    .collect::<Vec<_>>()
+            };
+            assert_eq!(positions(cmd), positions(ordinary), "{}", cmd.get_name());
             for arg in cmd.get_arguments().filter(|arg| !arg.is_hide_set()) {
                 assert!(
                     arg.get_help().is_some() || arg.get_long_help().is_some(),
@@ -634,12 +782,14 @@ mod tests {
             }
             for child in cmd.get_subcommands().filter(|child| !child.is_hide_set()) {
                 assert!(child.get_about().is_some(), "{}", child.get_name());
-                check(child);
+                check(child, ordinary.find_subcommand(child.get_name()).unwrap());
             }
         }
         let mut cmd = command(None, false);
         cmd.build();
-        check(&cmd);
+        let mut ordinary = crate::cli::Cli::command();
+        ordinary.build();
+        check(&cmd, &ordinary);
         let keys = clap_complete::engine::complete(
             &mut cmd,
             ["cpf", "config", "show", "ui."].map(Into::into).to_vec(),

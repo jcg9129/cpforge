@@ -48,10 +48,10 @@ fn has(output: &str, shell: &str, candidate: &str) -> bool {
     output.lines().any(|line| match shell {
         "bash" => line == candidate,
         "fish" => line.split('\t').next() == Some(candidate),
-        "zsh" => line.starts_with(&format!(
-            "{}:",
-            candidate.replace('\\', "\\\\").replace(':', "\\:")
-        )),
+        "zsh" => {
+            let escaped = candidate.replace('\\', "\\\\").replace(':', "\\:");
+            line == escaped || line.starts_with(&format!("{escaped}:"))
+        }
         _ => false,
     })
 }
@@ -78,9 +78,60 @@ fn each_shell_completes_commands_flags_and_workspace_values() {
             has(&output, shell, "alpha") && !has(&output, shell, "round/A"),
             "{output}"
         );
+        for words in [
+            vec!["cpf", "notes", "round/"],
+            vec!["cpf", "edit", "round/"],
+            vec!["cpf", "mark", "round/"],
+            vec!["cpf", "fetch", "round/"],
+            vec!["cpf", "status", "round/"],
+            vec!["cpf", "tag", "round/"],
+            vec!["cpf", "untag", "round/"],
+            vec!["cpf", "archive", "round/"],
+            vec!["cpf", "tabs", "add", "round/"],
+            vec!["cpf", "tabs", "rm", "round/"],
+        ] {
+            let output = complete(&dir, shell, &words);
+            assert!(
+                has(&output, shell, "round/A"),
+                "{shell}: {words:?}: {output}"
+            );
+        }
+        #[cfg(feature = "ui")]
+        assert!(has(
+            &complete(&dir, shell, &["cpf", "ui", "al"]),
+            shell,
+            "alpha"
+        ));
+        for words in [
+            vec!["cpf", "tag", "contest:"],
+            vec!["cpf", "untag", "contest:"],
+            vec!["cpf", "archive", "contest:"],
+            vec!["cpf", "fetch", "contest:"],
+            vec!["cpf", "status", "contest:"],
+            vec!["cpf", "tabs", "rm", "contest:"],
+        ] {
+            let output = complete(&dir, shell, &words);
+            assert!(
+                has(&output, shell, "contest:round"),
+                "{shell}: {words:?}: {output}"
+            );
+        }
         let output = complete(&dir, shell, &["cpf", "tag", "alpha", ""]);
         for tag in ["dp", "graphs", "math"] {
             assert!(has(&output, shell, tag), "{shell}: {output}");
+        }
+        for words in [
+            vec!["cpf", "untag", "alpha", "gr"],
+            vec!["cpf", "ls", "--tag", "gr"],
+            vec!["cpf", "search", "--tag", "gr"],
+            vec!["cpf", "status", "--tag", "gr"],
+        ] {
+            let output = complete(&dir, shell, &words);
+            assert!(
+                has(&output, shell, "graphs"),
+                "{shell}: {words:?}: {output}"
+            );
+            assert!(!has(&output, shell, "dp"), "{output}");
         }
         let output = complete(&dir, shell, &["cpf", "test", "--profile", ""]);
         for profile in ["quick", "user-profile"] {
@@ -109,6 +160,12 @@ fn each_shell_completes_commands_flags_and_workspace_values() {
             has(&output, shell, "round") && !has(&output, shell, "alpha"),
             "{shell}: {output}"
         );
+        for words in [
+            vec!["cpf", "add", "new", "--contest", "ro"],
+            vec!["cpf", "ls", "--contest", "ro"],
+        ] {
+            assert!(has(&complete(&dir, shell, &words), shell, "round"));
+        }
         let output = complete(&dir, shell, &["cpf", "config", "show", "ui."]);
         for key in ["ui.keys", "ui.theme"] {
             assert!(has(&output, shell, key), "{shell}: {output}");
@@ -127,20 +184,26 @@ fn registrations_match_complete_env_and_normal_parsing_is_unchanged() {
         );
         let env_script = success(command(&dir, &[]).env("COMPLETE", shell).output().unwrap());
         assert_eq!(script, env_script);
+        assert!(has(
+            &complete(&dir, shell, &["cpf", "completions", "f"]),
+            shell,
+            "fish"
+        ));
     }
     let output = command(&dir, &["completions", "powershell"])
         .output()
         .unwrap();
     assert_eq!(output.status.code(), Some(2));
     assert!(String::from_utf8_lossy(&output.stderr).contains("Usage:"));
-    assert!(
-        success(command(&dir, &["--version"]).output().unwrap()).starts_with("cpforge 0.8.0")
-            || success(command(&dir, &["--version"]).output().unwrap()).starts_with("cpf 0.8.0")
+    assert_eq!(
+        success(command(&dir, &["--version"]).output().unwrap()).trim(),
+        concat!("cpf ", env!("CARGO_PKG_VERSION"))
     );
     let dir = workspace();
     let before = command(&dir, &["--color", "never", "ls"]).output().unwrap();
     assert!(before.status.success(), "{before:?}");
     let after = command(&dir, &["ls", "--color", "never"]).output().unwrap();
+    assert!(after.status.success(), "{after:?}");
     assert_eq!(before.stdout, after.stdout);
     assert_eq!(before.stderr, after.stderr);
     for disabled in ["", "0"] {
@@ -155,10 +218,52 @@ fn registrations_match_complete_env_and_normal_parsing_is_unchanged() {
 }
 
 #[test]
+fn completion_uses_cwd_selection_and_does_not_wait_for_workspace_locks() {
+    let dir = workspace();
+    write(
+        &dir.0,
+        "problems/python-task/problem.toml",
+        "schema=1\n[problem]\nid='local:python-task'\n[config]\nlanguage='python'\n",
+    );
+    write(
+        &dir.0,
+        "problems/python-task/tests.toml",
+        "schema=1\n[[test]]\nid='python-case'\ninput='tests/input.in'\norigin='custom'\nenabled=true\n",
+    );
+    // Holding the lock also makes an accidental completion lock acquisition
+    // fail this test, even if it would otherwise leave no files behind.
+    let lock = dir.lock();
+    let _guard = lock.acquire("completion-test").unwrap();
+    for shell in ["bash", "zsh", "fish"] {
+        let output = complete(&dir, shell, &["cpf", "switch", "al"]);
+        assert!(has(&output, shell, "alpha"));
+        // The helper owns no directory here; only this child changes cwd.
+        for (flag, expected) in [("--profile", "python-only"), ("--case", "python-case")] {
+            let words = ["cpf", "test", flag, ""];
+            let mut cmd = command(&dir, &["--"]);
+            cmd.current_dir(dir.path("problems/python-task"))
+                .args(words)
+                .env("COMPLETE", shell)
+                .env("_CLAP_COMPLETE_INDEX", "3")
+                .env("_CLAP_IFS", "\n");
+            let output = success(cmd.output().unwrap());
+            assert!(has(&output, shell, expected), "{shell}: {output}");
+            assert!(!has(&output, shell, "quick"), "{output}");
+        }
+    }
+}
+
+#[test]
 fn callbacks_are_silent_outside_and_on_malformed_records_and_do_not_write() {
     let outside = Directory::new();
     for shell in ["bash", "zsh", "fish"] {
-        assert!(complete(&outside, shell, &["cpf", "switch", ""]).is_empty());
+        let output = complete(&outside, shell, &["cpf", "switch", ""]);
+        // clap may still suggest static flags at an empty positional value.
+        assert!(
+            output.lines().all(|line| line.starts_with("--")),
+            "{shell}: {output}"
+        );
+        assert!(complete(&outside, shell, &["cpf", "switch", "missing"]).is_empty());
         assert!(complete(&outside, shell, &["cpf", "test", "--profile", ""]).is_empty());
     }
     let dir = workspace();
@@ -166,7 +271,7 @@ fn callbacks_are_silent_outside_and_on_malformed_records_and_do_not_write() {
     write(&dir.0, ".cpforge/tabs.toml", "version=[");
     for shell in ["bash", "zsh", "fish"] {
         assert!(complete(&dir, shell, &["cpf", "switch", "broken"]).is_empty());
-        assert!(complete(&dir, shell, &["cpf", "tabs", "go", ""]).is_empty());
+        assert!(complete(&dir, shell, &["cpf", "tabs", "go", "1"]).is_empty());
     }
     write(&dir.0, "cpforge.toml", "schema=[");
     for shell in ["bash", "zsh", "fish"] {
@@ -185,7 +290,7 @@ fn callbacks_are_silent_outside_and_on_malformed_records_and_do_not_write() {
 #[test]
 fn archive_paths_with_spaces_remain_one_candidate_for_each_shell() {
     let dir = workspace();
-    let path = archived(&dir);
+    let (_archive, path) = archived(&dir);
     for shell in ["bash", "zsh", "fish"] {
         let output = complete(&dir, shell, &["cpf", "restore", &path]);
         assert!(has(&output, shell, &path), "{shell}: {output}");
@@ -201,7 +306,7 @@ fn installed_shells_can_source_the_registration() {
     use std::io::Write;
     use std::process::Stdio;
     let dir = workspace();
-    let archive_path = archived(&dir);
+    let (_archive, archive_path) = archived(&dir);
     for (shell, args) in [
         (
             "bash",
@@ -245,6 +350,8 @@ fn installed_shells_can_source_the_registration() {
             .env("HOME", dir.path("user"))
             .env("XDG_CONFIG_HOME", dir.path("user"))
             .env_remove("COMPLETE")
+            .env_remove("BASH_ENV")
+            .env_remove("ENV")
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())

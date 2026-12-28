@@ -115,16 +115,20 @@ pub(crate) fn read_record_bytes_with_limit(path: &Path, limit: usize) -> RecordB
         }
         Err(error) => return RecordBytes::Unreadable(error),
     };
-    match file.metadata() {
+    let capacity = match file.metadata() {
         Ok(metadata) if metadata.is_file() => {
             if metadata.len() > limit as u64 {
                 return RecordBytes::TooLarge;
             }
+            metadata.len() as usize + 1
         }
         Ok(_) => return RecordBytes::Unreadable(io::Error::other("record is not a regular file")),
         Err(error) => return RecordBytes::Unreadable(error),
-    }
-    let mut bytes = Vec::new();
+    };
+    // Take<File> does not expose File's size hint to read_to_end. Reserving
+    // the already checked length avoids repeated tiny reads for each record
+    // during completion, while the limit still bounds files that grow.
+    let mut bytes = Vec::with_capacity(capacity);
     #[cfg(feature = "storage-test-hooks")]
     let file = {
         let mut file = file;
