@@ -12,6 +12,9 @@ static PROBE_STANDARD_STREAMS: extern "C" fn() = cpforge::process::probe_standar
 static PROBE_STANDARD_STREAMS: extern "C" fn() = cpforge::process::probe_standard_streams;
 
 fn main() -> std::process::ExitCode {
+    if cpforge::completions::complete_env() {
+        return std::process::ExitCode::SUCCESS;
+    }
     // This must precede parsing, opening workspace files, or starting workers.
     if let Err(error) = cpforge::process::initialize() {
         let _ = std::io::Write::write_fmt(

@@ -147,6 +147,12 @@ pub enum Command {
     },
     /// Apply configured job retention and build-cache LRU eviction.
     Prune,
+    /// Print a dynamic shell completion registration script.
+    Completions {
+        /// Shell to register (bash, zsh or fish)
+        #[arg(value_enum)]
+        shell: crate::completions::Shell,
+    },
     /// Inspect configuration, toolchains and machine capabilities.
     Doctor,
 

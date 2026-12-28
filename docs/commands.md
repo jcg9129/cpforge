@@ -36,6 +36,41 @@ with `fetch`, `tabs`, `tag`, `untag`, `mark`, `archive`, `restore`, `quarantine`
 `cache` and `prune`; use target operands where available. `notes` and `edit` accept
 it only without their own operands. It selects a problem, never a contest.
 
+## Shell completions
+
+```sh
+cpf completions <bash|zsh|fish>
+```
+
+This prints a dynamic registration script and needs no workspace. Install it
+for your shell:
+
+- **bash:** add `source <(cpf completions bash)` to `~/.bashrc`.
+- **zsh:** after `autoload -Uz compinit; compinit` in `~/.zshrc`, add
+  `source <(cpf completions zsh)`.
+- **fish:** run `cpf completions fish > ~/.config/fish/completions/cpf.fish`
+  (create the completions directory first if needed).
+
+TAB completes commands, flags, static values (including `config show` keys),
+and names from the workspace containing the current directory: problem
+names/keys and identities, contest/label references, contests, existing tags,
+language profiles for the selected problem, registered test IDs and tab
+numbers. Configured command names, languages and archive keep profiles are
+also completed. `restore` completes archived snapshot IDs and paths; active
+problem selectors exclude archived problems. Where supported by the shell,
+candidates show titles, identities or tag counts.
+
+Each TAB calls `cpf` again, so names stay current. Completion is read-only:
+it never writes, takes or waits for a workspace lock, uses the network,
+starts child processes or prompts. Outside a workspace, or when records or
+configuration cannot be read, workspace candidates are silently omitted.
+The already typed global `--config` and `--problem` selectors are ignored;
+profile and test candidates use the current directory or saved selection.
+
+Re-source the registration after upgrading `cpf` (bash and zsh do this on
+shell startup with the lines above; regenerate the fish file). Its dynamic
+completion protocol is tied to the installed version.
+
 ## Workspace and selection
 
 ```text

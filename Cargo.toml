@@ -36,6 +36,8 @@ regex = { version = "=1.13.2", default-features = false, features = ["std", "uni
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 clap = { version = "4.5", features = ["derive"] }
+# Pin the unstable dynamic completion protocol used by generated shell registrations.
+clap_complete = { version = "=4.6.12", features = ["unstable-dynamic"] }
 tokio = { version = "1", features = ["rt", "rt-multi-thread", "io-util", "net", "time", "sync", "macros"] }
 # Keep normalization and case folding on the same Unicode data release.
 icu_normalizer = { version = "=2.0.0", default-features = false, features = ["compiled_data"] }

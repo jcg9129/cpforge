@@ -23,6 +23,7 @@ pub mod cancel_signals;
 pub mod cli;
 pub mod color;
 pub mod compare;
+pub mod completions;
 pub mod config;
 mod config_commands;
 pub mod contests;
@@ -95,6 +96,9 @@ pub fn run(cli: Cli) -> Result<exit::ExitCode, Error> {
         }
     }
     match cli.command {
+        Some(Command::Completions { shell }) => {
+            return completions::register(shell).map(|()| exit::ExitCode::Success);
+        }
         #[cfg(feature = "ui")]
         Some(Command::Ui { ascii, reference }) => {
             return ui::run(reference.or(cli.problem), cli.config, ascii);

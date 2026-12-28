@@ -42,7 +42,14 @@ cargo build --release --locked --bin cpf
 ```
 
 Copy `target/release/cpf` to a directory on your PATH. The default build
-includes `cpf ui`. The CLI has no shell-completion command at present.
+includes `cpf ui`.
 Use `cpf --help` or a subcommand's `--help` to see its flags.
+
+## Shell completions
+
+`cpf completions <bash|zsh|fish>` prints a registration script for commands,
+flags and workspace names. See [Shell completions in the command guide](https://github.com/jcg9129/cpforge/blob/main/docs/commands.md#shell-completions)
+for installation in each shell. Completion reads local records without locks,
+writes or network requests.
 
 Next, [create a workspace](quick-start.md).
