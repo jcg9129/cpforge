@@ -68,28 +68,51 @@ fn bounded_text(text: &str) -> String {
 pub fn detect(stderr: &[u8], sources: &[String], execution: u32) -> Option<SanitizerFinding> {
     let prefix = String::from_utf8_lossy(&stderr[..stderr.len().min(64 * 1024)]);
     let mut found = None;
-    for line in prefix.lines() {
+    let mut lines = prefix.lines();
+    while let Some(line) = lines.next() {
         let line = line.trim();
         let candidate = if let Some((_, message)) = line.split_once("ERROR: AddressSanitizer: ") {
             Some((
                 Sanitizer::AddressSanitizer,
-                message.split_whitespace().next().unwrap_or(message),
+                message
+                    .split_whitespace()
+                    .next()
+                    .unwrap_or(message)
+                    .to_owned(),
             ))
         } else if let Some((_, message)) = line.split_once("runtime error: ") {
-            Some((Sanitizer::UndefinedBehaviorSanitizer, message))
+            Some((Sanitizer::UndefinedBehaviorSanitizer, message.to_owned()))
         } else if let Some(message) = line.strip_prefix("Error: ") {
             // libstdc++ debug diagnostics have a header from its debug headers.
-            (prefix.contains("/debug/") || prefix.contains("\\debug\\"))
-                .then_some((Sanitizer::Libstdcxx, message))
+            if prefix.contains("/debug/") || prefix.contains("\\debug\\") {
+                let mut message = message.to_owned();
+                for continuation in lines.by_ref() {
+                    let text = continuation.trim();
+                    // GCC can wrap Error text without indentation. A blank
+                    // line or a new block heading ends the diagnostic.
+                    if text.is_empty()
+                        || text.starts_with("Objects involved")
+                        || text.starts_with("Error: ")
+                        || text.ends_with(':')
+                    {
+                        break;
+                    }
+                    message.push(' ');
+                    message.push_str(text);
+                }
+                Some((Sanitizer::Libstdcxx, message))
+            } else {
+                None
+            }
         } else if line.to_ascii_lowercase().contains("assertion")
             && line.to_ascii_lowercase().contains("failed")
         {
-            Some((Sanitizer::Libcxx, line))
+            Some((Sanitizer::Libcxx, line.to_owned()))
         } else {
             None
         };
         if let Some((sanitizer, message)) = candidate {
-            found = Some((sanitizer, bounded_text(message)));
+            found = Some((sanitizer, bounded_text(&message)));
             break;
         }
     }
@@ -133,6 +156,62 @@ pub fn detect(stderr: &[u8], sources: &[String], execution: u32) -> Option<Sanit
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn libstdcxx_multiline_error_stops_before_the_next_block() {
+        // Recorded from GCC 15 with -D_GLIBCXX_DEBUG (the wrap is unindented).
+        let error = "/usr/include/c++/15/debug/vector:523:\n\
+In function:\n\
+    std::debug::vector<_Tp, _Allocator>::reference std::debug::vector<_Tp, \n\
+    _Allocator>::operator[](size_type) [with _Tp = int; _Allocator = \n\
+    std::allocator<int>; reference = int&; size_type = long unsigned int]\n\n\
+Error: attempt to subscript container with out-of-bounds index 3, but \ncontainer only holds 1 elements.\n";
+        for next_block in [
+            "\nObjects involved in the operation:",
+            "Objects involved in the operation:",
+            "    Objects involved in the operation:",
+            "In function:",
+            "Error: another diagnostic",
+        ] {
+            let stderr = format!(
+                "{error}{next_block}\n    sequence \"this\" @ 0x7ffc1234 {{\n      type = std::debug::vector<int>;\n    }}\n"
+            );
+            let finding = detect(stderr.as_bytes(), &[], 0).unwrap();
+            assert_eq!(finding.sanitizer, Sanitizer::Libstdcxx);
+            assert_eq!(
+                finding.message,
+                "attempt to subscript container with out-of-bounds index 3, but container only holds 1 elements."
+            );
+        }
+    }
+
+    #[test]
+    fn libstdcxx_joined_message_keeps_the_utf8_byte_bound() {
+        let stderr = format!(
+            "/usr/include/c++/14/debug/vector:442:\nError: short\n    {}\n",
+            "é".repeat(400)
+        );
+        let finding = detect(stderr.as_bytes(), &[], 0).unwrap();
+        assert_eq!(finding.message.len(), 512);
+        assert!(finding.message.starts_with("short éé"));
+    }
+
+    #[test]
+    fn asan_keeps_the_kind_and_ubsan_keeps_one_line() {
+        let asan = detect(
+            b"==1==ERROR: AddressSanitizer: heap-buffer-overflow on address 0x1\n    stack detail\n",
+            &[],
+            0,
+        ).unwrap();
+        assert_eq!(asan.message, "heap-buffer-overflow");
+        let ubsan = detect(
+            b"main.cpp:3:15: runtime error: signed integer overflow: 2147483647 + 1\n    stack detail\n",
+            &[],
+            0,
+        ).unwrap();
+        assert_eq!(ubsan.message, "signed integer overflow: 2147483647 + 1");
+    }
+
     #[test]
     fn location_requires_a_whole_path_component() {
         let stderr = "==1==ERROR: AddressSanitizer: heap-buffer-overflow on address 0x1\n    #0 0x1 in f /w/src/domain.cpp:42:5\n    #1 0x2 in main /w/src/main.cpp:7:3\n";

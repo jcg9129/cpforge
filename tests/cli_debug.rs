@@ -162,6 +162,14 @@ mod cpp {
                     .unwrap()
                     .contains("buffer-overflow")
         );
+        if finding["sanitizer"] == "libstdcxx" {
+            assert!(
+                finding["message"]
+                    .as_str()
+                    .unwrap()
+                    .contains("container only holds 1 elements.")
+            );
+        }
         let human = f.run(&["test", "--debug"]);
         let stderr = String::from_utf8_lossy(&human.stderr);
         assert!(
@@ -169,7 +177,49 @@ mod cpp {
                 && (stderr.contains("libstdc++ debug") || stderr.contains("AddressSanitizer")),
             "{stderr}"
         );
+        assert!(!stderr.lines().any(|line| line.trim() == "RE"), "{stderr}");
         cpforge::report::wire::read::read_document_kind(&debug.stdout).unwrap();
+    }
+
+    #[test]
+    fn human_runtime_failure_summary_changes_only_when_debug_explains_it() {
+        let f = Workspace::new();
+        f.write(
+            "problems/a/problem.toml",
+            "schema=1\n[problem]\nid='local:a'\n[config]\nlanguage='python'\n",
+        );
+        f.write("problems/a/main.py", "import sys\nprint('main.py:2:1: runtime error: illustrative diagnostic', file=sys.stderr)\nsys.exit(1)\n");
+        let normal = f.run(&["test", "--deadline", "2s"]);
+        let stderr = String::from_utf8_lossy(&normal.stderr);
+        assert_eq!(normal.status.code(), Some(1));
+        assert!(stderr.contains("exit code 1"), "{stderr}");
+        assert!(stderr.lines().any(|line| line.trim() == "RE"), "{stderr}");
+        assert!(!stderr.contains("[debug]"), "{stderr}");
+
+        let debug = f.run(&["test", "--debug"]);
+        let stderr = String::from_utf8_lossy(&debug.stderr);
+        assert_eq!(debug.status.code(), Some(1));
+        assert!(
+            stderr.contains("RE  illustrative diagnostic (UBSan) at main.py:2:1"),
+            "{stderr}"
+        );
+        assert!(!stderr.lines().any(|line| line.trim() == "RE"), "{stderr}");
+        assert!(
+            stderr.contains(
+                "[debug] inherited time/memory limits off; explicit profile limits apply"
+            ),
+            "{stderr}"
+        );
+        assert!(
+            stderr.contains("0/1 passed (tokens comparison)"),
+            "{stderr}"
+        );
+
+        f.write("problems/a/main.py", "raise SystemExit(1)\n");
+        let unexplained = f.run(&["test", "--debug"]);
+        let stderr = String::from_utf8_lossy(&unexplained.stderr);
+        assert_eq!(unexplained.status.code(), Some(1));
+        assert!(stderr.lines().any(|line| line.trim() == "RE"), "{stderr}");
     }
 
     #[test]

@@ -575,13 +575,38 @@ impl JobCommand for TestRunCommand {
             data.result.verdict,
             JobVerdict::Cancelled | JobVerdict::Infrastructure | JobVerdict::InternalError
         );
-        if !matches!(
+        // debug_summary already names runtime failures with their finding.
+        // Keep the ordinary aggregate label when no finding explains it.
+        let explained_runtime_failure = matches!(
             data.result.verdict,
-            JobVerdict::Passed
-                | JobVerdict::Unchecked
-                | JobVerdict::NoTests
-                | JobVerdict::BuildFailed
-        ) {
+            JobVerdict::Signal | JobVerdict::NonzeroExit
+        ) && data
+            .details
+            .target
+            .as_ref()
+            .and_then(|target| target.debug.as_ref())
+            .is_some_and(|debug| {
+                debug.findings.iter().any(|finding| {
+                    finding
+                        .execution
+                        .and_then(|index| data.executions.get(index as usize))
+                        .is_some_and(|e| {
+                            matches!(
+                                e.result.class,
+                                Some(RunClass::Signal { .. } | RunClass::NonzeroExit { .. })
+                            )
+                        })
+                })
+            });
+        if !explained_runtime_failure
+            && !matches!(
+                data.result.verdict,
+                JobVerdict::Passed
+                    | JobVerdict::Unchecked
+                    | JobVerdict::NoTests
+                    | JobVerdict::BuildFailed
+            )
+        {
             lines.push(crate::report::render_label(&label(
                 LabelSubject::Job(data.result.verdict),
                 &DisplayContext {
@@ -2178,10 +2203,8 @@ fn debug_summary(report: &FinalizedReport) -> Vec<String> {
     else {
         return Vec::new();
     };
-    let mut lines = vec![
-        "[debug] solution profile; inherited time and memory limits disabled unless explicit in profile"
-            .into(),
-    ];
+    let mut lines =
+        vec!["[debug] inherited time/memory limits off; explicit profile limits apply".into()];
     for finding in &debug.findings {
         let prefix = if finding
             .execution
