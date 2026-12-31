@@ -166,7 +166,8 @@ Reparse cached pages without making requests:
 cpf fetch . --offline
 ```
 
-An empty cache gives `offline_miss`. The disposable HTTP cache lives under
+An empty cache prints “this page is not in the cache and --offline is set;
+run again without --offline.” (`offline_miss` in JSON). The disposable HTTP cache lives under
 `.cpforge/cache/http/`. Fetch online to populate it; saved HTML does not do so.
 
 ## Cooldowns and challenges

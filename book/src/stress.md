@@ -123,6 +123,9 @@ cpf test add --from-stress FAILURE
 
 ![The saved failure is promoted to a regression test](images/generated/stress-promote.svg)
 
+Repeating promotion prints the existing test id and adds nothing. Removing
+that test from the catalog lets you promote the failure again.
+
 Promotion resolves the original id to its committed shrunk child and copies
 the input and validated answer into a catalog test. Fix `main.cpp` to match
 `brute.cpp`, using `a * b % 2 == 0`. From the workspace root run:

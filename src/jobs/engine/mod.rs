@@ -51,6 +51,8 @@ mod executor;
 mod interactive_job;
 mod judge_files;
 mod judging;
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+pub(crate) use judging::display as test_display;
 mod parallel;
 mod persistence;
 mod playback;

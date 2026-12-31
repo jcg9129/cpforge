@@ -629,6 +629,10 @@ impl Inspection<'_, '_> {
                             }
                         }
                     }
+                    "build" | "run" | "role" | "failures" => {
+                        self.directory(&path);
+                    }
+                    "iterations" | "shrink" => self.iteration_runs(&path),
                     "builds" => {
                         if !self.directory(&path) {
                             continue;
@@ -637,7 +641,7 @@ impl Inspection<'_, '_> {
                             if !build
                                 .file_name()
                                 .and_then(|s| s.to_str())
-                                .is_some_and(run_name)
+                                .is_some_and(build_name)
                             {
                                 self.note(&build, "unexpected entry in builds directory; kept");
                             } else {
@@ -649,16 +653,54 @@ impl Inspection<'_, '_> {
                         if !self.directory(&path) {
                             continue;
                         }
-                        for entry in self.entries(&path) {
-                            match entry.file_name().and_then(|s| s.to_str()) {
-                                Some("spec.json" | "record.json") => self.json_schema(&entry),
-                                Some("cleanup.log" | "out" | "cwd") => {}
-                                _ => self.note(&entry, "unexpected entry in run directory; kept"),
-                            }
-                        }
+                        self.run_entries(&path);
                     }
                     _ => self.note(&path, "unexpected entry in job directory; kept"),
                 }
+            }
+        }
+    }
+
+    fn run_entries(&mut self, dir: &Path) {
+        for entry in self.entries(dir) {
+            match entry.file_name().and_then(|s| s.to_str()) {
+                Some("spec.json" | "record.json") => self.json_schema(&entry),
+                Some("cleanup.log" | "out" | "cwd" | "judge" | "transcript") => {}
+                _ => self.note(&entry, "unexpected entry in run directory; kept"),
+            }
+        }
+    }
+
+    fn iteration_runs(&mut self, dir: &Path) {
+        if !self.directory(dir) {
+            return;
+        }
+        for entry in self.entries(dir) {
+            let summary = entry
+                .file_stem()
+                .and_then(|s| s.to_str())
+                .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+                && entry.extension().is_some_and(|ext| ext == "json");
+            if summary && dir.file_name().is_some_and(|name| name == "shrink") {
+                self.json_schema(&entry);
+                continue;
+            }
+            let recognized = entry
+                .file_name()
+                .and_then(|s| s.to_str())
+                .is_some_and(|name| {
+                    name.split_once('.').is_some_and(|(number, role)| {
+                        !number.is_empty()
+                            && number.bytes().all(|b| b.is_ascii_digit())
+                            && crate::jobs::engine::stress::BatchRole::ORDER
+                                .iter()
+                                .any(|r| r.token() == role)
+                    })
+                });
+            if recognized && self.directory(&entry) {
+                self.run_entries(&entry);
+            } else if !recognized {
+                self.note(&entry, "unexpected entry in iteration directory; kept");
             }
         }
     }
@@ -669,7 +711,7 @@ impl Inspection<'_, '_> {
         }
         for path in self.entries(dir) {
             match path.file_name().and_then(|s| s.to_str()) {
-                Some("src") => {
+                Some("src" | "roles" | "replay" | "bin" | "outputs" | "transcript") => {
                     self.directory(&path);
                 }
                 Some("capture.json") => self.json_schema(&path),
@@ -920,4 +962,8 @@ fn deleted(guard: &WorkspaceGuard<'_>, name: &Identifier) -> Result<bool, Error>
 
 fn run_name(name: &str) -> bool {
     name.len() == 6 && name.starts_with('r') && name.as_bytes()[1..].iter().all(u8::is_ascii_digit)
+}
+
+fn build_name(name: &str) -> bool {
+    name.len() == 6 && name.starts_with('b') && name.as_bytes()[1..].iter().all(u8::is_ascii_digit)
 }

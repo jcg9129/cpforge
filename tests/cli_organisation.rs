@@ -1294,6 +1294,7 @@ fn passing_test_jobs_never_write_the_workflow_status() {
 /// constructor so membership, ordering and invalid fields have one definition.
 fn fixture_f() -> Workspace {
     let workspace = Workspace::new();
+    workspace.write("cpforge.toml", "schema=1\n[status]\nvalues=['wa']\n");
     fs::remove_dir_all(workspace.path("problems/p")).unwrap();
     let rows = [
         ("a", "local:a", "", "tags = ['DP']", "2026-11-24"),
@@ -1450,7 +1451,6 @@ fn shared_filters_keep_candidate_order_and_validated_values() {
             vec!["--site", "local", "--site", "atcoder", "--status", "wa"],
             vec!["local:wa"],
         ),
-        (vec!["--status", "removed-custom-value"], vec![]),
     ];
     for flag in ["--created", "--updated", "--solved", "--archived-in"] {
         for range in [
@@ -1540,6 +1540,8 @@ fn shared_filters_keep_candidate_order_and_validated_values() {
         args.extend(["--contest", "nope"]);
         workspace.unchanged(&args, 8);
     }
+    workspace.unchanged(&["ls", "--status", "removed-custom-value"], 7);
+    workspace.unchanged(&["status", "--status", "removed-custom-value"], 0);
     workspace.unchanged(&["ls", "--status", "5"], 2);
     workspace.unchanged(&["status", "--status", "5"], 2);
 }

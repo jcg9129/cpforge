@@ -790,6 +790,84 @@ impl TestStore {
         Ok(path)
     }
 
+    /// Promotion provenance is catalog metadata; saved failures remain immutable.
+    pub(crate) fn promoted_stress_test(
+        &self,
+        guard: &WorkspaceGuard<'_>,
+        failure: &str,
+        input: &CapturedFile,
+        answer: Option<&CapturedFile>,
+    ) -> Result<Option<Identifier>, String> {
+        let path = self.checked_catalog(guard)?;
+        let catalog = self.catalog()?;
+        let document = match storage::read_user_record(&path, 1, |doc| Ok::<_, String>(doc.clone()))
+        {
+            Record::Missing => return Ok(None),
+            record => crate::selection::record_result(record)?,
+        };
+        let failure = failure.strip_suffix("-s").unwrap_or(failure);
+        let Some(tables) = document.get("test").and_then(Item::as_array_of_tables) else {
+            return Ok(None);
+        };
+        for entry in catalog
+            .entries
+            .iter()
+            .filter(|e| e.origin == Origin::Stress)
+        {
+            let Some(table) = tables
+                .iter()
+                .find(|t| t.get("id").and_then(Item::as_str) == Some(entry.id.as_str()))
+            else {
+                continue;
+            };
+            if table.get("stress_failure").and_then(Item::as_str) == Some(failure) {
+                return Ok(Some(entry.id.clone()));
+            }
+            // Older promotions have no failure id. Exact input and answer bytes
+            // identify an existing equivalent regression test without changing it.
+            if table.get("stress_failure").is_none()
+                && self.same_capture(guard, &entry.input, input)
+            {
+                let same_answer = match (&entry.answer, answer) {
+                    (Answer::Absent, None) => true,
+                    (Answer::Named(path), Some(answer)) => self.same_capture(guard, path, answer),
+                    _ => false,
+                };
+                if same_answer {
+                    return Ok(Some(entry.id.clone()));
+                }
+            }
+        }
+        Ok(None)
+    }
+
+    fn same_capture(&self, guard: &WorkspaceGuard<'_>, path: &str, capture: &CapturedFile) -> bool {
+        use std::io::Read;
+        let compare = || -> io::Result<bool> {
+            let path = guard
+                .check_path(self.directory.join(path))
+                .map_err(io::Error::other)?;
+            let mut current = open_regular(&path).map_err(|e| io::Error::other(e.to_string()))?;
+            let mut captured = capture.reader()?;
+            if current.metadata()?.len() != captured.metadata()?.len() {
+                return Ok(false);
+            }
+            let mut expected = [0; 32 * 1024];
+            let mut actual = [0; 32 * 1024];
+            loop {
+                let count = captured.read(&mut expected)?;
+                if count == 0 {
+                    return Ok(current.read(&mut actual[..1])? == 0);
+                }
+                current.read_exact(&mut actual[..count])?;
+                if expected[..count] != actual[..count] {
+                    return Ok(false);
+                }
+            }
+        };
+        compare().unwrap_or(false)
+    }
+
     /// Publish captures made before acquiring `guard`. Recovery belongs to the
     /// outer lock acquisition, never to this nested operation.
     pub fn add(
@@ -810,9 +888,10 @@ impl TestStore {
         origin: Origin,
         group: Option<&str>,
     ) -> Result<AddOutcome, StoreError> {
-        self.add_validated(guard, input, answer, origin, group, |_| Ok(()))
+        self.add_validated(guard, input, answer, origin, group, None, |_| Ok(()))
     }
 
+    #[allow(clippy::too_many_arguments)] // Optional provenance is committed with the catalog entry.
     pub(crate) fn add_validated(
         &self,
         guard: &WorkspaceGuard<'_>,
@@ -820,6 +899,7 @@ impl TestStore {
         answer: Option<&CapturedFile>,
         origin: Origin,
         group: Option<&str>,
+        stress_failure: Option<&str>,
         validate: impl Fn(&TestEntry) -> Result<(), String>,
     ) -> Result<AddOutcome, StoreError> {
         storage::crash::point("test_add.locked");
@@ -891,7 +971,18 @@ impl TestStore {
                 |document| check_catalog(document, &path),
                 |document| {
                     validate(&entry)?;
-                    insert_entry(document, &path, &entry)
+                    insert_entry(document, &path, &entry)?;
+                    if let Some(failure) = stress_failure {
+                        let table = document["test"]
+                            .as_array_of_tables_mut()
+                            .expect("test array")
+                            .iter_mut()
+                            .last()
+                            .expect("inserted test");
+                        table["stress_failure"] =
+                            value(failure.strip_suffix("-s").unwrap_or(failure));
+                    }
+                    Ok(())
                 },
             )
             .map_err(|error| {

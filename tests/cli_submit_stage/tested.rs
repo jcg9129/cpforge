@@ -235,7 +235,7 @@ fn unpublished_outputs_do_not_get_also_lines() {
     assert!(
         String::from_utf8_lossy(&output.stderr)
             .lines()
-            .any(|line| line == format!("path: {path}"))
+            .any(|line| line == format!("rejected file: {path}"))
     );
     assert!(!String::from_utf8_lossy(&output.stderr).contains("also:"));
 }
@@ -438,6 +438,23 @@ fn wrong_answer_and_no_tests_never_replace_current() {
     t.f.write("problems/p/main.cpp", "#include <iostream>\n#include \"lib.h\"\nint main() { int x; std::cin >> x; std::cout << (answer(x) + (x == 2 ? 1 : 0)) << '\\n'; }\n");
     let report = t.report(&[], 1);
     assert_eq!(report["result"]["verdict"], "wrong_answer");
+    let path = t.f.run(&["--path"], &[], 0);
+    let expected = Path::new(
+        passed["submission"]["path"]["head"]["utf8"]
+            .as_str()
+            .unwrap(),
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&path.stdout).trim(),
+        expected.to_str().unwrap()
+    );
+    assert!(
+        String::from_utf8_lossy(&path.stderr).contains(
+            "cpf: warning: sources changed since this version was prepared; run cpf submit-prep"
+        ),
+        "{path:?}"
+    );
+
     for (index, verdict) in ["passed", "wrong_answer", "passed"].iter().enumerate() {
         assert_eq!(report["tests"][index]["verdict"]["kind"], *verdict);
     }
@@ -1049,4 +1066,49 @@ fn submit_artifact_build_stays_uncached_while_judge_build_hits() {
         t.tests(&report, "passed");
         t.removed(&report);
     }
+}
+
+#[test]
+fn rejected_artifact_names_failed_test_and_shows_compiler_or_no_tests_diagnostics() {
+    let t = Tested::new();
+    t.problem(
+        "cpp",
+        "sources=['main.cpp']\nsupport_files=['lib.h']\n",
+        false,
+    );
+    t.f.write("problems/p/tests/t2.ans", "99\n");
+    let output = t.f.run(&[], &[], 1);
+    let text = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        text.contains("not published: the prepared file failed test t2 (WA"),
+        "{text}"
+    );
+    assert!(text.contains("99") && text.contains("4"), "{text}");
+    assert!(text.contains("rejected file:"), "{text}");
+    assert!(!text.lines().any(|l| l.starts_with("path:")), "{text}");
+
+    t.f.write("problems/p/tests.toml", "schema=1\n");
+    let output = t.f.run(&[], &[], 4);
+    let text = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        text.contains("not published: there are no tests to check the prepared file."),
+        "{text}"
+    );
+    assert!(
+        text.contains("cpf test add --input <file> --answer <file>") && text.contains("--no-test"),
+        "{text}"
+    );
+
+    let t = Tested::new();
+    let output = t.f.run(&[], &[("CPF_DISTILL_MODE", "leaky")], 3);
+    let text = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        text.contains("not published:") && text.contains("does not compile."),
+        "{text}"
+    );
+    assert!(
+        text.contains("fatal error:") && text.contains("lib.h"),
+        "{text}"
+    );
+    assert!(!text.lines().any(|l| l.starts_with("path:")), "{text}");
 }

@@ -26,7 +26,11 @@ fn locate(
 ) -> Result<(String, PathBuf, &'static str), Error> {
     let cwd = std::env::current_dir().map_err(|error| Error::Workspace(error.to_string()))?;
     let root = crate::workspace::find_root(&cwd)?;
-    let selected = selection::resolve(&root, &cwd, reference.or(problem).filter(|r| *r != "."))?;
+    let selected = if reference.is_some() {
+        selection::resolve_argument(&root, &cwd, reference.filter(|r| *r != "."))?
+    } else {
+        selection::resolve(&root, &cwd, problem.filter(|r| *r != "."))?
+    };
     let path = selected.dir.join("notes.md");
     if path_only {
         return Ok((selected.identity.to_string(), path.clone(), state(&path)?));

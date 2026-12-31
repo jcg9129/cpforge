@@ -1580,3 +1580,30 @@ fn selection_messages_distinguish_empty_workspace_and_unselected_problems() {
         &["no problem selected; use cpf switch <ref>, --problem <ref>, or fetch with --switch"],
     );
 }
+
+#[test]
+fn lookup_errors_name_positional_flag_and_saved_selection_sources() {
+    let w = Workspace::new();
+    for args in [
+        vec!["notes", "nope"],
+        vec!["edit", "nope", "--path"],
+        vec!["archive", "nope"],
+        vec!["fetch", "nope", "--offline"],
+    ] {
+        let output = w.run("", &args);
+        let text = String::from_utf8_lossy(&output.stderr);
+        assert!(text.contains("argument \"nope\""), "{args:?}: {text}");
+        assert!(!text.contains("--problem flag"), "{text}");
+    }
+    let output = w.run("", &["--problem", "nope", "notes"]);
+    assert!(
+        String::from_utf8_lossy(&output.stderr).contains("--problem flag \"nope\""),
+        "{output:?}"
+    );
+    w.saved("nope");
+    let output = w.run("", &["notes"]);
+    assert!(
+        String::from_utf8_lossy(&output.stderr).contains("saved identity local:nope"),
+        "{output:?}"
+    );
+}

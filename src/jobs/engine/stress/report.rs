@@ -255,9 +255,21 @@ impl StressReport {
             format!(
                 "stress stop: {} at {}",
                 self.stop.reason.token(),
-                self.stop
-                    .iteration
-                    .map_or_else(|| "none".into(), |k| k.to_string())
+                self.stop.iteration.map_or_else(
+                    || "none".into(),
+                    |k| {
+                        // Admission stops before the next iteration; shrink retains the failing one.
+                        let iteration = if self.stop.reason == super::StopReason::Failure
+                            && self.shrink.is_none()
+                            && matches!(self.schedule, Schedule::Search { .. })
+                        {
+                            k.saturating_sub(1)
+                        } else {
+                            k
+                        };
+                        iteration.to_string()
+                    }
+                )
             ),
         ];
         for (index, class) in IterationClass::ALL.into_iter().enumerate() {

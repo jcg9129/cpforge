@@ -415,7 +415,7 @@ fn resolve(root: &Path, cwd: &Path, operand: &str) -> Result<Resolved, Error> {
     let document = if let Some(contest) = operand.strip_prefix("contest:") {
         selection::read_contest(root, contest)?
     } else {
-        let selected = selection::resolve(root, cwd, (operand != ".").then_some(operand))?;
+        let selected = selection::resolve_argument(root, cwd, (operand != ".").then_some(operand))?;
         if matches!(selected.identity, crate::names::ProblemIdentity::Local(_)) {
             return Err(Error::Workspace("a local problem cannot be fetched".into()));
         }
@@ -464,7 +464,11 @@ fn human(root: &Path, outcome: &fetch::SelectionOutcome) {
     for problem in &outcome.problems {
         crate::stderrln!("{}: {}", problem.identity, problem.storage.outcome);
         if let Some(failure) = &problem.failure {
-            if failure.class == "unsupported" && failure.reason == "no_parser" {
+            if failure.class == "offline_miss" {
+                crate::stderrln!(
+                    "  this page is not in the cache and --offline is set; run again without --offline."
+                );
+            } else if failure.class == "unsupported" && failure.reason == "no_parser" {
                 crate::stderrln!("  {}", failure.for_problem(&problem.identity));
             } else {
                 crate::stderrln!("  {}", failure.clone().into_error());
@@ -499,6 +503,11 @@ fn human(root: &Path, outcome: &fetch::SelectionOutcome) {
             Some(fetch::PlaceholderState::NotRequested) | None => {}
         }
         for finding in &problem.storage.findings {
+            if problem.failure.as_ref().is_some_and(|failure| {
+                failure.class == "offline_miss" && finding == &failure.to_string()
+            }) {
+                continue;
+            }
             crate::stderrln!("  {finding}");
         }
         for warning in &problem.storage.warnings {
@@ -561,7 +570,7 @@ fn http_warnings(cache: &[crate::http::cache::Warning], http: &[crate::http::War
 }
 
 fn history(root: &Path, cwd: &Path, operand: Option<&str>) -> Result<ExitCode, Error> {
-    let selected = selection::resolve(root, cwd, operand.filter(|r| *r != "."))?;
+    let selected = selection::resolve_argument(root, cwd, operand.filter(|r| *r != "."))?;
     let mut output = format!("{}\n", selected.identity);
     let directory = storage::checked_path(
         root,

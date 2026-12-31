@@ -684,3 +684,90 @@ mod recovery;
 
 #[path = "cli_submit_stage/profile.rs"]
 mod profile;
+
+#[test]
+fn failed_tool_and_version_probe_explain_why_nothing_was_published() {
+    for (env, code, expected) in [
+        (
+            vec![("CPF_DISTILL_MODE", "exit")],
+            3,
+            "the submission tool exited with code 2.",
+        ),
+        (
+            vec![("CPF_DISTILL_PROBE", "exit")],
+            3,
+            "the submission tool version probe exited with code 1.",
+        ),
+        (
+            vec![("CPF_DISTILL_VERSION", "distill 2.0\n")],
+            7,
+            "the submission tool version does not match the configured expectation.",
+        ),
+    ] {
+        let f = Fixture::new();
+        let output = f.run(&["--no-test"], &env, code);
+        let text = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            text.contains(&format!("submit-prep: not published: {expected}")),
+            "{text}"
+        );
+        assert!(!text.lines().any(|l| l.starts_with("path:")), "{text}");
+        if env[0].0 != "CPF_DISTILL_MODE" {
+            assert!(
+                text.contains("expected:")
+                    && text.contains("distill 1")
+                    && text.contains("cpforge.toml:"),
+                "{text}"
+            );
+        }
+        if env[0].0 == "CPF_DISTILL_VERSION" {
+            assert!(text.contains("printed: distill 2.0"), "{text}");
+        }
+    }
+}
+
+#[test]
+fn failed_tool_stderr_is_bounded_and_escaped() {
+    let f = Fixture::new();
+    let script = toml_edit::Value::from(
+        "printf 'oops\\033[31m\\n' >&2; i=0; while [ $i -lt 30 ]; do echo detail >&2; i=$((i+1)); done; exit 3",
+    );
+    f.write(
+        "cpforge.toml",
+        format!(
+            "schema=1\n[languages.cpp.submit]\nshell={{interpreter=['sh','-c'],script={script}}}\n"
+        ),
+    );
+    let output = f.run(&["--no-test"], &[], 3);
+    let text = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        text.contains("not published: the submission tool exited with code 3."),
+        "{text}"
+    );
+    assert!(text.contains("oops\\u{1b}[31m"), "{text}");
+    assert!(!text.contains('\u{1b}'), "{text}");
+    assert!(text.contains("[output truncated]"), "{text}");
+    assert!(text.matches("detail").count() <= 19, "{text}");
+}
+
+#[test]
+fn missing_submit_tool_uses_the_shared_program_lookup_message() {
+    let f = Fixture::new();
+    f.write(
+        "cpforge.toml",
+        "schema=1\n[languages.cpp.submit]\nargv=['cpf-no-such-submit-w8b']\n",
+    );
+    let output = f.run(&["--no-test"], &[], 7);
+    let text = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        text.contains("program \"cpf-no-such-submit-w8b\" not found on PATH ("),
+        "{text}"
+    );
+    assert!(
+        text.contains("cpforge.toml:3:")
+            && text.contains("languages.cpp.submit.argv[0]")
+            && text.contains("cpf doctor"),
+        "{text}"
+    );
+    assert!(!text.contains("ResolveError"), "{text}");
+}

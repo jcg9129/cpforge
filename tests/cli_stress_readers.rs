@@ -699,16 +699,25 @@ fn native_entry_names_are_lossless_and_manifest_fifos_never_block() {
     let name = std::ffi::CString::new(fifo.as_os_str().as_bytes()).unwrap();
     // SAFETY: the path is terminated and owned for this call; mode is portable.
     assert_eq!(unsafe { libc::mkfifo(name.as_ptr(), 0o600) }, 0);
-    // APFS and HFS+ refuse names that are not UTF-8 (EILSEQ); Linux keeps raw bytes.
-    let raw_name = cfg!(target_os = "linux");
-    if raw_name {
-        fs::write(
+    // macOS-backed mounts can refuse non-UTF-8 names even on a Linux host.
+    // Keep the FIFO assertions on every filesystem; exercise raw names where supported.
+    let raw_name = cfg!(target_os = "linux")
+        && match fs::write(
             f.path("problems/A/stress/failures")
                 .join(std::ffi::OsString::from_vec(vec![0xff])),
             [],
-        )
-        .unwrap();
-    }
+        ) {
+            Ok(()) => true,
+            Err(error)
+                if matches!(
+                    error.raw_os_error(),
+                    Some(libc::EILSEQ | libc::EACCES | libc::EINVAL)
+                ) =>
+            {
+                false
+            }
+            Err(error) => panic!("raw filename fixture: {error}"),
+        };
     let doc = f.listing();
     assert_eq!(doc["entries"][0]["state"], "unreadable");
     if raw_name {
@@ -824,6 +833,16 @@ fn st_p09_from_stress_captures_answer_and_registers_under_the_lock_on_every_os()
     // A reserved catalog name, an occupied file and an occupied answer all
     // take a number, even when no answer is requested by this registration.
     f.write("problems/A/tests/stress-2.ans", "occupied");
+    let before = fs::read(f.path("problems/A/tests.toml")).unwrap();
+    let repeated = from_stress(&f, &path, 0);
+    assert_eq!(repeated.stdout, b"stress-1\n");
+    assert!(
+        String::from_utf8_lossy(&repeated.stderr)
+            .contains("already added as test stress-1; nothing added")
+    );
+    assert_eq!(fs::read(f.path("problems/A/tests.toml")).unwrap(), before);
+    assert!(!f.path("problems/A/tests/stress-3.in").exists());
+    f.write("problems/A/tests.toml", "schema=1\n");
     from_stress(&f, &path, 0);
     assert!(f.path("problems/A/tests/stress-3.in").is_file());
     assert!(f.path("problems/A/tests/stress-3.ans").is_file());
@@ -1178,21 +1197,56 @@ fn shrunk_reader_roundtrip_maximum_id_and_portable_import_preference() {
     }
     let before = fs::read(original.join("failure.toml")).unwrap();
     for requested in [original_id, child_id] {
-        f.run(
+        let output = f.run(
             &["test", "add", "--problem", "A", "--from-stress", requested],
             0,
         );
+        assert_eq!(output.stdout, b"stress-1\n");
+        if requested == child_id {
+            assert!(
+                String::from_utf8_lossy(&output.stderr)
+                    .contains("already added as test stress-1; nothing added"),
+                "{output:?}"
+            );
+        }
     }
-    for n in [1, 2] {
-        assert_eq!(
-            fs::read(f.path(&format!("problems/A/tests/stress-{n}.in"))).unwrap(),
-            b"y"
-        );
-        assert_eq!(
-            fs::read(f.path(&format!("problems/A/tests/stress-{n}.ans"))).unwrap(),
-            b"y"
-        );
-    }
+    assert_eq!(
+        fs::read(f.path("problems/A/tests/stress-1.in")).unwrap(),
+        b"y"
+    );
+    assert_eq!(
+        fs::read(f.path("problems/A/tests/stress-1.ans")).unwrap(),
+        b"y"
+    );
+    assert!(!f.path("problems/A/tests/stress-2.in").exists());
+    let catalog = fs::read(f.path("problems/A/tests.toml")).unwrap();
+    let mut legacy: DocumentMut = std::str::from_utf8(&catalog).unwrap().parse().unwrap();
+    legacy["test"]
+        .as_array_of_tables_mut()
+        .unwrap()
+        .get_mut(0)
+        .unwrap()
+        .remove("stress_failure");
+    f.write("problems/A/tests.toml", legacy.to_string());
+    let before_legacy = fs::read(f.path("problems/A/tests.toml")).unwrap();
+    let output = f.run(
+        &[
+            "test",
+            "add",
+            "--problem",
+            "A",
+            "--from-stress",
+            original_id,
+        ],
+        0,
+    );
+    assert_eq!(output.stdout, b"stress-1\n");
+    assert_eq!(
+        fs::read(f.path("problems/A/tests.toml")).unwrap(),
+        before_legacy
+    );
+    assert!(!f.path("problems/A/tests/stress-2.in").exists());
+    f.write("problems/A/tests.toml", &catalog);
     let manifest = fs::read(child.join("failure.toml")).unwrap();
     for defect in ["hash", "id", "malformed", "missing", "payload"] {
         match defect {
@@ -1247,6 +1301,9 @@ fn shrunk_reader_roundtrip_maximum_id_and_portable_import_preference() {
     );
     fs::rename(hidden, &original).unwrap();
     fs::remove_dir_all(child).unwrap();
+    // Removing the old catalog entry permits promotion again, even if its files remain.
+    f.write("problems/A/tests.toml", "schema=1\n");
+
     f.run(
         &[
             "test",
@@ -1259,11 +1316,11 @@ fn shrunk_reader_roundtrip_maximum_id_and_portable_import_preference() {
         0,
     );
     assert_eq!(
-        fs::read(f.path("problems/A/tests/stress-4.in")).unwrap(),
+        fs::read(f.path("problems/A/tests/stress-2.in")).unwrap(),
         b"x"
     );
     assert_eq!(
-        fs::read(f.path("problems/A/tests/stress-4.ans")).unwrap(),
+        fs::read(f.path("problems/A/tests/stress-2.ans")).unwrap(),
         b"x"
     );
     assert_eq!(fs::read(original.join("failure.toml")).unwrap(), before);

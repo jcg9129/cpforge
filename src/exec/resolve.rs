@@ -101,6 +101,8 @@ pub struct SkippedCandidate {
 /// including a rejected candidate before the chosen one.
 #[derive(Clone, Debug, Default)]
 pub struct ResolutionTrace {
+    /// Number of PATH entries considered, including excluded entries.
+    pub path_entries: usize,
     pub skipped_path_entries: Vec<SkippedEntry>,
     pub skipped_pathext_entries: Vec<SkippedEntry>,
     pub skipped_candidates: Vec<SkippedCandidate>,
@@ -244,20 +246,26 @@ pub struct ResolveError {
 
 impl fmt::Display for ResolveError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let program = request_value(&self.request).to_string_lossy();
+        match (&self.request, self.kind) {
+            (ProgramRequest::Lookup(_), ResolveErrorKind::NotFound) => write!(
+                f,
+                "program {program:?} not found on PATH ({} entries)",
+                self.trace.path_entries
+            )?,
+            (_, ResolveErrorKind::NotFound) => {
+                write!(f, "program {program:?} could not be launched")?;
+                if let Some(candidate) = self.trace.skipped_candidates.first() {
+                    write!(f, ": {}", candidate.reason)?;
+                }
+            }
+            _ => write!(f, "program {program:?}: {}", self.kind)?,
+        }
         write!(
             f,
-            "{}: {:?} stage, {} ({:?}): {}",
-            self.origin, self.stage, self.field, self.request, self.kind
+            "\n  set by {} ({})\n  install it, or change the command; check with `cpf doctor`",
+            self.origin, self.field
         )?;
-        for entry in &self.trace.skipped_path_entries {
-            write!(f, "; PATH {:?}: {:?}", entry.entry, entry.reason)?;
-        }
-        for entry in &self.trace.skipped_pathext_entries {
-            write!(f, "; PATHEXT {:?}: {:?}", entry.entry, entry.reason)?;
-        }
-        for candidate in &self.trace.skipped_candidates {
-            write!(f, "; {}: {}", candidate.path.display(), candidate.reason)?;
-        }
         Ok(())
     }
 }
@@ -527,6 +535,7 @@ fn select(
                     .map(|entry| (entry.clone(), entry))
                     .collect(),
             };
+            trace.path_entries = entries.len();
             entries
                 .into_iter()
                 .filter_map(|(entry, directory)| {

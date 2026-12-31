@@ -502,10 +502,14 @@ pub(crate) fn run(
         } else {
             None
         };
-        crate::stderrln!(
-            "{}",
-            crate::submit::primary_file_line(path, primary, &submission.files)
-        );
+        if published {
+            crate::stderrln!(
+                "{}",
+                crate::submit::primary_file_line(path, primary, &submission.files)
+            );
+        } else {
+            crate::stderrln!("rejected file: {}", path.display());
+        }
         if published {
             for line in crate::submit::other_file_lines(
                 path,
@@ -520,13 +524,9 @@ pub(crate) fn run(
         crate::stderrln!("submit: {url}");
     }
     if submission.id.is_none() {
-        crate::stderrln!("submit-prep: {}", report.data().result.verdict.wire_token());
-    }
-    if let Publication::NotPublished { reason, message } = &submission.publication {
-        crate::stderrln!(
-            "cpf: error: publication {reason}: {}",
-            message.as_deref().unwrap_or(reason)
-        );
+        for line in failure_lines(&report, submit) {
+            crate::stderrln!("{line}");
+        }
     }
     for line in crate::job_command::final_warnings(&report) {
         crate::stderrln!("{line}");
@@ -630,4 +630,160 @@ fn copy_output(
         .commit(written)
         .map_err(|e| Error::Internal(e.to_string()))?;
     result.map_err(|e| Error::Infrastructure(e.to_string()))
+}
+
+fn failure_lines(report: &crate::jobs::engine::FinalizedReport, plan: &SubmitPlan) -> Vec<String> {
+    use crate::job_command::{captured_lines, escape_output, execution_output};
+    use crate::jobs::engine::{ExecutionRecord, Stage};
+    use crate::report::{DisplayContext, LabelSubject, TestVerdict, label, render_label};
+    let data = report.data();
+    let submission = data.details.submission.as_ref().expect("submission");
+    let sentence = |why: String| format!("submit-prep: not published: {why}");
+    if let Publication::NotPublished { reason, message } = &submission.publication {
+        let why = message.clone().unwrap_or_else(|| reason.replace('_', " "));
+        return vec![sentence(format!(
+            "the prepared file could not be saved: {}.",
+            escape_output(&why)
+        ))];
+    }
+    if data.result.verdict == JobVerdict::BuildFailed {
+        let why =
+            if data.build.as_ref().is_some_and(|build| {
+                matches!(build.result, crate::report::BuildResult::Failed { .. })
+            }) {
+                "the prepared file does not compile."
+            } else {
+                "a judge needed to check the prepared file does not compile."
+            };
+        let mut lines = vec![sentence(why.into())];
+        lines.extend(crate::job_command::build_summary(report));
+        return lines;
+    }
+    if data.result.verdict == JobVerdict::NoTests {
+        return vec![
+            sentence("there are no tests to check the prepared file.".into()),
+            "  add one with `cpf test add --input <file> --answer <file>`, or pass --no-test."
+                .into(),
+        ];
+    }
+    for stage in [Stage::SubmitProbe, Stage::Submit] {
+        if let Some(execution) = data.executions.iter().find(|e| {
+            e.plan.stage == stage
+                && e.result
+                    .class
+                    .as_ref()
+                    .is_some_and(|c| *c != RunClass::ExitedZero)
+        }) {
+            let tool = if stage == Stage::SubmitProbe {
+                "submission tool version probe"
+            } else {
+                "submission tool"
+            };
+            let cause = match execution.result.class.as_ref().expect("class") {
+                RunClass::NonzeroExit { code } => format!("exited with code {code}"),
+                _ => render_label(&label(
+                    LabelSubject::Run(&execution.result),
+                    &DisplayContext::default().with_execution(execution.evidence.as_deref()),
+                )),
+            };
+            let mut lines = vec![sentence(format!("the {tool} {cause}."))];
+            if stage == Stage::SubmitProbe {
+                lines.extend(probe_expectation(plan));
+                if let Some(ExecutionRecord::Started(root)) = execution.evidence.as_deref() {
+                    let printed = root.stdout.as_ref().map(captured_lines).unwrap_or_default();
+                    lines.push(format!(
+                        "  printed: {}",
+                        printed.first().map_or("(no output)", String::as_str)
+                    ));
+                }
+            }
+            lines.extend(
+                execution_output(execution)
+                    .into_iter()
+                    .map(|l| format!("  {l}")),
+            );
+            return lines;
+        }
+    }
+    if matches!(submission.tool_version, Some(ToolVersion::Mismatch(_))) {
+        let mut lines = vec![sentence(
+            "the submission tool version does not match the configured expectation.".into(),
+        )];
+        lines.extend(probe_expectation(plan));
+        if let Some(ExecutionRecord::Started(root)) = data
+            .executions
+            .iter()
+            .find(|e| e.plan.stage == Stage::SubmitProbe)
+            .and_then(|e| e.evidence.as_deref())
+        {
+            let printed = root.stdout.as_ref().map(captured_lines).unwrap_or_default();
+            lines.push(format!(
+                "  printed: {}",
+                printed.first().map_or("(no output)", String::as_str)
+            ));
+        }
+        return lines;
+    }
+    let check = data.details.target.as_ref().and_then(|t| t.check.as_ref());
+    if let Some(test) = data.tests.iter().find(|t| match t.verdict.as_ref() {
+        None | Some(TestVerdict::Passed | TestVerdict::NotRun { .. }) => false,
+        Some(TestVerdict::Scored) => match check.map(|c| c.scoring) {
+            Some(crate::report::Scoring::Points { scale, .. }) => {
+                t.score.is_none_or(|score| score < scale)
+            }
+            _ => true,
+        },
+        _ => true,
+    }) {
+        let display = if let (Some(target), Some(check)) = (&data.target, check) {
+            crate::jobs::engine::test_display(
+                test,
+                &data.executions,
+                &target.compare.value,
+                target,
+                check,
+                data.details.target.as_ref().and_then(|t| t.io.as_ref()),
+            )
+        } else {
+            label(
+                LabelSubject::Test {
+                    verdict: test.verdict.as_ref().expect("verdict"),
+                    class: test.class.as_ref(),
+                    check: test.check.as_ref(),
+                },
+                &DisplayContext::default(),
+            )
+        };
+        let verdict = render_label(&display);
+        return vec![sentence(format!(
+            "the prepared file failed test {} ({}).",
+            test.frozen.id,
+            escape_output(&verdict)
+        ))];
+    }
+    let why = match &submission.preparation {
+        Preparation::ArtifactInvalid { reason, path } => format!(
+            "the submission tool produced an invalid file: {}{}.",
+            reason.replace('_', " "),
+            path.as_ref()
+                .map_or(String::new(), |p| format!(" ({})", p.display()))
+        ),
+        _ => match data.result.verdict {
+            JobVerdict::Cancelled => "preparation was interrupted.".into(),
+            JobVerdict::Infrastructure => {
+                "preparation could not complete because of an execution or storage error.".into()
+            }
+            _ => "preparation or verification did not complete successfully.".into(),
+        },
+    };
+    vec![sentence(why)]
+}
+
+fn probe_expectation(plan: &SubmitPlan) -> Vec<String> {
+    plan.version.as_ref().map_or_else(Vec::new, |probe| {
+        vec![format!(
+            "  expected: {:?} (set by {})",
+            probe.expect.value, probe.expect.origin
+        )]
+    })
 }

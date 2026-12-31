@@ -188,6 +188,16 @@ pub(crate) fn run(
             from_stress, group, ..
         } => {
             let (input, answer) = captures.as_ref().expect("pre-lock captures");
+            if let Some(failure) = &from_stress {
+                if let Some(id) = store
+                    .promoted_stress_test(&guard, failure, input, answer.as_ref())
+                    .map_err(Error::Workspace)?
+                {
+                    println!("{id}");
+                    crate::stderrln!("already added as test {id}; nothing added");
+                    return Ok(());
+                }
+            }
             let config_error = std::cell::Cell::new(false);
             let outcome = store
                 .add_validated(
@@ -200,6 +210,7 @@ pub(crate) fn run(
                         Origin::Custom
                     },
                     group.as_deref(),
+                    from_stress.as_deref(),
                     |entry| {
                         let Some(name) = entry.group.as_deref() else {
                             return Ok(());

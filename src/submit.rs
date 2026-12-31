@@ -109,6 +109,26 @@ fn preflight(
     if args.path {
         use std::io::Write;
         let path = inspect::current_path(&selected)?;
+        // Path lookup remains usable even when configuration can no longer be loaded.
+        let loaded = config::load_config(&crate::workspace_files::request(
+            &root,
+            &cwd,
+            &selected.dir,
+            config_path.clone(),
+        ));
+        let target = loaded.target().ok();
+        let status = inspect::status(
+            &root,
+            &selected.dir,
+            &selected.identity.to_string(),
+            target.as_ref(),
+            &mut Vec::new(),
+        );
+        if status.state == "stale" {
+            crate::stderrln!(
+                "cpf: warning: sources changed since this version was prepared; run cpf submit-prep"
+            );
+        }
         let mut output = std::io::stdout().lock();
         #[cfg(unix)]
         {

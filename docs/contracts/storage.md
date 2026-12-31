@@ -912,7 +912,15 @@ a non-regular file → refused, exit 8, the captures removed. Then steps
 1–4 above with `stress-<n>` in place of `custom-<n>` (the same smallest-`n`
 and collision rules, over the keys of `stress-<n>`, `tests/stress-<n>.in`
 and `.ans`) and the entry `origin = "stress"`. The failure directory is
-only read.
+only read. Under the lock, first check the catalog for `stress_failure`
+provenance matching this failure (original and `-s` share the original id).
+If that entry still exists, print its id and `already added as test <id>;
+nothing added`, exit 0, and publish nothing. New promotions store that
+`stress_failure` value in the same catalog edit as the entry; deleting the
+entry permits a later promotion. Existing files still participate in name
+allocation. A legacy `origin = "stress"` entry without `stress_failure`
+is reused when its current input and answer bytes exactly match the verified
+captures (with the same answer presence); no legacy entry is rewritten.
 
 **`cpf test register <input> [--answer <file> | --no-answer] [--id <id>]`.**
 Registers existing files without copying or changing them. `<input>` and
@@ -2391,8 +2399,10 @@ One grammar, parsed by one function, shared by `cpf ls`, `cpf status` and
   `absent` (dates) never matches a filter on that field and is still
   reported (§5.9.9).
 - Filter values are checked by grammar only, before discovery, config or
-  the lock; a violation → 2. No vocabulary check: a status outside the
-  current vocabulary is a legitimate stored value.
+  the lock; a violation → 2. A status outside the current vocabulary remains
+  a legitimate stored value. `ls --status` checks the built-in plus configured
+  vocabulary, as `mark` does: an unknown value → 7, listing valid values.
+  `status` and `search` may still filter historical stored values.
 - `--contest <c>` naming a contest that does not exist, or whose
   `contest.toml` is not `valid` → 8, naming it.
 - **Candidates.** `cpf ls` and `cpf search`: every entry of `problems/`.
@@ -2699,6 +2709,9 @@ restore `--as`/`--into` key semantics. No crash row copies or deletes user data.
     inputs/<test-id>.in|.ans       frozen copies (§7)
     inputs/src/...                 captured solution-target sources (§7)
     inputs/capture.json            capture manifest (report contract §4.2)
+    build/cwd/                     private build working directory
+    run/cwd/                       provisional cwd for a build-free target
+    role/cwd/                      provisional cwd for a non-stress build-free role
     builds/<build-id>/             fresh output directory per build (build planning)
     <run-id>/  spec.json record.json cleanup.log  out/stdout out/stderr  cwd/
     <run-id>/out/output            extracted output file of a file-based I/O run (execution contract §5.6), outside cwd/
@@ -3387,6 +3400,7 @@ is published for that job. Missing-file WA may publish a fact normally.
 | `inputs/transcript/{meta.json,events.jsonl,s_to_i.bin,i_to_s.bin}` | verified playback source files; exact reservations before copy |
 | `<run-id>/transcript/…` | format-2 playback trace, E §9b; never a new session source |
 | `shrink/<n>.<role>/` | one size-guided attempt's ordinary run layout; n starts at 0, stress §8.1 |
+| `shrink/<n>.json` | retained size-guided attempt summary, stress §8.1 |
 | `builds/<build-id>/` | job-local verified artefact even on cache hit; independent build id |
 
 Two-pass pass workspaces are separate `<run-id>/cwd/` directories. Only
@@ -3436,6 +3450,7 @@ answer = "tests/custom-1.ans"   # omitted: the test has no reference answer
 origin = "custom"               # "sample" | "custom" | "stress" | "imported"
 enabled = true
 # group = "1"
+# stress_failure = "f-0123456789abcdef0123456789abcdef-0-0" # promotion provenance
 # check = { checker = "geometry" }   # or { compare = { kind = "tokens" } }
 ```
 
@@ -4441,7 +4456,7 @@ contest fetch completes its membership.
   naming each state. `cpf status` never lists `notes.md` as untracked.
   `--json`: document vectors for `created`, `existing`, `absent`.
 - `SG-62` **Filters (fixture workspace F):** twelve valid problems covering status
-  absent, `new`, `in-progress`, `solved`, `skipped`, `wa` (not in the
+  absent, `new`, `in-progress`, `solved`, `skipped`, `wa` (configured in the
   vocabulary) and `5` (invalid); tags `dp`, `DP`, `graphs`, none and the
   invalid `"dp"`; sites `local` and `atcoder`; dates in all three
   accepted forms, one invalid, some absent; two contests sharing a member,

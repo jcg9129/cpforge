@@ -15,9 +15,9 @@ pub(crate) fn run(args: ListArgs, config: Option<PathBuf>) -> Result<ExitCode, E
         return crate::search::archived_list(args, config);
     }
     if !args.json {
-        return deliver(args);
+        return deliver(args, config);
     }
-    match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| deliver(args))) {
+    match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| deliver(args, config))) {
         Ok(result) => result,
         Err(payload) => {
             let _ = transport::Delivery::stdout().escaped_panic("ls");
@@ -26,12 +26,12 @@ pub(crate) fn run(args: ListArgs, config: Option<PathBuf>) -> Result<ExitCode, E
     }
 }
 
-fn deliver(args: ListArgs) -> Result<ExitCode, Error> {
+fn deliver(args: ListArgs, config: Option<PathBuf>) -> Result<ExitCode, Error> {
     let mut delivery = transport::Delivery::stdout();
     if args.json {
         delivery.preflight()?;
     }
-    let result = inspect(&args);
+    let result = inspect(&args, config);
     match result {
         Ok((bytes, output)) => {
             if args.json {
@@ -70,11 +70,19 @@ fn deliver(args: ListArgs) -> Result<ExitCode, Error> {
     }
 }
 
-fn inspect(args: &ListArgs) -> Result<(Vec<u8>, String), Error> {
+fn inspect(args: &ListArgs, config: Option<PathBuf>) -> Result<(Vec<u8>, String), Error> {
     let mut filters = args.filters.clone();
     filters.prepare()?;
     let zone = crate::organisation_dates::zone(&filters);
     let root = crate::workspace_commands::root()?;
+    for status in &filters.status {
+        crate::organisation::vocabulary(
+            &root,
+            std::env::current_dir().map_err(|e| Error::Workspace(e.to_string()))?,
+            config.clone(),
+            status,
+        )?;
+    }
     let (problems, mut problem_invalid) = read::problems(&root)?;
     let (mut contests, mut contest_invalid) = read::contests(&root)?;
     read::validate_contests(&filters, &contests, &contest_invalid)?;

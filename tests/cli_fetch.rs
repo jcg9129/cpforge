@@ -3069,3 +3069,14 @@ fn algotester_statement_fetch_uses_cache_status_fsck_and_both_layouts() {
         }
     }
 }
+
+#[test]
+fn offline_miss_is_one_sentence_with_a_next_step() {
+    let f = Fixture::new();
+    let output = f.run(&["fetch", URL, "--offline"], 12);
+    let text = String::from_utf8_lossy(&output.stderr);
+    let sentence =
+        "this page is not in the cache and --offline is set; run again without --offline.";
+    assert_eq!(text.matches(sentence).count(), 1, "{text}");
+    assert!(!text.contains("offline_miss"), "{text}");
+}

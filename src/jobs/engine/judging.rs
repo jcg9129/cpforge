@@ -440,7 +440,7 @@ pub(super) fn finish_test(
     }
 }
 
-pub(super) fn display(
+pub(crate) fn display(
     test: &TestReport,
     executions: &[ExecutionReport],
     comparator: &Comparator,

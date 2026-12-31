@@ -308,7 +308,8 @@ fn plan(
     let guard = lock.acquire("archive plan")?;
     crate::workspace_commands::recovery_warnings(&guard);
     let root = guard.root().to_path_buf();
-    let selected = selection::resolve(&root, &cwd, args.target.as_deref().filter(|t| *t != "."))?;
+    let selected =
+        selection::resolve_argument(&root, &cwd, args.target.as_deref().filter(|t| *t != "."))?;
     let identity = selected.identity.to_string();
     if identity.len() > 256 {
         return Err(Error::Workspace("identity_too_long".into()));

@@ -249,7 +249,27 @@ pub struct PlanErrors {
 impl fmt::Display for PlanErrors {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         for error in &self.errors {
-            writeln!(f, "{error:?}")?;
+            match error {
+                PlanError::Resolve(error) => writeln!(f, "{error}")?,
+                PlanError::Prepare(error) => writeln!(f, "{error}")?,
+                PlanError::Lower(error) => writeln!(f, "{error}")?,
+                PlanError::OutputsRequired => writeln!(f, "build output directory is required")?,
+                PlanError::UnexpectedOutputs => {
+                    writeln!(f, "build-free target has an output directory")?
+                }
+                PlanError::BuildCwdInsideOutputs => {
+                    writeln!(f, "build working directory is inside its outputs")?
+                }
+                PlanError::InvalidSourceBinding(path) => {
+                    writeln!(f, "invalid source binding: {}", path.display())?
+                }
+                PlanError::SourceCount { expected, supplied } => {
+                    writeln!(f, "expected {expected} source bindings, got {supplied}")?
+                }
+                PlanError::InvalidArtifactName(name) => {
+                    writeln!(f, "invalid artifact name: {name:?}")?
+                }
+            }
         }
         Ok(())
     }

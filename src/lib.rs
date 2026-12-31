@@ -154,7 +154,8 @@ pub fn run(mut cli: Cli) -> Result<exit::ExitCode, Error> {
         }
         Some(Command::Edit { reference, path }) => {
             return edit::run(
-                reference.as_deref().or(cli.problem.as_deref()),
+                reference.as_deref(),
+                cli.problem.as_deref(),
                 path,
                 cli.config,
             );

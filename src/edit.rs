@@ -9,13 +9,18 @@ use crate::exit::ExitCode;
 use crate::{config_commands, editor, selection, workspace};
 
 pub(crate) fn run(
+    reference: Option<&str>,
     problem: Option<&str>,
     path_only: bool,
     config_path: Option<PathBuf>,
 ) -> Result<ExitCode, Error> {
     let cwd = std::env::current_dir().map_err(|error| Error::Workspace(error.to_string()))?;
     let root = workspace::find_root(&cwd)?;
-    let selected = selection::resolve(&root, &cwd, problem)?;
+    let selected = if reference.is_some() {
+        selection::resolve_argument(&root, &cwd, reference)?
+    } else {
+        selection::resolve(&root, &cwd, problem)?
+    };
     let request = selected.config_request(ConfigRequest {
         environment: config::Environment {
             home: std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" })

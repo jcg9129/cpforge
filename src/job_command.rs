@@ -155,10 +155,55 @@ impl JobCommand for NamedCommand {
         if report.data().result.verdict == JobVerdict::BuildFailed {
             return build_summary(report);
         }
-        vec![crate::report::render_label(&label(
+        let mut lines = Vec::new();
+        let mut output_lines = 0;
+        let commands = report
+            .data()
+            .executions
+            .iter()
+            .filter(|e| e.plan.stage == crate::jobs::engine::Stage::Command);
+        // Keep the first later failure visible when a large repeat plan is summarized.
+        let last = commands
+            .clone()
+            .skip(19)
+            .find(|e| {
+                e.result
+                    .class
+                    .as_ref()
+                    .is_some_and(|c| *c != RunClass::ExitedZero)
+            })
+            .or_else(|| commands.clone().nth(19));
+        for execution in commands.clone().take(19).chain(last) {
+            for line in execution_output(execution) {
+                if output_lines < 40 {
+                    lines.push(line);
+                }
+                output_lines += 1;
+            }
+            if let Some(ExecutionRecord::Started(root)) = execution.evidence.as_deref() {
+                let termination = match root.status {
+                    crate::supervisor::Termination::Exited { code } => {
+                        format!("command exited with code {code}")
+                    }
+                    crate::supervisor::Termination::Signalled { signal, .. } => {
+                        format!("command killed by signal {signal}")
+                    }
+                    crate::supervisor::Termination::Unknown => "command status unknown".into(),
+                };
+                lines.push(termination);
+            }
+        }
+        if output_lines > 40 {
+            lines.push("[further command output truncated]".into());
+        }
+        if commands.count() > 20 {
+            lines.push("[further command executions omitted; see the job report]".into());
+        }
+        lines.push(crate::report::render_label(&label(
             LabelSubject::Job(report.data().result.verdict),
             &DisplayContext::default(),
-        ))]
+        )));
+        lines
     }
 }
 
@@ -230,6 +275,13 @@ impl JobCommand for RunCommand {
     }
     fn summary(&self, report: &FinalizedReport) -> Vec<String> {
         let data = report.data();
+        if data.result.verdict == JobVerdict::BuildFailed {
+            let mut lines = build_summary(report);
+            if let Some(line) = lines.last_mut() {
+                line.push_str("; the program was not run");
+            }
+            return lines;
+        }
         let raw = data
             .executions
             .iter()
@@ -2288,7 +2340,7 @@ pub(crate) fn cache_summary(report: &FinalizedReport) -> Vec<String> {
     lines
 }
 
-fn build_summary(report: &FinalizedReport) -> Vec<String> {
+pub(crate) fn build_summary(report: &FinalizedReport) -> Vec<String> {
     let data = report.data();
     let context = DisplayContext {
         cleanup_unverified: data
@@ -2315,6 +2367,14 @@ fn build_summary(report: &FinalizedReport) -> Vec<String> {
     } else {
         LabelSubject::Job(data.result.verdict)
     };
+    if data.result.verdict == JobVerdict::BuildFailed
+        && data
+            .build
+            .as_ref()
+            .is_none_or(|build| build.result == BuildResult::Succeeded)
+    {
+        return role_build_failures(report);
+    }
     let display = label(subject, &context);
     let mut parts = vec![
         display
@@ -2359,24 +2419,12 @@ fn build_summary(report: &FinalizedReport) -> Vec<String> {
             .and_then(|index| data.executions.get(index as usize))
         {
             if let Some(ExecutionRecord::Started(root)) = execution.evidence.as_deref() {
-                if let Some(capture) = &root.stderr {
-                    // A bounded read from our own capture, never a compiler pipe.
-                    let bytes = if let Some(path) = &capture.sink {
-                        let mut bytes = Vec::new();
-                        if let Ok(file) = std::fs::File::open(path) {
-                            let _ = file.take(2048).read_to_end(&mut bytes);
-                        }
-                        bytes
-                    } else {
-                        capture.retained.iter().copied().take(2048).collect()
-                    };
-                    if data.result.verdict == JobVerdict::BuildFailed {
-                        lines.extend(
-                            String::from_utf8_lossy(&bytes)
-                                .lines()
-                                .take(3)
-                                .map(str::to_owned),
-                        );
+                if data.result.verdict == JobVerdict::BuildFailed {
+                    for capture in [root.stdout.as_ref(), root.stderr.as_ref()]
+                        .into_iter()
+                        .flatten()
+                    {
+                        lines.extend(captured_lines(capture));
                     }
                 }
             }
@@ -2386,6 +2434,7 @@ fn build_summary(report: &FinalizedReport) -> Vec<String> {
         parts.push("(interrupted after completion)".into());
     }
     lines.push(parts.join(" | "));
+    lines.extend(role_build_failures(report));
     lines
 }
 
@@ -2559,6 +2608,81 @@ pub(crate) fn switch_hooks(
     }
     crate::storage::crash::barrier("job.after_delivery");
     signals.map_or(status, |signals| signals.finish(status))
+}
+
+/// Read only a bounded head of CPF's retained stream, and escape terminal controls.
+pub(crate) fn captured_lines(capture: &crate::supervisor::StreamCapture) -> Vec<String> {
+    let mut bytes = Vec::new();
+    if let Some(path) = &capture.sink {
+        if let Ok(file) = std::fs::File::open(path) {
+            let _ = file.take(4097).read_to_end(&mut bytes);
+        }
+    } else {
+        bytes.extend(capture.retained.iter().copied().take(4097));
+    }
+    let truncated = bytes.len() > 4096;
+    bytes.truncate(4096);
+    let text = String::from_utf8_lossy(&bytes);
+    let mut lines: Vec<_> = text.lines().take(20).map(escape_output).collect();
+    if truncated || text.lines().count() > 20 || capture.stored > bytes.len() as u64 {
+        lines.push("[output truncated]".into());
+    }
+    lines
+}
+
+pub(crate) fn escape_output(text: &str) -> String {
+    let mut output = String::new();
+    for ch in text.chars() {
+        if ch.is_control() {
+            output.extend(ch.escape_default());
+        } else {
+            output.push(ch);
+        }
+    }
+    output
+}
+
+pub(crate) fn execution_output(execution: &crate::jobs::engine::ExecutionReport) -> Vec<String> {
+    let Some(ExecutionRecord::Started(root)) = execution.evidence.as_deref() else {
+        return Vec::new();
+    };
+    [root.stdout.as_ref(), root.stderr.as_ref()]
+        .into_iter()
+        .flatten()
+        .flat_map(captured_lines)
+        .collect()
+}
+
+fn role_build_failures(report: &FinalizedReport) -> Vec<String> {
+    let data = report.data();
+    let mut lines = Vec::new();
+    for role in &data.details.roles {
+        let Some(build) = role
+            .build
+            .as_ref()
+            .filter(|b| matches!(b.result, crate::report::RoleBuildResult::Failed { .. }))
+        else {
+            continue;
+        };
+        if let Some(execution) = build
+            .execution
+            .and_then(|i| data.executions.get(i as usize))
+        {
+            lines.extend(execution_output(execution));
+        }
+        let sources = role
+            .capture
+            .sources
+            .iter()
+            .map(|s| escape_output(&String::from_utf8_lossy(&s.head)))
+            .collect::<Vec<_>>()
+            .join(", ");
+        lines.push(format!(
+            "could not build the {} ({sources})",
+            role.role.wire_token()
+        ));
+    }
+    lines
 }
 
 #[cfg(test)]

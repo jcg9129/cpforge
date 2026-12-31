@@ -544,7 +544,7 @@ fn fixture(dir: &Directory, request: ProgramRequest, platform: Platform) -> Prep
 }
 
 #[test]
-fn errors_name_the_request_all_skips_and_c1_origin() {
+fn errors_keep_the_trace_and_display_compact_search_and_origin() {
     let dir = Directory::new();
     for (platform, path, candidate) in [
         (Platform::Linux, "/bin:/absent", "/bin/tool"),
@@ -570,11 +570,24 @@ fn errors_name_the_request_all_skips_and_c1_origin() {
             OsStr::new(candidate)
         );
         let display = errors.to_string();
-        assert!(display.contains("tool"));
-        assert!(display.contains(candidate));
-        assert!(display.contains("directory"));
-        assert!(display.contains("absent"));
-        assert!(display.contains("not found"));
+        assert!(
+            display.contains("program \"tool\" not found on PATH (2 entries)"),
+            "{display}"
+        );
+        assert!(display.contains(&format!("set by {origin}")), "{display}");
+        assert!(
+            display.contains("commands.c.argv[0]") && display.contains("cpf doctor"),
+            "{display}"
+        );
+        assert!(
+            !display.contains(candidate) && !display.contains("absent"),
+            "{display}"
+        );
+        assert_eq!(failure.trace.path_entries, 2);
+        assert!(matches!(
+            failure.trace.skipped_candidates[0].reason,
+            CandidateReason::Directory
+        ));
         assert_eq!(failure.trace.skipped_candidates.len(), 2);
     }
 }

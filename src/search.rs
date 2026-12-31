@@ -125,6 +125,16 @@ fn deliver(
             let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                 prepared?;
                 let root = crate::workspace_commands::root()?;
+                if contest_mode.is_some() {
+                    for status in &args.filters.status {
+                        crate::organisation::vocabulary(
+                            &root,
+                            std::env::current_dir().map_err(|e| Error::Workspace(e.to_string()))?,
+                            config.clone(),
+                            status,
+                        )?;
+                    }
+                }
                 reader::inspect(&root, &args, config, contest_mode, &stopping, &published)
             }));
             let _ = tx.send(result);

@@ -203,6 +203,42 @@ mod execution {
     }
 
     #[test]
+    fn bounded_command_summary_keeps_a_later_failure_visible() {
+        let w = Workspace::new(
+            "repeat=21\nkeep_going=true\nargv=['sh','-c','if [ \"$1\" = 21 ]; then echo later-error >&2; exit 9; fi','sh','{iteration}']",
+        );
+        let output = w.run(&["cmd", "x"]);
+        status(&output, 1);
+        let text = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            text.contains("later-error") && text.contains("command exited with code 9"),
+            "{text}"
+        );
+        assert!(
+            text.contains("further command executions omitted"),
+            "{text}"
+        );
+    }
+
+    #[test]
+    fn human_command_output_includes_both_streams_and_exit_code() {
+        for (code, status_code) in [(0, 0), (2, 1)] {
+            let w = Workspace::new(&format!(
+                "argv = ['sh', '-c', 'echo hi; echo err >&2; exit {code}']"
+            ));
+            let output = w.run(&["cmd", "x"]);
+            status(&output, status_code);
+            let text = String::from_utf8_lossy(&output.stderr);
+            assert!(text.lines().any(|l| l == "hi"), "{text}");
+            assert!(text.lines().any(|l| l == "err"), "{text}");
+            assert!(
+                text.contains(&format!("command exited with code {code}")),
+                "{text}"
+            );
+        }
+    }
+
+    #[test]
     fn plain_command_has_no_target_or_problem_and_runs_outside_a_problem_directory() {
         let w = Workspace::new("argv = ['sh', '-c', 'echo hi']");
         // No selection and no language; also ignore an unusable saved selection.

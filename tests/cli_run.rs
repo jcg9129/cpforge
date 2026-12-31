@@ -584,6 +584,11 @@ mod execution {
         status(&output, 3);
         assert!(output.stdout.is_empty());
         assert!(stderr(&output).contains("CE"));
+        assert!(stderr(&output).contains("error:"), "{output:?}");
+        assert!(
+            stderr(&output).contains("compiler exited with code 1; the program was not run"),
+            "{output:?}"
+        );
         assert!(!ran.exists());
         let (dir, report) = w.report();
         assert_eq!(report["result"]["verdict"], "build_failed");

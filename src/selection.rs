@@ -789,6 +789,23 @@ pub fn resolve(
     cwd: &Path,
     problem_flag: Option<&str>,
 ) -> Result<Selected, SelectionError> {
+    resolve_reference(root, cwd, problem_flag, "--problem flag")
+}
+
+pub(crate) fn resolve_argument(
+    root: &Path,
+    cwd: &Path,
+    reference: Option<&str>,
+) -> Result<Selected, SelectionError> {
+    resolve_reference(root, cwd, reference, "argument")
+}
+
+fn resolve_reference(
+    root: &Path,
+    cwd: &Path,
+    problem_flag: Option<&str>,
+    description: &str,
+) -> Result<Selected, SelectionError> {
     let _layout = layout::Scope::enter();
     crate::storage::crash::barrier("selection.resolve");
     let root = canonical(root)?;
@@ -798,7 +815,7 @@ pub fn resolve(
     {
         (
             lookup(&root, reference).map_err(|error| {
-                error.context(Source::Flag, format!("--problem flag {reference:?}"))
+                error.context(Source::Flag, format!("{description} {reference:?}"))
             })?,
             Source::Flag,
         )

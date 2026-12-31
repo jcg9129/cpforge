@@ -559,7 +559,8 @@ fn inventory(
     for entry in entries {
         let entry = entry.map_err(|e| Error::Workspace(e.to_string()))?;
         let path = relative.join(entry.file_name());
-        if path == Path::new("notes.md")
+        if path == Path::new("stress/failures")
+            || path == Path::new("notes.md")
             || (relative.as_os_str().is_empty() && crate::submit::link::managed(&entry.path()))
         {
             continue;

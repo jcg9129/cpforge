@@ -6,6 +6,11 @@ library. Keep the original source in the workspace; `cpf submit-prep` writes and
 tests a separate artifact, then keeps a version of it under `.cpforge/submit/`.
 Stage mode requires Linux or macOS.
 
+If preparation fails, `submit-prep: not published:` explains why, including the
+failed test and verdict or captured compiler/tool diagnostics. A retained
+unpublished file is labelled `rejected file:`. Fix the reported issue and
+prepare again; the previous current version is kept.
+
 This guide uses a tiny local header and a stand-in inliner, so the examples need
 neither distill nor a real library. Configure your real inliner the same way,
 using its own arguments and, when available, a `version` probe. The stand-in
@@ -67,6 +72,8 @@ cpf submit-prep --path --problem sum
 This prints the absolute primary path, or the version's `files/` directory
 when it has no primary. It builds and runs nothing and takes no lock.
 Without a usable current submission it asks you to run `cpf submit-prep`.
+If sources changed, stderr warns you to prepare again; stdout still names the
+current version, including after a failed newer preparation.
 
 To keep a convenient link beside the sources, add this to user or workspace
 configuration:

@@ -2066,3 +2066,62 @@ mod interactive;
 
 #[path = "cli_stress/shrink.rs"]
 mod shrink;
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[test]
+fn stress_build_failures_name_role_source_and_diagnostics_without_success() {
+    for (source, expected) in [
+        ("main.py", "solution"),
+        ("gen.py", "generator"),
+        ("brute.py", "brute"),
+    ] {
+        let f = Fixture::new();
+        f.program("gen.py", "print(1)\n");
+        f.program("brute.py", "print(1)\n");
+        f.problem("", "", "");
+        f.write("cpforge.toml", &format!("schema=1\n[languages.python]\nartifacts={{file='main'}}\n[languages.python.build]\nargv=['sh','-c','case \"$1\" in *{source}) echo \"{source}: compiler diagnostic\" >&2; exit 1;; *) cp \"$1\" \"$2\";; esac','sh','{{source}}','{{artifact}}']\n[languages.python.run]\nargv=['python3','{{artifact}}']\n"));
+        let output = f.run(&["stress", "--seed", "1", "--iterations", "2"], 3);
+        let text = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            text.contains(&format!("could not build the {expected}")),
+            "{text}"
+        );
+        assert!(
+            text.contains(source) && text.contains("compiler diagnostic"),
+            "{text}"
+        );
+        assert!(text.contains("no iterations ran."), "{text}");
+        assert!(!text.contains("OK | artifacts:"), "{text}");
+    }
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[test]
+fn missing_helper_uses_the_shared_program_lookup_message() {
+    let f = Fixture::new();
+    f.problem("", "", "");
+    let problem = fs::read_to_string(f.path("problems/A/problem.toml"))
+        .unwrap()
+        .replace(
+            "sources = ['gen.py'], language = 'python'",
+            "sources = ['gen.py'], language = 'generator'",
+        );
+    f.write("problems/A/problem.toml", &problem);
+    f.write(
+        "cpforge.toml",
+        "schema=1\n[languages.generator]\nsources=['gen.py']\nbuild=false\n[languages.generator.run]\nargv=['cpf-no-such-helper-w8b','{source}']\n",
+    );
+    let output = f.run(&["stress", "--seed", "1", "--iterations", "1"], 7);
+    let text = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        text.contains("program \"cpf-no-such-helper-w8b\" not found on PATH ("),
+        "{text}"
+    );
+    assert!(
+        text.contains("cpforge.toml:6:")
+            && text.contains("languages.generator.run.argv[0]")
+            && text.contains("cpf doctor"),
+        "{text}"
+    );
+    assert!(!text.contains("ResolveError"), "{text}");
+}

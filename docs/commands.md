@@ -508,7 +508,7 @@ cpf test disable <id>
 `add` copies a custom input and optional answer; either may be `-` for
 stdin, but not both. Omitted answer means no reference answer. `--input`
 is required except with `--from-stress`, which conflicts with both input
-and answer and promotes saved failure evidence. On success `add` prints the new
+and answer and promotes saved failure evidence. On success `add` prints the new (or already promoted)
 test id on stdout. `--group` assigns a declared
 scoring group; it is available on `add`, including promotion, only.
 
@@ -605,7 +605,13 @@ cpf [--problem <ref>] cmd <name> [--profile <p>] [--json | --events[=output]] [-
 
 `cpf cmd <name>` runs `[commands.<name>]` from the user or workspace
 configuration as a managed job, on Linux and macOS. On Windows it exits with
-status 10 before creating a job.
+status 10 before creating a job. After completion, stderr shows a bounded,
+escaped preview of both captured streams and `command exited with code N`.
+Each stream preview keeps at most 20 lines / 4 KiB; summaries show at most 20
+executions and 40 output lines in total, with an omission notice. A later
+failed execution is kept in the preview. Complete
+retained output stays in the job directory. JSON and events keep their usual
+stdout framing.
 
 ```toml
 [commands.hello]
@@ -2714,7 +2720,9 @@ within the same bounds; `--no-archives` searches the workspace only.
 Results say whether they are `active` or a `snapshot`. A root that is
 missing or not an archive root is reported, never skipped silently; a
 configuration error only makes `archive.roots` unavailable (reported):
-these commands never exit 7. There is no timeout for a slow network root:
+archive configuration errors do not exit 7. An unknown `ls --status` value
+is refused with the valid values, as for `cpf mark` (exit 7).
+There is no timeout for a slow network root:
 Ctrl-C prints what was found so far (see "Interrupting jobs"). Archive
 reads take no lock and write nothing. Listings use the frozen summary,
 ordered by root and then layout path and snapshot id. Incomplete contest
@@ -2801,7 +2809,7 @@ name, or appear when a member matches.
 | Flag | Keeps problems |
 |---|---|
 | `-q, --query <query>` | matching the shared query above |
-| `--status <s>` | with that workflow status (repeat for any of several) |
+| `--status <s>` | with that workflow status (repeat for any of several); `ls` rejects values outside the built-ins plus `status.values`, listing the valid choices |
 | `--tag <t>` | with that tag (repeat: all of them) |
 | `--site <s>` | from that site (`local`, `atcoder`, `cses`, `codeforces`, `kattis`, `yukicoder`, `dmoj`, `timus`, `poj`, `hackerrank`, `hackerearth`, `algotester`, `ecnu`, `infoarena`, `dotcpp`, `koistudy`, `aceptaelreto`, `jutge`, `laptrinhonline`, `mcpt`, `husc`, `librarychecker`, `projecteuler`, `qoj`, `ucup`, `uoj`, `usaco`, `aoj`, `loj`, `luogu`, `quera`, `szkopul`, `boj`, `spoj`, `eolymp`, `ojuz`, `tioj`, `ntucpc`, `nthu`, `nzoi`, `toph`, `matcom`, `codechef`, `zerojudge`, `informatics`; repeat for any) |
 | `--contest <c>` | listed in that contest (repeat for any) |
@@ -3168,6 +3176,10 @@ failure is used. `cpf test add --from-stress <id>` registers a saved
 failure's input, and its answer when the brute answer was validated, as
 a test `stress-<n>` (§2.4). Interactive failures preserve transcripts and
 extracted `tout` files; promotion registers their input without an answer.
+Promoting the same failure again prints its existing test id and
+`already added as test <id>; nothing added`, with exit 0. The original and
+shrunk ids share this history. Removing that test from the catalog permits a
+new promotion; saved failures remain unchanged.
 
 `--seed`, `--iterations`, `--time` or `--keep-going` with `--replay` or
 `--replay-binaries`, both replay options together, `--iterations 0` and an
@@ -3316,6 +3328,10 @@ cpf [--problem <ref>] submit-prep [--source-copy] [--no-test] [--profile <p>]
 version's `files/` directory when it has no primary, on one line. It accepts
 only `--problem`, takes no lock and builds or runs nothing. Without a usable
 current version it exits 8: `no submission yet; run cpf submit-prep`.
+If sources changed since preparation, it still prints that current path on
+stdout and warns on stderr: `cpf: warning: sources changed since this version
+was prepared; run cpf submit-prep`. A failed newer preparation does not replace
+the current version.
 
 Set `submit.link = true` in user or workspace configuration to maintain a
 relative link in the problem directory: `submit.cpp` for a C++ primary,
@@ -3333,7 +3349,12 @@ removes them and restore restores the sources without the links.
 `cpf submit-prep` prepares what you submit to the judge and keeps it as an
 immutable version under `.cpforge/submit/<p>/`, with a `current`
 reference to the latest one (submission contract §8). It never submits
-anything.
+anything. A failed stage preparation prints `submit-prep: not published:` with
+the failing test and verdict, compiler diagnostics, tool exit and captured
+stderr, or version expectation and printed line, as applicable. No tests gives
+an add-test / `--no-test` hint. Any retained unpublished output is labelled
+`rejected file:`, never `path:`. Captured diagnostics are escaped and bounded
+to 20 lines / 4 KiB per stream.
 
 Human output prints `path: <absolute path>` for the primary file, then
 `also: <absolute path>` for each other published artifact in manifest order.

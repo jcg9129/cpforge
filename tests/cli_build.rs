@@ -316,6 +316,29 @@ mod execution {
     }
 
     #[test]
+    fn missing_compiler_names_program_origin_search_and_next_step() {
+        for command in ["build", "run", "test"] {
+            let w = Workspace::new(Some("cpp"));
+            w.write("cpforge.toml", "schema = 1\n[languages.cpp.build]\nargv = ['cpf-no-such-compiler-w8b', '{sources}', '-o', '{artifact}']\n");
+            let output = w.run(&[command]);
+            status(&output, 7);
+            let text = String::from_utf8_lossy(&output.stderr);
+            assert!(
+                text.contains("program \"cpf-no-such-compiler-w8b\" not found on PATH ("),
+                "{text}"
+            );
+            assert!(text.contains("entries)"), "{text}");
+            assert!(text.contains("cpforge.toml:3:"), "{text}");
+            assert!(text.contains("languages.cpp.build.argv[0]"), "{text}");
+            assert!(text.contains("check with `cpf doctor`"), "{text}");
+            assert!(
+                !text.contains("ResolveError") && !text.contains("SkippedCandidate"),
+                "{text}"
+            );
+        }
+    }
+
+    #[test]
     fn config_and_plan_errors_refuse_before_admission() {
         for (language, extra) in [
             (None, ""),

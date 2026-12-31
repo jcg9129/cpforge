@@ -158,11 +158,30 @@ impl JobCommand for StressSearch {
     }
     fn summary(&self, report: &FinalizedReport) -> Vec<String> {
         let data = report.data();
-        let mut lines = if data.result.verdict == JobVerdict::BuildFailed {
-            build_summary(report)
-        } else {
-            Vec::new()
-        };
+        if data.result.verdict == JobVerdict::BuildFailed {
+            let mut lines = build_summary(report);
+            if data
+                .build
+                .as_ref()
+                .is_some_and(|b| matches!(b.result, BuildResult::Failed { .. }))
+            {
+                let sources = data
+                    .target
+                    .as_ref()
+                    .map(|t| {
+                        t.sources
+                            .iter()
+                            .map(|s| s.value.components().join("/"))
+                            .collect::<Vec<_>>()
+                            .join(", ")
+                    })
+                    .unwrap_or_default();
+                lines.push(format!("could not build the solution ({sources})"));
+            }
+            lines.push("stress: build failed; no iterations ran.".into());
+            return lines;
+        }
+        let mut lines = Vec::new();
         // The verdict token: a test-job label would call a harness failure
         // an invalid answer.
         let judge = data

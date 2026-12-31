@@ -2343,3 +2343,66 @@ fn mixed_site_contest_and_bulk_status_resolve_each_member_independently() {
         }
     }
 }
+
+#[test]
+fn cpf_owned_job_and_saved_failure_paths_are_recognized() {
+    let w = Workspace::new();
+    let name = "20261120230104123-0000000000000001";
+    w.write(&[".cpforge", "runs", name, "job.toml"], "schema=99\n");
+    for path in [
+        "build/cwd",
+        "run/cwd",
+        "role/cwd",
+        "builds/b00000",
+        "inputs/roles/generator",
+        "inputs/replay",
+        "inputs/bin/brute",
+        "iterations/0.generator/cwd",
+        "shrink/1.candidate/cwd",
+        "failures/f-staged",
+    ] {
+        fs::create_dir_all(w.path(&[".cpforge", "runs", name]).join(path)).unwrap();
+    }
+    w.write(
+        &[".cpforge", "runs", name, "shrink", "1.json"],
+        "{\"schema\":1}",
+    );
+    w.write(&[".cpforge", "runs", name, "surprise"], "keep");
+    let output = w.ok(&["fsck"]);
+    let text = String::from_utf8_lossy(&output.stdout);
+    let unexpected: Vec<_> = text.lines().filter(|l| l.contains("unexpected")).collect();
+    assert_eq!(unexpected.len(), 1, "{text}");
+    assert!(unexpected[0].contains("surprise"), "{text}");
+    w.write(
+        &["problems", "A", "stress", "failures", "f-example", "input"],
+        "cpf saved",
+    );
+    w.write(&["problems", "A", "stress", "my-notes.txt"], "user notes");
+    let output = w.ok(&["status"]);
+    let text = String::from_utf8_lossy(&output.stdout);
+    assert!(!text.contains("untracked: stress/failures/"), "{text}");
+    assert!(text.contains("untracked: stress/my-notes.txt"), "{text}");
+}
+
+#[test]
+fn ls_rejects_unknown_status_and_lists_configured_values() {
+    let w = Workspace::new();
+    w.write(&["cpforge.toml"], "schema=1\n[status]\nvalues=['review']\n");
+    let output = w.run(&["ls", "--status", "typo"]);
+    assert_eq!(output.status.code(), Some(7), "{output:?}");
+    let text = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        text.contains("unknown status \"typo\"; vocabulary:"),
+        "{text}"
+    );
+    for status in ["new", "in-progress", "solved", "skipped", "review"] {
+        assert!(text.contains(status), "{text}");
+    }
+    w.ok(&["ls", "--status", "review"]);
+    let output = w.run(&["ls", "--archived", "--status", "typo"]);
+    assert_eq!(output.status.code(), Some(7), "{output:?}");
+    assert!(
+        String::from_utf8_lossy(&output.stderr).contains("unknown status \"typo\""),
+        "{output:?}"
+    );
+}

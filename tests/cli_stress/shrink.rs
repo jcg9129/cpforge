@@ -247,15 +247,13 @@ fn batch_shrink_publishes_child_and_all_consumers_prefer_it() {
         assert_eq!(replay["stress"]["replay"]["requested"], original_id);
         assert_eq!(replay["stress"]["replay"]["resolved"], original_id);
     }
-    f.run(&["test", "add", "--from-stress", original_id], 0);
-    assert_eq!(
-        fs::read(f.path("problems/A/tests/stress-2.in")).unwrap(),
-        b"100\n"
+    let output = f.run(&["test", "add", "--from-stress", original_id], 0);
+    assert_eq!(output.stdout, b"stress-1\n");
+    assert!(
+        String::from_utf8_lossy(&output.stderr)
+            .contains("already added as test stress-1; nothing added")
     );
-    assert_eq!(
-        fs::read(f.path("problems/A/tests/stress-2.ans")).unwrap(),
-        b"100\n"
-    );
+    assert!(!f.path("problems/A/tests/stress-2.in").exists());
     assert_eq!(
         fs::read(original.join("failure.toml")).unwrap(),
         original_manifest
@@ -563,5 +561,23 @@ fn interrupted_child_publication_exposes_only_committed_complete_failures() {
             expected
         );
         assert_eq!(fs::read(original.join("failure.toml")).unwrap(), before);
+    }
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[test]
+fn failure_stop_uses_zero_based_iteration_with_and_without_shrink() {
+    for shrink in [false, true] {
+        let f = Fixture::new();
+        configure(&f, "size={min=1,max=100}");
+        f.program("main.py", "print('wrong')\n");
+        let mut args = vec!["stress", "--seed", "5", "--iterations", "2"];
+        if shrink {
+            args.extend(["--shrink", "--shrink-attempts", "1"]);
+        }
+        let output = f.run(&args, 1);
+        let text = String::from_utf8_lossy(&output.stderr);
+        assert!(text.contains("stress stop: failure at 0"), "{text}");
+        assert!(text.contains("first iteration 0 seed 5"), "{text}");
     }
 }

@@ -32,7 +32,7 @@ needs `default_language` or the problem's `[config] language`.
 | `WA` after a successful build | Inspect expected and received output in `cpf ui`. Add the failing input as a test. |
 | Build fails or a compiler is missing | Read compiler stderr. Install the toolchain named in the effective language. |
 | An explicit memory or CPU limit refuses | Read `doctor`. Choose a mechanism your OS supports. |
-| `offline_miss` | Fetch online later, or use [saved HTML](fetching.md#sites-that-block-automated-requests). |
+| Page not in cache with `--offline` (`offline_miss` in JSON) | Fetch online later, or use [saved HTML](fetching.md#sites-that-block-automated-requests). |
 | `challenge` or `auth_required` | Open the problem in your browser and use [saved HTML](fetching.md). |
 | `unrecognized` or `parser_failure` | Check the URL, saved page and supported adapter. Site markup may have changed. |
 | POJ proxy fails | Plain HTTP uses the first non-empty `http_proxy`, `HTTP_PROXY`, `ALL_PROXY`, `all_proxy`. HTTPS uses `HTTPS_PROXY`, `https_proxy`, `ALL_PROXY`, `all_proxy`. Remove credentials from all proxy values. `NO_PROXY` takes precedence over `no_proxy`; system proxies are not discovered. POJ uses no TLS for its canonical request. |

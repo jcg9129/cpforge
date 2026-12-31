@@ -171,7 +171,7 @@ pub(crate) enum Operation<'a> {
     Mark(&'a str),
 }
 
-fn vocabulary(
+pub(crate) fn vocabulary(
     root: &Path,
     cwd: PathBuf,
     config_path: Option<PathBuf>,
