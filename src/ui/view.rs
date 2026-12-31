@@ -615,7 +615,7 @@ fn workspace(state: &State, frame: &mut Frame<'_>, area: Rect, theme: Theme) {
                             .is_none_or(|members| members.contains(&p.id))
                     })
                     .filter(|p| {
-                        if name == "Local" {
+                        if name == super::state::UNGROUPED {
                             p.contests.is_empty()
                         } else {
                             p.contests.contains(name)

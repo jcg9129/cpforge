@@ -12,6 +12,11 @@ use super::events::{Event, Reader};
 use super::runner::{Foreground, Request, RunnerEvent};
 
 pub use crate::config::key_context::Screen;
+
+/// Sidebar group for problems in no workspace contest. Contest names are
+/// lowercase without spaces, so it cannot collide with a contest.
+pub(crate) const UNGROUPED: &str = "No contest";
+
 #[derive(Clone, Debug)]
 pub enum WorkspaceRow {
     Contest(String),
@@ -190,7 +195,7 @@ impl State {
             }
             let score = query.score(&p.query_item(), &zone);
             let names = if p.contests.is_empty() {
-                vec!["Local".into()]
+                vec![UNGROUPED.into()]
             } else {
                 p.contests.clone()
             };
@@ -201,6 +206,11 @@ impl State {
             }
         }
         let mut groups = contests.into_iter().collect::<Vec<_>>();
+        // Problems in no workspace contest follow the contests.
+        if let Some(at) = groups.iter().position(|(name, _)| name == UNGROUPED) {
+            let ungrouped = groups.remove(at);
+            groups.push(ungrouped);
+        }
         if query.has_words {
             for (_, members) in &mut groups {
                 members.sort_by_key(|(_, score)| std::cmp::Reverse(*score));
@@ -1648,6 +1658,35 @@ mod tests {
         assert!(effects.iter().any(|effect| matches!(
             effect, Effect::LoadReport { problem: id, job: Some(_) } if id == &problem
         )));
+    }
+
+    #[test]
+    fn problems_in_no_contest_follow_the_contests_under_their_own_heading() {
+        let mut state = workspace();
+        state.problems.push(doc::Problem {
+            id: "codeforces:1-a".into(),
+            name: "1-a".into(),
+            site: "codeforces".into(),
+            contests: vec!["round".into()],
+            ..doc::Problem::default()
+        });
+        state.problems.push(doc::Problem {
+            id: "codeforces:2-a".into(),
+            name: "2-a".into(),
+            site: "codeforces".into(),
+            ..doc::Problem::default()
+        });
+        let headings: Vec<_> = state
+            .rows()
+            .into_iter()
+            .filter_map(|row| match row {
+                WorkspaceRow::Contest(name) => Some(name),
+                WorkspaceRow::Problem(_) => None,
+            })
+            .collect();
+        assert_eq!(headings.last().map(String::as_str), Some(UNGROUPED));
+        assert!(headings.iter().any(|name| name == "round"));
+        assert!(!headings.iter().any(|name| name == "Local"));
     }
 
     #[test]

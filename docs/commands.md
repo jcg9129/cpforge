@@ -914,7 +914,8 @@ to resize it between 25% and 75%; the width lasts for this UI session. Below
 100 columns panes stack, and Workspace offers Problems and Preview tabs.
 Mouse capture is restored on exit, panic and editor/console suspension.
 
-The Workspace screen groups problems by contest, shows the last verdict,
+The Workspace screen groups problems by workspace contest, listing problems
+that belong to none last under **No contest**, shows the last verdict,
 workflow status and tags, and marks source/test changes since the last completed
 run with `*`. Its preview shows available limits, test count, the latest report
 and the first lines of notes. The Problem screen shows the latest completed test
