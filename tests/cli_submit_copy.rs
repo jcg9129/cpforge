@@ -99,6 +99,11 @@ fn snapshot(root: &Path) -> BTreeMap<PathBuf, Vec<u8>> {
     fn walk(base: &Path, at: &Path, result: &mut BTreeMap<PathBuf, Vec<u8>>) {
         for entry in fs::read_dir(at).unwrap() {
             let entry = entry.unwrap();
+            // The workspace lock file is byte-range locked while a test holds the
+            // lock, and Windows refuses to read it; its contents carry no state.
+            if entry.path() == base.join("lock") {
+                continue;
+            }
             if entry.file_type().unwrap().is_dir() {
                 walk(base, &entry.path(), result);
             } else {
@@ -1117,4 +1122,89 @@ fn site_layout_submission_and_status_keep_the_remote_key() {
     assert_eq!(out.status.code(), Some(0), "{out:?}");
     let value: Value = serde_json::from_slice(&out.stdout).unwrap();
     assert_eq!(value["problems"][0]["submit"]["state"], "current");
+}
+
+#[test]
+fn current_submission_path_is_read_only_and_handles_no_primary() {
+    let f = Fixture::new("sources=['main.cpp']\n");
+    let out = f.run(&["submit-prep", "--path"], 8);
+    assert!(
+        String::from_utf8_lossy(&out.stderr).contains("no submission yet; run cpf submit-prep")
+    );
+    for multiple in [false, true] {
+        if multiple {
+            f.problem("sources=['main.cpp']\nsupport_files=['header.h']\n");
+            f.write("problems/p/header.h", "header\n");
+        }
+        let doc = f.prepare();
+        // Invalid config proves path lookup does not build or plan anything.
+        f.write("cpforge.toml", "schema=1\ninvalid_key=true\n");
+        let guard = f.0.lock();
+        let held = guard.acquire("path test").unwrap();
+        let before = snapshot(&f.path(".cpforge"));
+        let out = f.run(&["submit-prep", "--path"], 0);
+        let mut expected = f.version(id(&doc)).join("files");
+        if !multiple {
+            expected.push("main.cpp");
+        }
+        assert_eq!(out.stdout, format!("{}\n", expected.display()).as_bytes());
+        drop(held);
+        assert_eq!(snapshot(&f.path(".cpforge")), before);
+        f.write("cpforge.toml", "schema=1\ndefault_language='cpp'\n");
+    }
+    for contents in [
+        "schema=2\n",
+        "schema=1\nversion='v-20261124T153012345Z-1a2b3c4d'\n",
+    ] {
+        f.write(".cpforge/submit/p/current", contents);
+        let out = f.run(&["submit-prep", "--path"], 8);
+        assert!(
+            String::from_utf8_lossy(&out.stderr).contains("no submission yet; run cpf submit-prep")
+        );
+    }
+}
+
+#[test]
+fn submission_path_conflicts_with_preparation_flags() {
+    let f = Fixture::new("sources=['main.cpp']\n");
+    for flag in [
+        "--source-copy",
+        "--no-test",
+        "--debug",
+        "--copy",
+        "--no-copy",
+        "--json",
+        "--events",
+        "--cache",
+        "--no-cache",
+    ] {
+        f.run(&["submit-prep", "--path", flag], 2);
+    }
+    for flag in ["--profile", "--judge"] {
+        f.run(&["submit-prep", "--path", flag, "name"], 2);
+    }
+    assert!(!f.path(".cpforge/lock").exists());
+}
+
+#[cfg(unix)]
+#[path = "cli_submit_copy/link.rs"]
+mod link;
+
+#[cfg(windows)]
+#[test]
+fn submission_link_setting_prints_a_note_on_windows() {
+    let f = Fixture::new("sources=['main.cpp']\n");
+    f.write(
+        "cpforge.toml",
+        "schema=1\ndefault_language='cpp'\n[submit]\nlink=true\n",
+    );
+    let out = f.run(&["submit-prep", "--json"], 0);
+    let doc: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(doc["submission"]["publication"]["current"], true);
+    assert_eq!(doc["warnings"][0]["kind"], "submit_link");
+    assert!(
+        String::from_utf8_lossy(&out.stderr)
+            .contains("cpf: note: submission link: links are not supported on Windows")
+    );
+    assert!(!f.path("problems/p/submit.cpp").exists());
 }

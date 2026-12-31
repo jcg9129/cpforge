@@ -218,7 +218,9 @@ pub enum SelectionError {
         path: PathBuf,
         reason: String,
     },
-    NoSelection,
+    NoSelection {
+        empty: bool,
+    },
     Storage(StorageError),
     Context {
         source: Source,
@@ -291,10 +293,8 @@ impl fmt::Display for SelectionError {
             Self::State { path, reason } => {
                 write!(f, "{} is {reason}", path.display())
             }
-            Self::NoSelection => write!(
-                f,
-                "NoSelection: no problem selected; use cpf switch <ref> or --problem <ref>"
-            ),
+            Self::NoSelection { empty: true } => f.write_str("no problems in this workspace yet; fetch one with cpf fetch <url> --switch or cpf listen --switch"),
+            Self::NoSelection { empty: false } => f.write_str("no problem selected; use cpf switch <ref>, --problem <ref>, or fetch with --switch"),
             Self::Storage(error) => write!(f, "{error}"),
             Self::Context {
                 description, cause, ..
@@ -793,30 +793,36 @@ pub fn resolve(
     crate::storage::crash::barrier("selection.resolve");
     let root = canonical(root)?;
     Layout::read(&root)?;
-    let (problem, source) =
-        if let Some(reference) = problem_flag.filter(|reference| *reference != ".") {
-            (
-                lookup(&root, reference).map_err(|error| {
-                    error.context(Source::Flag, format!("--problem flag {reference:?}"))
-                })?,
-                Source::Flag,
-            )
+    let (problem, source) = if let Some(reference) =
+        problem_flag.filter(|reference| *reference != ".")
+    {
+        (
+            lookup(&root, reference).map_err(|error| {
+                error.context(Source::Flag, format!("--problem flag {reference:?}"))
+            })?,
+            Source::Flag,
+        )
+    } else {
+        let physical_cwd =
+            canonical(cwd).map_err(|error| error.context(Source::Cwd, "this directory".into()))?;
+        if let Some(name) = cwd_name(&root, &physical_cwd, Layout::read(&root)?) {
+            (lookup_cwd(&root, &name)?, Source::Cwd)
         } else {
-            let physical_cwd = canonical(cwd)
-                .map_err(|error| error.context(Source::Cwd, "this directory".into()))?;
-            if let Some(name) = cwd_name(&root, &physical_cwd, Layout::read(&root)?) {
-                (lookup_cwd(&root, &name)?, Source::Cwd)
-            } else {
-                let state = saved_state(&root)?;
-                let identity = state.current_problem.ok_or(SelectionError::NoSelection)?;
-                (
-                    lookup(&root, &identity.to_string()).map_err(|error| {
-                        error.context(Source::Saved, format!("saved identity {identity}"))
-                    })?,
-                    Source::Saved,
-                )
-            }
-        };
+            let state = saved_state(&root)?;
+            let identity = state
+                .current_problem
+                .ok_or_else(|| SelectionError::NoSelection {
+                    empty: crate::organisation_read::problems(&root)
+                        .is_ok_and(|(valid, invalid)| valid.is_empty() && invalid.is_empty()),
+                })?;
+            (
+                lookup(&root, &identity.to_string()).map_err(|error| {
+                    error.context(Source::Saved, format!("saved identity {identity}"))
+                })?,
+                Source::Saved,
+            )
+        }
+    };
     Ok(Selected {
         root,
         dir: problem.dir,

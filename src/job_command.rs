@@ -1368,11 +1368,11 @@ fn plan_invocation(
         match selection::resolve(root, cwd, problem) {
             // A command whose fields require a problem, run without one, is
             // missing context: a plan error (C §5.2, §8.1; report §5.1 row 7).
-            Err(selection::SelectionError::NoSelection) if named.is_some() => {
+            Err(error @ selection::SelectionError::NoSelection { .. }) if named.is_some() => {
                 return Err(Error::Config(format!(
                     "command {:?} requires a selected problem: {}",
                     command.named().map_or("", |(name, _)| name),
-                    selection::SelectionError::NoSelection
+                    error
                 )));
             }
             result => Some(result?),
@@ -2164,6 +2164,20 @@ pub(crate) fn final_warnings(report: &FinalizedReport) -> Vec<String> {
         .chain(data.warnings.iter().filter(late).map(render))
         .take(24)
         .collect();
+    if let Some(internal) = &data.result.internal {
+        let locus = match &internal.locus {
+            crate::report::InternalLocus::Phase { phase } => format!("phase {phase}"),
+            crate::report::InternalLocus::Execution { index } => format!("execution {index}"),
+            crate::report::InternalLocus::Test { test } => format!("test {test}"),
+            locus => locus.wire_token().into(),
+        };
+        lines.push(format!(
+            "cpf: internal error: {} ({}, {locus}); report: {}",
+            data.details.internal_message,
+            internal.invariant.wire_token(),
+            data.job.dir.join("report.json").display(),
+        ));
+    }
     let overflow = (data.warnings.len() + data.details.warnings.len()).saturating_sub(24);
     let dropped = data
         .details

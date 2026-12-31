@@ -27,11 +27,16 @@ pub(crate) fn run(apply: bool, config_path: Option<PathBuf>) -> Result<ExitCode,
         contests: Vec::new(),
         orphan_facts: Vec::new(),
     };
-    inspection.inspect(config_path)?;
+    inspection.inspect(config_path.clone())?;
     let result = if apply { inspection.apply() } else { Ok(()) };
     inspection
         .output
         .push_str(&crate::active_link::fsck(&guard, apply && result.is_ok()));
+    inspection.output.push_str(&crate::submit::link::fsck(
+        &guard,
+        apply && result.is_ok(),
+        config_path,
+    ));
     let mut output = std::mem::take(&mut inspection.output);
     drop(inspection);
     drop(guard);

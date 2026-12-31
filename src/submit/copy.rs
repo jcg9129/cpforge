@@ -40,7 +40,7 @@ impl Outcome {
     }
 }
 
-pub(crate) fn run(selected: &Selected, target: &TargetPlan) -> Result<Outcome, Error> {
+pub(crate) fn run(selected: &Selected, target: &TargetPlan, link: bool) -> Result<Outcome, Error> {
     let lock = WorkspaceLock::new(&selected.root)?;
     let guard = lock.acquire("submit-prep")?;
     let name = selected.identity.name().as_str();
@@ -146,8 +146,12 @@ pub(crate) fn run(selected: &Selected, target: &TargetPlan) -> Result<Outcome, E
     storage::sync_submission_tree(&guard, &staging)?;
     storage::crash::point("submit.staged");
     guard.create_dir_all(&parent)?;
-    publish_staged(&guard, &staging, &parent, manifest, warnings, None)
-        .map_err(|failure| failure.error)
+    let mut outcome = publish_staged(&guard, &staging, &parent, manifest, warnings, None)
+        .map_err(|failure| failure.error)?;
+    if link {
+        super::link::update(&guard, &selected.dir, &mut outcome);
+    }
+    Ok(outcome)
 }
 
 #[derive(Debug)]

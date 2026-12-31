@@ -110,7 +110,7 @@ pub(crate) fn encode_submit(
                                 nsum(&native_bytes(p.as_os_str()), 128)
                             }),
                         ));
-                    } else {
+                    } else if warning.kind != "submit_link" {
                         members.push(("artefact", s("record")));
                         members.push(("detail", s(warning.detail)));
                     }

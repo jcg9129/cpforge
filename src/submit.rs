@@ -2,6 +2,7 @@
 pub(crate) mod clipboard;
 pub(crate) mod copy;
 pub(crate) mod inspect;
+pub(crate) mod link;
 pub(crate) mod records;
 pub(crate) mod stage;
 pub(crate) use records::valid_id;
@@ -105,6 +106,25 @@ fn preflight(
     let cwd = std::env::current_dir().map_err(|e| Error::Workspace(e.to_string()))?;
     let root = crate::workspace::find_root(&cwd)?;
     let selected = selection::resolve(&root, &cwd, problem)?;
+    if args.path {
+        use std::io::Write;
+        let path = inspect::current_path(&selected)?;
+        let mut output = std::io::stdout().lock();
+        #[cfg(unix)]
+        {
+            use std::os::unix::ffi::OsStrExt;
+            output
+                .write_all(path.as_os_str().as_bytes())
+                .and_then(|()| output.write_all(b"\n"))
+                .map_err(|error| {
+                    Error::Workspace(format!("cannot write submission path: {error}"))
+                })?;
+        }
+        #[cfg(not(unix))]
+        writeln!(output, "{}", path.display())
+            .map_err(|error| Error::Workspace(format!("cannot write submission path: {error}")))?;
+        return Ok(ExitCode::Success);
+    }
     // A source-copy profile is a usage error once the mode is known. Do not
     // validate an artifact-test profile until it has a stage-mode consumer.
     let mut request = selected.config_request(ConfigRequest {
@@ -243,7 +263,11 @@ fn preflight(
     if args.json {
         delivery.preflight()?;
     }
-    let mut outcome = copy::run(&selected, &target)?;
+    let mut outcome = copy::run(
+        &selected,
+        &target,
+        loaded.submit_settings().map_err(config_error)?.link.value,
+    )?;
     let clipboard = requested.then(|| clipboard::run(&mut outcome, &selected.root));
     let url = submit_url(
         &selected.identity.to_string(),
@@ -269,7 +293,12 @@ fn preflight(
         crate::stderrln!("submit: {url}");
     }
     for warning in &outcome.warnings {
-        crate::stderrln!("cpf: warning: {}", warning.message);
+        let level = if cfg!(windows) && warning.kind == "submit_link" {
+            "note"
+        } else {
+            "warning"
+        };
+        crate::stderrln!("cpf: {level}: {}", warning.message);
     }
     if !outcome.current {
         return Err(Error::Partial(

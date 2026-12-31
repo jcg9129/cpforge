@@ -10,6 +10,47 @@ use super::records::{read_current, read_manifest, relative, valid_id};
 use crate::config::TargetPlan;
 use crate::storage::{self, Record, WorkspaceGuard};
 
+/// Resolve the current version without configuration, admission or a lock.
+pub(crate) fn current_path(
+    selected: &crate::selection::Selected,
+) -> Result<PathBuf, crate::error::Error> {
+    let read = || -> Result<PathBuf, String> {
+        let parent = selected
+            .root
+            .join(".cpforge/submit")
+            .join(selected.identity.name().as_str());
+        let current = storage::checked_path(&selected.root, &parent.join("current"), false)
+            .map_err(|error| error.to_string())?;
+        let id = crate::selection::record_result(read_current(&current))?;
+        let version = parent.join(&id);
+        storage::checked_path(&selected.root, &version.join("manifest.toml"), false)
+            .map_err(|error| error.to_string())?;
+        let manifest = crate::selection::record_result(read_manifest(&version))?;
+        if manifest.id != id || manifest.problem != selected.identity.to_string() {
+            return Err("current manifest identity mismatch".into());
+        }
+        let files = version.join("files");
+        let path = manifest
+            .primary
+            .as_deref()
+            .map_or_else(|| files.clone(), |primary| relative(&files, primary));
+        let path = storage::checked_path(&selected.root, &path, false)
+            .map_err(|error| error.to_string())?;
+        let metadata = fs::symlink_metadata(&path).map_err(|error| error.to_string())?;
+        if if manifest.primary.is_some() {
+            !metadata.is_file()
+        } else {
+            !metadata.is_dir()
+        } {
+            return Err("current submission has an invalid file type".into());
+        }
+        Ok(path)
+    };
+    read().map_err(|reason| {
+        crate::error::Error::Workspace(format!("no submission yet; run cpf submit-prep ({reason})"))
+    })
+}
+
 #[derive(Debug, Default)]
 pub(crate) struct Status {
     pub state: &'static str,
@@ -215,6 +256,20 @@ pub(crate) fn inspect(
         if clean.is_none() && identity.is_err() {
             note(&mut output, &parent, "orphan submission tree");
         }
+        // Only a problem that is confirmed absent has no links; any other lookup
+        // failure keeps every version, since a link may still reference one.
+        let linked = match crate::selection::lookup(guard.root(), key) {
+            Ok(problem) => super::link::referenced(&problem.dir, &parent),
+            Err(crate::selection::SelectionError::NotFound { .. }) => Ok(Vec::new()),
+            Err(error) => Err(io::Error::other(error.to_string())),
+        };
+        if let Err(error) = &linked {
+            note(
+                &mut output,
+                &parent,
+                &format!("submission links cannot be resolved: {error}; versions kept"),
+            );
+        }
         let current_path = parent.join("current");
         let current = match guard.check_path(&current_path) {
             Ok(_) => read_current(&current_path),
@@ -262,6 +317,13 @@ pub(crate) fn inspect(
             if let Some(apply) = clean {
                 if matches!(manifest, Record::TooNew { .. }) {
                     note(&mut output, &path, "needs a newer cpf; kept");
+                    continue;
+                }
+                if linked.as_ref().is_err()
+                    || linked
+                        .as_ref()
+                        .is_ok_and(|ids| ids.iter().any(|id| id == name))
+                {
                     continue;
                 }
                 if reference

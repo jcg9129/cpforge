@@ -968,7 +968,9 @@ and ignored, never acted on.
 
 Prints exactly these lines: `.cpforge/runs/`, `.cpforge/cache/`,
 `.cpforge/staging/`, `.cpforge/downloads/`, `.cpforge/submit/`, `.cpforge/archive/`,
-`.cpforge/quarantine/` (archive contract §9), then the comment `# optional: .cpforge/facts/`
+`.cpforge/quarantine/` (archive contract §9), `.cpforge/tabs.toml`,
+`problems/**/submit`, `problems/**/submit.*` (submission convenience links),
+then the comment `# optional: .cpforge/facts/`
 and the comment `# optional: .cpforge/fetch/` (settled:
 never an active line; fetch history is the provenance of downloaded test
 files, and ignoring it makes them user content in another checkout, which is
@@ -1047,6 +1049,17 @@ and `quarantine/`, and an `[problem] origin` that is not an identity
 recovery does for these trees (rule R); it never moves, trashes or deletes
 a retired or quarantined file.
 
+The optional submission links follow the same no-clobber/exchange installation
+rules as workspace-active links (§5.7.1; submission contract §9.5).
+Top-level `submit` and `submit.*` symlinks in a problem directory are
+cpf-managed: omitted from status untracked files, never captured as sources,
+omitted from archive payloads and unlinked on retirement. Restore brings
+back sources without these links. Regular entries remain user files.
+`fsck` reports configured missing/incorrect submission links and `--apply`
+repairs them against valid `current`. `clean` keeps versions referenced by
+managed submission links, including an older link left by failed replacement. Unresolvable managed
+links keep all versions of that problem and are reported.
+
 `fsck` also reports the submission tree and job
 directories with an external test directory record (submission contract
 §11.2, §7.4); `--apply` changes nothing under `.cpforge/submit/` and never
@@ -1087,6 +1100,12 @@ the next one:
 | saved identity names a missing or invalid problem | error naming the saved identity and the cause |
 | `state.toml` `unreadable`, `malformed` or `too_new` and the saved selection is needed | error |
 | outside a workspace | workspace-required error |
+
+`NoSelection` remains a workspace error (exit 8). Its human message has no
+internal name prefix: with no problems, "no problems in this workspace yet;
+fetch one with cpf fetch <url> --switch or cpf listen --switch"; otherwise,
+"no problem selected; use cpf switch <ref>, --problem <ref>, or fetch with
+--switch". Machine error kinds and classes are unchanged.
 
 **References** (`--problem`, `cpf switch`): `<name>` or `local:<name>`, where
 `<name>` is an Identifier (§2.1). A reference, the cwd problem's `<x>` and a

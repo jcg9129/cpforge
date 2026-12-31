@@ -3187,10 +3187,29 @@ Windows refuses stage mode with status 10 after configuration and early
 problem-kind checks.
 
 ```
+cpf [--problem <ref>] submit-prep --path
 cpf [--problem <ref>] submit-prep [--source-copy] [--no-test] [--profile <p>]
                                   [--judge <name>] [--copy | --no-copy]
                                   [--cache] [--no-cache] [--json | --events]
 ```
+
+`cpf submit-prep --path` prints the absolute current primary path, or the
+version's `files/` directory when it has no primary, on one line. It accepts
+only `--problem`, takes no lock and builds or runs nothing. Without a usable
+current version it exits 8: `no submission yet; run cpf submit-prep`.
+
+Set `submit.link = true` in user or workspace configuration to maintain a
+relative link in the problem directory: `submit.cpp` for a C++ primary,
+`submit.py` for Python, or `submit` to the version's `files/` directory when
+there is no primary. The default is false. Every publication that updates
+`current` updates this link too. A regular file or directory at its path is
+preserved with a warning; publication remains successful. Link failures are
+warnings; Windows prints a note that links are not supported.
+Status treats these links as cpf-managed. `cpf fsck` reports missing or
+incorrect links and `--apply` repairs them against `current`. `cpf clean`
+preserves the current version and any version still referenced by a managed
+submission link. Archive snapshots omit these convenience links; retirement
+removes them and restore restores the sources without the links.
 
 `cpf submit-prep` prepares what you submit to the judge and keeps it as an
 immutable version under `.cpforge/submit/<p>/`, with a `current`
@@ -3266,7 +3285,8 @@ Unix helpers have a two-second wall deadline. `--json` prints the `submit`
 document in source copy; stage mode uses the job report (report contract
 §6.1); `--events` is for stage mode only. `cpf status` says when the
 current submission is `stale` (sources changed since); `cpf clean`
-removes the versions that are not current.
+removes unreferenced versions, preserving any version targeted by a managed
+submission link.
 
 `cpf submit` is a visible alias of `cpf submit-prep`. `--judge <name>`
 overrides the submit stage's configured `judge` value (otherwise the
@@ -3610,9 +3630,10 @@ locking command performs (storage contract §5.8.3), `cpf clean` included.
 
 It also lists and removes the submission versions that are no longer
 current: in `.cpforge/submit/<problem>/`, every version that the
-problem's `current` reference does not name (all of them when there is no
-reference yet). When the reference cannot be read or names a missing
-version, nothing of that problem is removed (reported). Removing a job
+problem's `current` reference does not name and no managed submission link
+targets. When the reference cannot be read, names a missing version, or a
+managed submission link cannot be resolved, nothing of that problem is
+removed (reported). Removing a job
 directory of `cpf submit-prep` removes its captured sources and staged
 output. Before removing a stage job, cleanup removes its external
 artifact-test directory only when the job's valid record and the directory's
@@ -3622,7 +3643,8 @@ an unreadable or newer-schema external record keeps the job from pruning.
 ## Preserved files and exit status
 
 Cleanup also removes unreferenced submission versions as described above.
-The following are kept: the current submission of each problem, run facts, fetch records
+The following are kept: the current submission of each problem, versions
+targeted by managed submission links, run facts, fetch records
 (`.cpforge/fetch/`), archive transactions and the quarantine
 (`.cpforge/archive/`, `.cpforge/quarantine/`; see "Archiving"), saved stress
 failures, notes, the job counter, `state.toml`, `tabs.toml`, the lock, and all problem and
@@ -3656,6 +3678,8 @@ cpf gitignore [--write]
 .cpforge/archive/
 .cpforge/quarantine/
 .cpforge/tabs.toml
+problems/**/submit
+problems/**/submit.*
 # optional: .cpforge/facts/
 # optional: .cpforge/fetch/
 # optional: problems/*/stress/failures/

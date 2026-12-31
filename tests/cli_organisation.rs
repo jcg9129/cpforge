@@ -708,7 +708,8 @@ fn targets_include_saved_selection_contests_and_remote_references() {
     );
     fs::remove_file(w.path(".cpforge/state.toml")).unwrap();
     assert!(
-        String::from_utf8_lossy(&w.unchanged(&["tag", ".", "x"], 8).stderr).contains("NoSelection")
+        String::from_utf8_lossy(&w.unchanged(&["tag", ".", "x"], 8).stderr)
+            .contains("no problem selected")
     );
     let contest = "schema = 1\n\n[[problem]]\nid = 'local:p'\nlabel = 'A' # member\n";
     w.write("contests/c/contest.toml", contest);

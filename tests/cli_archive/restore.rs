@@ -1016,3 +1016,42 @@ fn restore_local_name_limits_apply_to_into_as_and_original_names() {
         "{out:?}"
     );
 }
+
+#[cfg(unix)]
+#[test]
+fn submission_link_is_managed_during_archive_retirement_and_restore() {
+    for layout in ["flat", "site"] {
+        let f = Fixture::with_layout("p", "local:p", layout);
+        f.write("cpforge.toml", "schema=1\n[submit]\nlink=true\n");
+        let out = f
+            .command(&["--problem", "p", "submit-prep"])
+            .output()
+            .unwrap();
+        assert_eq!(out.status.code(), Some(0), "{out:?}");
+        assert!(
+            fs::read_link(f.path("problems/p/submit.cpp"))
+                .unwrap()
+                .is_relative()
+        );
+        let mut archive = f.command(&["archive", "p", "--apply", "--cleanup", "delete", "--json"]);
+        archive.arg("--to").arg(&f.archive.0);
+        let (_, value) = output(archive, 0);
+        let path = value["problems"][0]["snapshot"]["path"]
+            .as_str()
+            .unwrap()
+            .split('/')
+            .fold(f.archive.0.clone(), |path, component| path.join(component));
+        assert!(!f.path("problems/p").exists());
+        assert!(!path.join("problem/submit.cpp").exists());
+        assert!(
+            !read_manifest(&path)["entries"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|entry| entry["tree"] == "problem" && entry["path"] == "submit.cpp")
+        );
+        output(command(&f, &path), 0);
+        assert!(f.path("problems/p/main.cpp").exists());
+        assert!(fs::symlink_metadata(f.path("problems/p/submit.cpp")).is_err());
+    }
+}

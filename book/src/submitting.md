@@ -57,6 +57,33 @@ passing because of the local `-I` flag. CLI `--profile <name>` overrides this
 setting. Keep judge build commands free of personal include paths, including
 in site overrides, and check inherited include environment variables too.
 
+## Find the current submission
+
+```sh
+cpf submit-prep --path
+cpf submit-prep --path --problem sum
+```
+
+This prints the absolute primary path, or the version's `files/` directory
+when it has no primary. It builds and runs nothing and takes no lock.
+Without a usable current submission it asks you to run `cpf submit-prep`.
+
+To keep a convenient link beside the sources, add this to user or workspace
+configuration:
+
+```toml
+[submit]
+link = true
+```
+
+Each publication updates `submit.cpp` (or `submit.py`, using the primary's
+extension) to point to the current primary by a relative symlink. Without a
+primary it creates `submit` pointing to the version's `files/` directory.
+Existing regular files and directories are preserved with a warning.
+Windows prints a note that links are not supported. Status recognizes the
+link as managed; `cpf fsck --apply` can repair it. Archives omit the link,
+so restored sources have no dangling submission link.
+
 ## Keep a second output
 
 An inliner can write the code-removal result to `{submit_file}` and keep

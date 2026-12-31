@@ -2109,6 +2109,7 @@ occurrence order, and count every omitted ordinary warning in
 | `testlib_header` | `role: token`, `detail: token` (`not_identified`, `not_pinned`, `declared`) | §4.4 `provenance`; no warning for a pinned candidate or `not_identified{reason: none}` |
 | `tool_unpinned` | none | submission contract §3.3: no version probe declared |
 | `clipboard` | `outcome` (the `Submission.clipboard` object) | submission contract §9.3 |
+| `submit_link` | none | submission contract §9.5: convenience-link failure; publication stays committed |
 | `submit_test_dir` | `detail: token` (`leftover`); the path is in `submission.external_dir` (within the 768-byte warning bound: 358 B) | submission contract §7.3 |
 | `io_scratch` | `run: rid`, `detail: token` (`staged_input_kept`, `output_kept`, `partial_copy_kept`, `not_measured`: measurement and clearing of the run's `cwd/` were skipped because the output-file worker was transferred or `cwd/` no longer names H) | E §5.6 I/O scratch |
 
@@ -3368,6 +3369,12 @@ at start: as §6.3.
 
 ## 8. Human output (decisions D5, O3)
 
+Job commands with `result.internal` print one stderr diagnostic naming the
+internal message, invariant, locus and job `report.json` path. This shared
+human diagnostic applies to test, build, run, cmd, stress and submit-prep:
+`cpf: internal error: <message> (<invariant>, <locus>); report: <path>`.
+
+
 `--color never` disables color and `always` enables it. The default `auto`
 is resolved once per process: stderr must be a terminal, `NO_COLOR` must be
 unset or empty, and `TERM` must not be `dumb`. Only stderr human output is
@@ -3420,11 +3427,11 @@ change report counters or queue admission.
   most one per-test line. The allowance holds ≤ 64 configuration
   diagnostics (further ones are replaced by one line counting them), ≤ 29
   warning lines (24 warnings, one `warnings_dropped` line, §4.10, and ≤ 4
-  report-persistence, durability or delivery lines), ≤ 16 summary lines and
+  report-persistence, durability or delivery lines), ≤ 16 summary lines, one internal-error diagnostic and
   ≤ 128 stress aggregate lines and ≤ 64 group lines before the total.
   Blocked-group lines use §2.13's bounded complete-name list with
   `… (+N more)`, including when all 63 direct requirements are non-full:
-  301 lines of ≤ 512 B = 154 112 B ≤ 163 840 B. The ceiling is a proven bound, not an admission test: by this
+  302 lines of ≤ 512 B = 154 624 B ≤ 163 840 B. The ceiling is a proven bound, not an admission test: by this
   composition it is never exceeded (debug builds assert it). Before the
   plan is final only the allowance applies. The ceiling bounds memory; it
   is not preallocated.
@@ -4787,7 +4794,8 @@ Top level (§4.1): `schema`, `document`, `platform`, `outcome` (`finished`,
   `transcript_kept`}, `testlib_header` {`role`, `detail`:
   `not_identified`, `not_pinned`, `declared`} (no warning for
   `not_identified{reason: none}`, §4.4), `tool_unpinned`,
-  `clipboard` {`outcome`}, `submit_test_dir` {`detail`: `leftover`},
+  `clipboard` {`outcome`}, `submit_link` (message only; failures never change
+  publication status), `submit_test_dir` {`detail`: `leftover`},
   `io_scratch` {`run`, `detail`: `staged_input_kept`, `output_kept`,
   `partial_copy_kept`, `not_measured`}; every warning ends with
   `message`.

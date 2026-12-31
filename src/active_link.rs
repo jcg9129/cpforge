@@ -147,7 +147,7 @@ fn point(
 /// no-clobber rename, and an existing link is exchanged atomically and the
 /// displaced entry verified before removal (swapped back if it is not a link).
 #[cfg(unix)]
-fn install(temporary: &Path, path: &Path) -> Result<(), String> {
+pub(crate) fn install(temporary: &Path, path: &Path) -> Result<(), String> {
     for _ in 0..3 {
         match fs::symlink_metadata(path) {
             Err(e) if e.kind() == io::ErrorKind::NotFound => {

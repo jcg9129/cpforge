@@ -50,6 +50,7 @@ on_existing = "error"
 retention_days = 30
 [submit]
 clipboard = false
+link = false
 [fetch]
 switch = false
 [contests]
@@ -221,7 +222,7 @@ impl Validator<'_> {
                 self.table(n, Context::Surface(S::ArchiveProfile), active, overlaid);
             }
             (S::Quarantine, "retention_days") => self.integer(n, 0, 36_500),
-            (S::Submit, "clipboard")
+            (S::Submit, "clipboard" | "link")
             | (S::Http, "offline")
             | (S::Fetch, "switch")
             | (S::SubmitStage, "test")

@@ -2519,7 +2519,9 @@ impl<'probe> Engine<'probe> {
             let mut snapshot = None;
             let mut cutoff = || *snapshot.get_or_insert_with(|| cancel.lock().intent.is_some());
             if caught(async {
-                submission.publish(result.primary_verdict, &mut cutoff, &ready, &cancel)
+                submission
+                    .publish(result.primary_verdict, &mut cutoff, &ready, &cancel)
+                    .await
             })
             .await
             .is_err()

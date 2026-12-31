@@ -75,6 +75,7 @@ pub enum WarningKind {
     ShrinkOriginalNotSaved,
     SubmitTestDir,
     ToolUnpinned,
+    SubmitLink,
     Clipboard(crate::submit::clipboard::Clipboard),
     JudgeScratch {
         run: String,

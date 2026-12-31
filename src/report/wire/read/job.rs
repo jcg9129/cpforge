@@ -1161,6 +1161,7 @@ const WARNING: Schema = Read(|v| {
             Read(|v| super::read_judge_warning(v).map(|_| ())),
         ),
         ("tool_unpinned", EMPTY),
+        ("submit_link", EMPTY),
         ("clipboard", Object(&[("outcome", CLIPBOARD)])),
         (
             "submit_test_dir",

@@ -792,6 +792,9 @@ pub enum StressCommand {
 
 #[derive(Debug, Args)]
 pub struct SubmitArgs {
+    /// Print the current submission path without preparing a new version
+    #[arg(long, conflicts_with_all = ["source_copy", "no_test", "profile", "debug", "judge", "copy", "no_copy", "json", "events", "no_cache", "cache"])]
+    pub path: bool,
     #[command(flatten)]
     pub cache: CacheArgs,
     /// Copy solution sources instead of running a submission stage

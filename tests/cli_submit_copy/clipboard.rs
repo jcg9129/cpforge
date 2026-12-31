@@ -569,3 +569,126 @@ fn intent_before_host_creation_skips_clipboard_and_preserves_the_version() {
 #[cfg(windows)]
 #[path = "clipboard_windows.rs"]
 mod windows;
+
+#[cfg(unix)]
+fn stage(f: &Fixture, clipboard: bool, tested: bool) {
+    f.write(
+        ".cpforge/job-seq",
+        "schema=1\nepoch='0123456789abcdef0123456789abcdef'\nnext='0'\n",
+    );
+    f.write("cpforge.toml", format!(
+        "schema=1\ndefault_language='cpp'\n[submit]\nclipboard={clipboard}\n[languages.cpp]\nbuild=false\n[languages.cpp.run]\nargv=['/bin/sh','-c','printf wrong']\n[languages.cpp.submit]\nargv=['/bin/sh','-c','/bin/cp \"$1\" \"$2\"','sh','{{solution_sources}}','{{submit_file}}']\ntest={tested}\n"
+    ));
+}
+
+#[cfg(unix)]
+#[test]
+fn stage_clipboard_uses_published_bytes_and_is_persisted() {
+    for configured in [false, true] {
+        let f = Fixture::new("sources=['main.cpp']\n");
+        let bytes = b"stage bytes, \xce\xb1\n\xff\0";
+        f.write("problems/p/main.cpp", bytes);
+        stage(&f, configured, false);
+        let mut cmd = helper(&f, "/bin/cat > received");
+        if configured {
+            // Request through configuration alone.
+            cmd = f.command();
+            cmd.args(["submit-prep", "--json"])
+                .env("PATH", f.path("bin"))
+                .env("WAYLAND_DISPLAY", "test");
+        }
+        let out = Running::start(&mut cmd).finish(Duration::from_secs(10));
+        let doc = document(&out, 0);
+        assert_eq!(doc["submission"]["clipboard"]["kind"], "copied");
+        assert!(doc["result"]["internal"].is_null());
+        let published = f.version(id(&doc)).join("files/main.cpp");
+        assert_eq!(fs::read(&published).unwrap(), bytes);
+        assert_eq!(
+            fs::read(f.path("received")).unwrap(),
+            fs::read(published).unwrap()
+        );
+        let report = f
+            .path(".cpforge/runs")
+            .join(doc["job"]["id"].as_str().unwrap())
+            .join("report.json");
+        let persisted: Value = serde_json::from_slice(&fs::read(report).unwrap()).unwrap();
+        assert_eq!(
+            persisted["submission"]["clipboard"],
+            doc["submission"]["clipboard"]
+        );
+        assert_eq!(
+            doc["submission"]["publication"],
+            serde_json::json!({"kind":"published","current":true})
+        );
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn stage_no_copy_and_helper_failure_leave_successful_publication() {
+    let f = Fixture::new("sources=['main.cpp']\n");
+    stage(&f, true, false);
+    let _ = helper(&f, "printf called > called; exit 1");
+    let mut cmd = f.command();
+    cmd.args(["submit-prep", "--no-copy", "--json"])
+        .env("PATH", f.path("bin"))
+        .env("WAYLAND_DISPLAY", "test")
+        .env_remove("DISPLAY");
+    let out = Running::start(&mut cmd).finish(Duration::from_secs(10));
+    assert_eq!(
+        document(&out, 0)["submission"]["clipboard"]["kind"],
+        "not_requested"
+    );
+    assert!(!f.path("called").exists());
+    let mut cmd = helper(&f, "printf called > called; exit 1");
+    let out = Running::start(&mut cmd).finish(Duration::from_secs(10));
+    let doc = document(&out, 0);
+    assert_eq!(doc["submission"]["clipboard"]["reason"], "exit");
+    assert_eq!(doc["submission"]["clipboard"]["kind"], "failed");
+    assert!(f.version(id(&doc)).exists());
+    assert!(String::from_utf8_lossy(&out.stderr).contains("clipboard failed: exit"));
+}
+
+#[cfg(unix)]
+#[test]
+fn stage_failed_artifact_test_warns_that_nothing_was_copied() {
+    let f = Fixture::new("sources=['main.cpp']\n");
+    stage(&f, false, true);
+    f.write("problems/p/tests/a.in", "");
+    f.write("problems/p/tests/a.ans", "correct\n");
+    f.write("problems/p/tests.toml", "schema=1\n[[test]]\nid='a'\ninput='tests/a.in'\nanswer='tests/a.ans'\norigin='custom'\nenabled=true\n");
+    let mut cmd = helper(&f, "printf called > called");
+    let out = Running::start(&mut cmd).finish(Duration::from_secs(10));
+    let doc = document(&out, 1);
+    assert_eq!(
+        doc["submission"]["clipboard"],
+        serde_json::json!({"kind":"skipped","reason":"not_published"})
+    );
+    assert!(!f.path("called").exists());
+    assert!(
+        String::from_utf8_lossy(&out.stderr)
+            .contains("clipboard: nothing copied (no version was published)")
+    );
+}
+
+#[cfg(all(unix, feature = "storage-test-hooks"))]
+#[test]
+fn stage_clipboard_verifies_the_published_primary_after_unlock() {
+    let f = Fixture::new("sources=['main.cpp']\n");
+    stage(&f, false, false);
+    let mut cmd = helper(&f, "printf called > called");
+    cmd.env("CPF_STORAGE_PAUSE_AT", "submit.clipboard")
+        .env("CPF_STORAGE_BARRIER_DIR", &f.0.0)
+        .env("CPF_STORAGE_CLIPBOARD_TRACE", f.path("trace"));
+    let child = Running::start(&mut cmd);
+    wait_file(&f.path("trace"));
+    let lock = f.0.lock();
+    let guard = lock.acquire("stage clipboard test").unwrap();
+    let current = f.current();
+    fs::write(f.version(&current).join("files/main.cpp"), "changed").unwrap();
+    drop(guard);
+    fs::write(f.path("submit.clipboard.release"), "release").unwrap();
+    let doc = document(&child.finish(Duration::from_secs(10)), 0);
+    assert_eq!(doc["submission"]["clipboard"]["reason"], "io");
+    assert!(!f.path("called").exists());
+}

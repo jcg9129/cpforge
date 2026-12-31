@@ -86,6 +86,7 @@ pub(crate) struct State {
     pub(super) out: PathBuf,
     pub(super) parent: PathBuf,
     pub(super) requested: bool,
+    pub(super) link: Option<PathBuf>,
     pub(super) probe_succeeded: bool,
     pub(super) infrastructure: bool,
     pub(super) cancelled: bool,
@@ -332,7 +333,7 @@ impl State {
         }
     }
 
-    pub fn publish(
+    pub async fn publish(
         &mut self,
         verdict: JobVerdict,
         cutoff: &mut dyn FnMut() -> bool,
@@ -341,7 +342,7 @@ impl State {
     ) {
         if verdict == JobVerdict::Succeeded || self.report.tested {
             storage::crash::barrier("submit.before_publication");
-            if let Err(error) = self.publish_inner(cutoff, ready, cancel) {
+            if let Err(error) = self.publish_inner(cutoff, ready, cancel).await {
                 self.report.publication = Publication::NotPublished {
                     reason: "io",
                     message: Some(error.to_string()),
@@ -352,12 +353,12 @@ impl State {
         if self.requested && !matches!(self.report.clipboard, Clipboard::Copied) {
             self.warnings.push(WireWarning {
                 kind: WarningKind::Clipboard(self.report.clipboard.clone()),
-                message: "clipboard copy did not succeed".into(),
+                message: self.report.clipboard.warning(),
             });
         }
     }
 
-    fn publish_inner(
+    async fn publish_inner(
         &mut self,
         cutoff: &mut dyn FnMut() -> bool,
         ready: &ReadyExecutionJob<'_>,
@@ -501,6 +502,9 @@ impl State {
                 return Ok(());
             }
         };
+        if let Some(problem) = &self.link {
+            super::link::update(&guard, problem, &mut outcome);
+        }
         drop(guard);
         self.report.id = Some(outcome.manifest.id.clone());
         self.report.path = Some(outcome.path.clone());
@@ -509,19 +513,26 @@ impl State {
         };
         for warning in outcome.warnings.drain(..) {
             self.warnings.push(WireWarning {
-                kind: WarningKind::Durability {
-                    artefact: "record",
-                    detail: if warning.detail == "current_failed" {
-                        "uncertain"
-                    } else {
-                        warning.detail
-                    },
+                kind: if warning.kind == "submit_link" {
+                    WarningKind::SubmitLink
+                } else {
+                    WarningKind::Durability {
+                        artefact: "record",
+                        detail: if warning.detail == "current_failed" {
+                            "uncertain"
+                        } else {
+                            warning.detail
+                        },
+                    }
                 },
                 message: warning.message,
             });
         }
         if self.requested {
-            self.report.clipboard = super::clipboard::copy(&outcome, &ready.workspace, cancel);
+            storage::crash::clipboard_trace("clipboard.ready");
+            storage::crash::stderr_barrier("submit.clipboard");
+            self.report.clipboard =
+                super::clipboard::copy(&outcome, &ready.workspace, cancel).await;
         }
         self.manifest = outcome.manifest;
         Ok(())

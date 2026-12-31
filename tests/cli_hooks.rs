@@ -598,3 +598,30 @@ fn tabs_go_runs_switch_hooks_after_selection_and_active_link_publication() {
         assert_eq!(report["result"]["verdict"], "nonzero_exit");
     }
 }
+
+#[cfg(feature = "storage-test-hooks")]
+#[test]
+fn human_job_output_explains_internal_failure_and_names_report() {
+    let w = Workspace::new("exit 0\n");
+    w.trust(true);
+    let out = wait(
+        w.command(&["--problem", "A", "test"])
+            .env("CPF_STORAGE_PANIC_AT", "hook.execute")
+            .spawn()
+            .unwrap(),
+    );
+    assert_eq!(out.status.code(), Some(70), "{out:?}");
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    let lines: Vec<_> = stderr
+        .lines()
+        .filter(|line| line.starts_with("cpf: internal error:"))
+        .collect();
+    assert_eq!(lines.len(), 1, "{stderr}");
+    assert!(
+        lines[0].contains("report derivation invariant failed (record_missing, execution"),
+        "{stderr}"
+    );
+    assert!(lines[0].contains("; report: "), "{stderr}");
+    assert!(lines[0].ends_with("/report.json"), "{stderr}");
+    assert_eq!(w.reports()[0]["result"]["verdict"], "internal_error");
+}

@@ -152,6 +152,10 @@ phase finds the problem gone at its revalidation (S §5.8.4 step 2). A contest's
 Entry rules, checked during the walk; any violation refuses the plan
 (exit 8) with every offending path listed, before anything is written:
 
+- Managed top-level submission convenience symlinks (`submit`, `submit.*`;
+  submission contract §9.5) are omitted from problem payloads. Retirement
+  removes them from the retired directory; restore never recreates them.
+  Regular entries with those names remain ordinary payload entries.
 - Entries are regular files and directories. A link (symlink, junction,
   other reparse point) → `link_in_payload`; a FIFO, socket or device →
   `special_file`; an entry on another device or listed as a mount point

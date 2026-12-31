@@ -25,7 +25,7 @@ and brute role specs, default budgets and the score threshold; stress
 plans (§8.2); the `cpf stress` row of §9; the stress contract
 (`stress.md`) uses it. The `[archive]` keys (§1.1, §7.6) of the archive
 contract (`archive.md` §3.1). The submit table `languages.<l>.submit` with
-its version probe, `submit.clipboard` and `submit.test_dir` (§1.1), the
+its version probe, `submit.clipboard`, `submit.link` and `submit.test_dir` (§1.1), the
 overlay site (§2), the submit-stage placeholders (§5.2) and the
 `submit-prep` row of §9; the submission contract (`submit.md`) holds their
 semantics. The problem `[config] io` declaration (§6.2), accepted for batch
@@ -92,6 +92,7 @@ and the problem record, not to configuration.
 | `archive.quarantine.retention_days` | integer 0–36 500 | 1, 2 | §7.6 |
 | `languages.<l>.submit`, `sites.<site>.languages.<l>.submit` | submit table or `false` | 1, 2 | submission contract §3.2; site precedence §6.6 |
 | `submit.clipboard` | boolean | 1, 2 | default `false`; submission contract §9.3 |
+| `submit.link` | boolean | 1, 2 | default `false`; submission contract §9.5 |
 | `submit.test_dir` | config-relative path | 1, 2 | base of the external test directory; default the OS temporary directory; submission contract §7.1 |
 | `sites.<site>.languages.<l>.build`, `.run` | stage table (`build = false` allowed) | 1, 2 | §6.6; stages only, same overlay sites as their generic counterparts |
 | `sites.<site>.languages.<l>.profiles.<p>.build`, `.run` | stage table (`build = false` allowed) | 1, 2 | §6.6; selected profile, same overlay sites as generic profiles |

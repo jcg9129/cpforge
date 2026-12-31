@@ -632,6 +632,8 @@ fn forward(
         }
     }
     if journal.kind == "problem" {
+        crate::submit::link::retire(&path.join("retired"))
+            .map_err(|error| io(&path.join("retired"), error))?;
         crate::active_link::remove_matching(
             guard,
             &crate::names::ProblemIdentity::parse(&journal.identity)

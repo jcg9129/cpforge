@@ -40,6 +40,7 @@ fn every_new_layer_key_accepts_its_type_and_rejects_another_type() {
             ("archive.profiles.small.cleanup", "'keep'", "false"),
             ("archive.quarantine.retention_days", "30", "false"),
             ("submit.clipboard", "true", "'true'"),
+            ("submit.link", "true", "'true'"),
             ("submit.test_dir", "'tmp'", "false"),
             ("fetch.switch", "true", "'true'"),
             ("contests.refresh_hours", "6", "'6'"),

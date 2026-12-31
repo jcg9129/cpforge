@@ -374,6 +374,12 @@ pub(crate) fn run(
             },
         },
         warnings,
+        link: loaded
+            .submit_settings()
+            .map_err(|error| Error::Config(error.to_string()))?
+            .link
+            .value
+            .then(|| selected.dir.clone()),
         manifest: Manifest {
             files_pattern: target.output_only.clone(),
             mapping: outputs.clone(),

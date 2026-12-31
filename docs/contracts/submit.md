@@ -101,8 +101,8 @@ version as `current`. Power loss: best effort (S §4).
   `.cpforge/submit/<p>/<vid>/` (§8.1).
 - **`current`**: the record `.cpforge/submit/<p>/current` naming one
   version (§8.3).
-- **Referenced version**: the version `current` names; every other
-  version of the problem is **unreferenced**.
+- **Referenced version**: a version named by `current` or targeted by a
+  managed submission link (§9.5); every other version is **unreferenced**.
 - **External test directory** (`D`): the directory the artifact test
   builds and runs from (§7).
 - `<p>` is the problem's directory name under `problems/` (S §2.1:
@@ -116,6 +116,7 @@ version as `current`. Power loss: best effort (S §4).
 |---|---|---|---|
 | `languages.<l>.submit`, `sites.<site>.languages.<l>.submit` | submit table or `false` | 1, 2 | §3.2; a platform overlay site like `languages.<l>.run` (C §2) |
 | `submit.clipboard` | boolean | 1, 2 | default `false`; §9.3 |
+| `submit.link` | boolean | 1, 2 | default `false`; §9.5 |
 | `submit.test_dir` | config-relative path (C §4.2) | 1, 2 | base of the external test directory; default the OS temporary directory; §7.1 |
 
 ### 3.2 The submit table
@@ -217,11 +218,18 @@ the tools of the other stages.
 ### 4.1 Synopsis
 
 ```
+cpf submit-prep --path [--problem <p>]
 cpf submit-prep [--problem <p>] [--source-copy] [--no-test]
                 [--profile <name>] [--judge <name>]
                 [--copy | --no-copy] [--json | --events]
 ```
 
+- `--path` prints the absolute current primary path, or its version's `files/`
+  directory without a primary, followed by one newline. It accepts only
+  `--problem`; all other submit-prep flags conflict (usage, 2). It loads no
+  target configuration, takes no lock and starts no build or process.
+  Missing, dangling or unsupported current versions exit 8 with
+  "no submission yet; run cpf submit-prep" and the reason.
 - `--source-copy` selects source copy even when a submit stage exists.
 - `--no-test`: stage mode without the artifact test (`tested = false`).
   With `--source-copy` it is accepted and changes nothing.
@@ -328,7 +336,7 @@ The lock is held from step 0 to step 6 only; no step starts a process.
 
 | Exit | Condition |
 |---|---|
-| 0 | both commit points reached (warnings allowed: durability, clipboard) |
+| 0 | both commit points reached (warnings allowed: durability, clipboard, submission link) |
 | 2 | §4.1 combinations |
 | 7 | configuration phases 1–3, empty list, bound, problem kind |
 | 8 | workspace selection, lock `Busy`, read or write error, not committed at step 5 |
@@ -738,6 +746,13 @@ changes the exit status.
 | Linux | `WAYLAND_DISPLAY` non-empty → `wl-copy`; else `DISPLAY` non-empty → `xclip -selection clipboard`; else `unavailable{no_display}` |
 | Windows | Win32 clipboard API through `windows-sys`, no process |
 
+Stage mode awaits the helper on the existing job runtime during phase A,
+after releasing the publication lock and before persisting or delivering the
+report. Source copy drives the same async Unix helper from its own
+current-thread runtime. Neither path adds an uncredited worker.
+Requested copies without publication warn "clipboard: nothing copied
+(no version was published)"; other warnings name their outcome and reason.
+
 - **Unix helpers** run as an E **helper operation** (E, *Helper
   operations*, steps 1–7: host, admission, creation, observation, handoff,
   stop trigger, transfer); this section adds only the inputs and outcomes.
@@ -795,6 +810,34 @@ Informative; cpf never requests it.
 | `infoarena:<slug>` (validated native, sites §8.36) | `https://infoarena.ro/problema/<slug>` (form on problem page) |
 | `local:…`, or an AtCoder `url` not in canonical form | none (`null`) |
 
+### 9.5 Optional submission link
+
+`submit.link = true` (user and workspace layers; default false) maintains
+`<problem-dir>/submit.<ext>` after every successful publication setting
+`current`, in either mode, under that same publication lock after commit
+point 2. `<ext>` is the primary's final extension; no extension, or no
+primary, uses `submit`. The relative symlink names the published primary,
+or the version's `files/` directory without a primary. The link never
+participates in source capture.
+
+Installation uses the workspace-active link's atomic no-clobber/exchange
+rules (S §5.7.1). Never overwrite a regular file or directory, even if it
+appears concurrently. Failures are `submit_link` warnings and never undo a
+publication or alter its exit status. Windows prints a note that links are
+not supported. After successful installation, former extension links are
+removed; regular entries are always preserved.
+
+Top-level `submit` and `submit.*` symlinks are cpf-managed, even when the
+setting is later disabled. Status omits them from untracked files. `fsck`
+reports missing/incorrect configured links and `--apply` repairs against a
+valid `current`, preserving regular entries. `gitignore` includes
+`problems/**/submit` and `problems/**/submit.*` for both layouts. `clean`
+keeps any version still referenced by one of these links (including an old
+link whose replacement failed), as well as `current`; if links cannot be
+resolved, all of that problem's versions are kept and reported. Archives omit managed
+links from payloads; retirement unlinks them from the retired directory and
+restore consequently restores sources without a dangling convenience link.
+
 ## 10. Staleness and `cpf status`
 
 For each listed problem, `status` reads `current` and its manifest and
@@ -827,8 +870,8 @@ Plan mode lists, `--apply` removes, for each `.cpforge/submit/<p>/`:
 
 | `current` | Candidates |
 |---|---|
-| `valid`, its version present with a `valid` manifest | every other entry of version-id grammar whose manifest is not `too_new` |
-| `missing` | every entry of version-id grammar whose manifest is not `too_new` (versions left by a crash before the first reference, §13) |
+| `valid`, its version present with a `valid` manifest | every unreferenced entry of version-id grammar whose manifest is not `too_new` |
+| `missing` | every unreferenced entry of version-id grammar whose manifest is not `too_new` (versions left by a crash before the first reference, §13) |
 | `unreadable`, `malformed`, `too_new`, dangling | none (reported) |
 
 - `--apply`: under the workspace lock, rename each candidate to
@@ -837,7 +880,9 @@ Plan mode lists, `--apply` removes, for each `.cpforge/submit/<p>/`:
   existing `.reclaim-<vid>`: skipped, reported). A failed rename or
   deletion → exit 9 (retried next time). An existing `.reclaim-*` is
   deleted.
-- Never removed: `current`, the referenced version, a version with a
+- If a managed submission link cannot be resolved, no version of that
+  problem is removed (reported).
+- Never removed: `current`, referenced versions, a version with a
   `too_new` manifest, entries outside the grammar (reported), and the
   `submit/<p>/` directories themselves.
 - Job directories with an external record are pruned per §7.4.

@@ -125,10 +125,18 @@ fn failure(output: &Output, code: i32, messages: &[&str]) {
 fn fresh_workspace_and_empty_saved_state_have_no_selection() {
     let workspace = Workspace::new();
     for args in [vec!["current"], vec!["current", "--path"]] {
-        failure(&workspace.run("", &args), 8, &["NoSelection"]);
+        failure(
+            &workspace.run("", &args),
+            8,
+            &["no problems in this workspace yet"],
+        );
     }
     workspace.state("schema = 1\n");
-    failure(&workspace.run("", &["current"]), 8, &["NoSelection"]);
+    failure(
+        &workspace.run("", &["current"]),
+        8,
+        &["no problems in this workspace yet"],
+    );
     // An unresolvable flag inside the workspace is an error, not NoSelection.
     failure(
         &workspace.run("user", &["current", "--problem", "missing"]),
@@ -1552,5 +1560,23 @@ fn switch_picker_requires_terminals_before_workspace_lookup() {
     assert_eq!(
         before,
         fs::read(workspace.path(".cpforge/state.toml")).unwrap()
+    );
+}
+
+#[test]
+fn selection_messages_distinguish_empty_workspace_and_unselected_problems() {
+    let workspace = Workspace::new();
+    failure(
+        &workspace.run("", &["status"]),
+        8,
+        &[
+            "no problems in this workspace yet; fetch one with cpf fetch <url> --switch or cpf listen --switch",
+        ],
+    );
+    workspace.problem("A");
+    failure(
+        &workspace.run("", &["status"]),
+        8,
+        &["no problem selected; use cpf switch <ref>, --problem <ref>, or fetch with --switch"],
     );
 }

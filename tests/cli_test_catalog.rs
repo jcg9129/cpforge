@@ -490,7 +490,7 @@ fn unregistered_candidates_are_never_enabled() {
         &["registered", "register"],
     );
     assert!(!workspace.path("problems/A/tests.toml").exists());
-    failure(workspace.run("", &["test", "ls"]), &["NoSelection"]);
+    failure(workspace.run("", &["test", "ls"]), &["no problem selected"]);
     failure(
         workspace.test(&["ls", "--problem", "missing"]),
         &["not found"],

@@ -426,7 +426,7 @@ mod execution {
             value["refusal"]["error"]["message"]
                 .as_str()
                 .unwrap()
-                .contains("NoSelection")
+                .contains("no problem selected")
         );
         refused(
             &w.run(&["--problem", "missing", "build", "--json"]),

@@ -286,6 +286,7 @@ pub(super) fn native(path: &Path) -> Item {
 
 #[derive(Debug)]
 pub(crate) struct Stored {
+    pub primary: Option<String>,
     pub files_pattern: Option<String>,
     pub mapping_hash: Option<String>,
     pub id: String,
@@ -549,6 +550,10 @@ pub(crate) fn read_manifest(directory: &Path) -> Record<Stored, String> {
             }
         }
         Ok(Stored {
+            primary: root
+                .get("primary")
+                .and_then(Item::as_str)
+                .map(str::to_owned),
             files_pattern,
             mapping_hash,
             id,

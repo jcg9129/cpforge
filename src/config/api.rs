@@ -515,6 +515,7 @@ impl SubmitMode {
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct SubmitSettings {
+    pub link: Sourced<bool>,
     pub clipboard: Sourced<bool>,
     /// None means the OS temporary directory, chosen by the phase-3 consumer.
     pub test_dir: Option<Sourced<PathBuf>>,
@@ -1130,6 +1131,10 @@ impl LoadedConfig {
     pub fn submit_settings(&self) -> Result<SubmitSettings, ConfigErrors> {
         self.clean()?;
         Ok(SubmitSettings {
+            link: self.merged.at(&["submit", "link"]).map_or_else(
+                || built_in("submit.link", false),
+                |node| sourced(node, node.boolean().expect("validated link boolean")),
+            ),
             clipboard: self.merged.at(&["submit", "clipboard"]).map_or_else(
                 || built_in("submit.clipboard", false),
                 |node| sourced(node, node.boolean().expect("validated clipboard boolean")),

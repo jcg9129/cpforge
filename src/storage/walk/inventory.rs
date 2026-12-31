@@ -239,6 +239,13 @@ fn inventory_impl(
         return Ok(result);
     }
     let names = native::names(&directory, &path)?.into_iter();
+    let managed_submission_links = path
+        .strip_prefix(root.join("problems"))
+        .ok()
+        .zip(crate::workspace::layout::Layout::read(root).ok())
+        .is_some_and(|(relative, layout)| {
+            crate::workspace::layout::problem_at(layout, relative).is_some()
+        });
     let mut pending = vec![(
         directory,
         path,
@@ -290,6 +297,13 @@ fn inventory_impl(
             continue;
         }
         let info = native::info(directory, OsStr::new(name), &path)?;
+        if prefix.is_empty()
+            && info.kind == Kind::Link
+            && crate::submit::link::managed(&path)
+            && managed_submission_links
+        {
+            continue;
+        }
         if info.device != identity.0 || mounts.contains(&path) {
             result
                 .refusals

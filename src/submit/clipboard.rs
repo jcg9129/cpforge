@@ -47,6 +47,18 @@ impl Clipboard {
             _ => None,
         }
     }
+    pub(crate) fn warning(&self) -> String {
+        if matches!(self, Self::Skipped("not_published")) {
+            return "clipboard: nothing copied (no version was published)".into();
+        }
+        format!(
+            "clipboard {}: {}{}",
+            self.kind(),
+            self.reason().unwrap_or(""),
+            self.message()
+                .map_or(String::new(), |message| format!(": {message}"))
+        )
+    }
     fn failed(reason: &'static str, error: impl std::fmt::Display) -> Self {
         Self::Failed {
             reason,
@@ -80,7 +92,16 @@ pub(crate) fn run(outcome: &mut Outcome, workspace: &Path) -> Attempt {
         Ok(signals) => {
             crate::storage::crash::clipboard_trace("clipboard.ready");
             crate::storage::crash::stderr_barrier("submit.clipboard");
-            let result = copy(outcome, workspace, &cancel);
+            #[cfg(windows)]
+            let result = copy_windows(outcome, workspace, &cancel);
+            #[cfg(unix)]
+            let result = match tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+            {
+                Ok(runtime) => runtime.block_on(copy(outcome, workspace, &cancel)),
+                Err(error) => Clipboard::failed("helper", error),
+            };
             (Some(signals), result)
         }
         Err(error) => (None, Clipboard::failed("helper", error)),
@@ -94,14 +115,7 @@ pub(crate) fn run(outcome: &mut Outcome, workspace: &Path) -> Attempt {
         outcome.warnings.push(Warning {
             kind: "clipboard",
             detail: "",
-            message: format!(
-                "clipboard {}: {}{}",
-                clipboard.kind(),
-                clipboard.reason().unwrap_or(""),
-                clipboard
-                    .message()
-                    .map_or(String::new(), |message| format!(": {message}"))
-            ),
+            message: clipboard.warning(),
             paths: 0,
             first: None,
         });
@@ -110,9 +124,49 @@ pub(crate) fn run(outcome: &mut Outcome, workspace: &Path) -> Attempt {
     Attempt { signals, cancel }
 }
 
-pub(super) fn copy(outcome: &Outcome, workspace: &Path, cancel: &CancelState) -> Clipboard {
+#[cfg(windows)]
+fn copy_windows(outcome: &Outcome, workspace: &Path, cancel: &CancelState) -> Clipboard {
+    let bytes = match prepare(outcome, workspace, cancel) {
+        Ok(bytes) => bytes,
+        Err(outcome) => return outcome,
+    };
+    let text = match std::str::from_utf8(&bytes) {
+        Ok(text) => text,
+        Err(_) => return Clipboard::Skipped("not_text"),
+    };
     if cancel.cancellation().is_some() {
         return Clipboard::Skipped("cancelled");
+    }
+    match crate::supervisor::copy_text(text, &cancel.token()) {
+        Ok(true) => Clipboard::Copied,
+        Ok(false) => Clipboard::Skipped("cancelled"),
+        Err(error) => Clipboard::failed("win32", error),
+    }
+}
+
+pub(super) async fn copy(outcome: &Outcome, workspace: &Path, cancel: &CancelState) -> Clipboard {
+    #[cfg(windows)]
+    {
+        copy_windows(outcome, workspace, cancel)
+    }
+    #[cfg(unix)]
+    {
+        match prepare(outcome, workspace, cancel) {
+            // Unix helpers consume the published file as stdin, including raw bytes.
+            Ok(bytes) => drop(bytes),
+            Err(outcome) => return outcome,
+        }
+        unix_copy(&outcome.path, workspace, cancel).await
+    }
+}
+
+fn prepare(
+    outcome: &Outcome,
+    workspace: &Path,
+    cancel: &CancelState,
+) -> Result<Vec<u8>, Clipboard> {
+    if cancel.cancellation().is_some() {
+        return Err(Clipboard::Skipped("cancelled"));
     }
     let Some(file) = outcome.manifest.primary().and_then(|primary| {
         outcome
@@ -121,40 +175,16 @@ pub(super) fn copy(outcome: &Outcome, workspace: &Path, cancel: &CancelState) ->
             .iter()
             .find(|file| file.path == primary)
     }) else {
-        return Clipboard::Skipped("no_primary");
+        return Err(Clipboard::Skipped("no_primary"));
     };
     if file.bytes > 4 * 1024 * 1024 {
-        return Clipboard::Skipped("too_large");
+        return Err(Clipboard::Skipped("too_large"));
     }
     let verified = verified_bytes(workspace, &outcome.path, file);
     if cancel.cancellation().is_some() {
-        return Clipboard::Skipped("cancelled");
+        return Err(Clipboard::Skipped("cancelled"));
     }
-    let bytes = match verified {
-        Ok(bytes) => bytes,
-        Err(error) => return Clipboard::failed("io", error),
-    };
-    #[cfg(windows)]
-    {
-        let text = match std::str::from_utf8(&bytes) {
-            Ok(text) => text,
-            Err(_) => return Clipboard::Skipped("not_text"),
-        };
-        if cancel.cancellation().is_some() {
-            return Clipboard::Skipped("cancelled");
-        }
-        match crate::supervisor::copy_text(text, &cancel.token()) {
-            Ok(true) => Clipboard::Copied,
-            Ok(false) => Clipboard::Skipped("cancelled"),
-            Err(error) => Clipboard::failed("win32", error),
-        }
-    }
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
-    {
-        // Unix helpers consume the published file as stdin, including raw bytes.
-        drop(bytes);
-        unix_copy(&outcome.path, workspace, cancel)
-    }
+    verified.map_err(|error| Clipboard::failed("io", error))
 }
 
 fn verified_bytes(
@@ -175,7 +205,7 @@ fn verified_bytes(
 }
 
 #[cfg(any(target_os = "linux", target_os = "macos"))]
-fn unix_copy(path: &Path, workspace: &Path, cancel: &CancelState) -> Clipboard {
+async fn unix_copy(path: &Path, workspace: &Path, cancel: &CancelState) -> Clipboard {
     use crate::supervisor::{
         CreationError, NotStarted, OutputSpec, ProgramSpec, StdinSpec, StopTrigger, Termination,
     };
@@ -201,18 +231,11 @@ fn unix_copy(path: &Path, workspace: &Path, cancel: &CancelState) -> Clipboard {
     let Some(program) = crate::exec::helper_program(name.as_ref(), &env) else {
         return Clipboard::Unavailable("tool_missing");
     };
-    let runtime = match tokio::runtime::Builder::new_current_thread()
-        .enable_all()
-        .build()
-    {
-        Ok(runtime) => runtime,
-        Err(error) => return Clipboard::failed("helper", error),
-    };
     if cancel.cancellation().is_some() {
         return Clipboard::Skipped("cancelled");
     }
     let token = cancel.token();
-    let result = runtime.block_on(crate::supervisor::clipboard_helper(
+    let result = crate::supervisor::clipboard_helper(
         ProgramSpec {
             program,
             args,
@@ -225,7 +248,8 @@ fn unix_copy(path: &Path, workspace: &Path, cancel: &CancelState) -> Clipboard {
             measure: Vec::new(),
         },
         &token,
-    ));
+    )
+    .await;
     match result {
         Err(CreationError::NotStarted(NotStarted::CancelledBeforeStart)) => {
             Clipboard::Skipped("cancelled")

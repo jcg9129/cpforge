@@ -356,7 +356,7 @@ fn a_group_alone_never_selects_a_problem_and_other_layouts_do_not_resolve() {
     fs::create_dir_all(root.join("problems").join("local")).unwrap();
     assert!(matches!(
         selection::resolve(root, &root.join("problems").join("local"), None),
-        Err(SelectionError::NoSelection)
+        Err(SelectionError::NoSelection { .. })
     ));
     let flat = directory.problem(Layout::Flat, "local:p");
     assert!(matches!(
