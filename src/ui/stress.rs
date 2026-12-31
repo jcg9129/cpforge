@@ -252,7 +252,7 @@ impl Live {
                 } else {
                     "did not reproduce"
                 },
-                doc::text(&stress["replay"]["original_class"])?
+                crate::human::human(doc::text(&stress["replay"]["original_class"])?)
             );
         }
         if !stress["shrink"].is_null() {
@@ -717,13 +717,16 @@ pub fn runner(state: &mut State, event: RunnerEvent) -> Vec<Effect> {
             }
             state.stderr = stderr;
             let live = &state.stress.live;
-            if live.reader.cut() {
-                state.note = format!(
-                    "Cut stream (exit {code:?}); loading final report... {}",
-                    state.stderr.back().map(String::as_str).unwrap_or("")
-                );
+            if live.reader.cut() && !live.job.is_empty() {
+                state.note = "Lost the live output; loading the final report...".into();
             } else if code != Some(0) && live.verdict.is_empty() {
-                state.note = format!("cpf exited {code:?}");
+                state.note = code.map_or_else(
+                    || "stress stopped: cpf was terminated (l shows the log)".into(),
+                    |code| format!("stress stopped: cpf exited with code {code} (l shows the log)"),
+                );
+                if let Some(last) = state.stderr.back() {
+                    state.note.push_str(&format!(": {last}"));
+                }
             }
             let job = live.job.clone();
             let mut effects = vec![refresh(state), Effect::LoadWorkspace];

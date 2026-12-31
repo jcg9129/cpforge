@@ -286,7 +286,11 @@ pub(super) async fn run(
             executions.extend(group.executions);
             details.warnings.extend(group.warnings);
             if let Some(test) = group.test {
-                if let Some(progress) = &context.progress {
+                if let Some(progress) = context
+                    .progress
+                    .as_ref()
+                    .filter(|_| details.target.as_ref().is_none_or(|t| t.debug.is_none()))
+                {
                     let display = if judged {
                         judging::display(
                             &test,
@@ -317,7 +321,7 @@ pub(super) async fn run(
                     progress.result(&format!(
                         "{}  {}{}",
                         test.frozen.id,
-                        report::render_label(&display),
+                        super::render_test_label(&display, &test, executions),
                         suffix
                     ));
                 }

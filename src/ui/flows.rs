@@ -501,8 +501,9 @@ pub fn plan(bytes: &[u8]) -> doc::Result<Output> {
                 .as_bool()
                 .ok_or("Invalid keep decision")?;
             lines.push(format!(
-                "  {}: {files} files | {bytes} bytes | {}",
+                "  {}: {files} files | {} | {}",
                 string(class, "class")?,
+                crate::human::size(bytes),
                 if kept { "keep" } else { "discard" }
             ));
         }

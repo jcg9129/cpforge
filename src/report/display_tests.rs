@@ -46,12 +46,7 @@ fn cpu_labels_include_the_installed_allowance_and_frozen_usage_in_both_profiles(
         );
         let text = render_label(&display);
         assert!(text.starts_with("TLE"), "{text}");
-        for expected in [
-            "time limit (cpu)",
-            "soft 2s, hard 3s",
-            "signal 24",
-            "CPU 2000001 us",
-        ] {
+        for expected in ["used 2.00 s CPU", "limit 2 s"] {
             assert!(text.contains(expected), "missing {expected}: {text}");
         }
     }
@@ -62,7 +57,7 @@ fn points(value: &str) -> Score {
 
 #[test]
 fn deciding_role_and_message_use_only_deciding_profile_evidence() {
-    for (profile, role, name, message) in [
+    for (profile, role, _name, message) in [
         (
             JudgeProfile::Testlib,
             JudgeRole::Checker,
@@ -95,7 +90,7 @@ fn deciding_role_and_message_use_only_deciding_profile_evidence() {
         ] {
             assert_eq!(
                 test_label(&verdict, &context),
-                format!("{prefix}  {name}: \"{message}\"")
+                format!("{prefix}  \"{message}\"")
             );
             if verdict == TestVerdict::PresentationError {
                 assert_eq!(
@@ -108,7 +103,7 @@ fn deciding_role_and_message_use_only_deciding_profile_evidence() {
                         &context,
                         DisplayProfile::JudgeCf
                     )),
-                    format!("WA  presentation error  {name}: \"{message}\"")
+                    format!("WA  presentation error  \"{message}\"")
                 );
             }
         }
@@ -121,14 +116,14 @@ fn deciding_role_and_message_use_only_deciding_profile_evidence() {
     };
     assert_eq!(
         test_label(&TestVerdict::Passed, &context),
-        "OK  interactor: \"accepted  [31m\"quoted\"\""
+        "OK  \"accepted  [31m\"quoted\"\""
     );
     judge.message = None;
     let context = DisplayContext {
         judged: JudgedDisplayEvidence::from_judge(&judge, None).map(Box::new),
         ..Default::default()
     };
-    assert_eq!(test_label(&TestVerdict::Passed, &context), "OK  interactor");
+    assert_eq!(test_label(&TestVerdict::Passed, &context), "OK");
     judge.result = None;
     assert_eq!(JudgedDisplayEvidence::from_judge(&judge, None), None);
 }
@@ -144,7 +139,7 @@ fn judge_failure_class_reason_and_cleanup_replace_comparison_qualifiers() {
                 signal: 11,
                 core_dumped: false,
             }),
-            "checker crashed: signal 11",
+            "checker crashed: segmentation fault (SIGSEGV)",
         ),
         (
             JudgeRole::Interactor,
@@ -265,7 +260,7 @@ fn judged_check_alone_supplies_failure_score_and_cleanup_evidence() {
                 role: JudgeRole::Checker,
             },
             TestVerdict::WrongAnswer,
-            "WA  checker",
+            "WA",
         ),
     ];
     for (outcome, verdict, expected) in rows {
@@ -304,11 +299,11 @@ fn interactive_deadline_peer_and_idle_wording_preserves_labels() {
     );
     assert_eq!(
         test_label(&TestVerdict::SessionLimit, &context),
-        "TLE  session deadline 3.5s"
+        "TLE  session time limit 3.5 s"
     );
     assert_eq!(
         test_label(&TestVerdict::Idle, &context),
-        "IDLE  no successful forwarding observed for 4 s"
+        "IDLE  no successful forwarding observed for 4.00 s"
     );
     assert_eq!(
         test_label(
@@ -318,7 +313,7 @@ fn interactive_deadline_peer_and_idle_wording_preserves_labels() {
                 ..context
             }
         ),
-        "TLE  wall deadline 2s"
+        "TLE  time limit reached (time limit 2 s)"
     );
 }
 
@@ -335,7 +330,7 @@ fn every_role_build_names_role_and_cause() {
                     signal: 9,
                     core_dumped: false,
                 }),
-                "signal 9",
+                "killed (SIGKILL)",
             ),
             (
                 RoleBuildCause::MissingOutput {
@@ -353,7 +348,7 @@ fn every_role_build_names_role_and_cause() {
             ),
             (
                 RoleBuildCause::OutputTooLarge { bytes: 11, cap: 10 },
-                "output too large: 11 bytes, cap 10",
+                "output too large: 0.011 KiB, limit 0.01 KiB",
             ),
         ] {
             let result = RoleBuildResult::Failed {
@@ -488,7 +483,7 @@ fn judged_summary_fixtures_and_validated_input_suffix() {
             .with_file_io()
             .with_validated_inputs()
             .render(),
-        "no tests: nothing verified (file I/O) (inputs validated)"
+        "no tests: add one with `cpf test add --input <file> --answer <file>` (file I/O) (inputs validated)"
     );
 }
 
@@ -513,7 +508,7 @@ fn memory_labels_use_frozen_cgroup_and_sample_evidence_in_both_profiles() {
             ))
         };
         assert!(render(&context).starts_with(
-            "MLE  OOM kill observed (cgroup memory limit 512 MiB, peak unavailable: not requested)"
+            "MLE  memory limit exceeded: OOM kill observed (cgroup memory limit 512 MiB, peak unavailable: not requested)"
         ));
         context.measurements = vec![p::Measurement {
             kind: p::MetricKind::PeakMemory,
@@ -545,7 +540,7 @@ fn memory_labels_use_frozen_cgroup_and_sample_evidence_in_both_profiles() {
     });
     assert!(
         test_label(&TestVerdict::MemoryLimit, &context)
-            .contains("peak unavailable: accounting_failed")
+            .contains("peak unavailable: accounting failed")
     );
     context.memory_peak = None;
     context.installed_limits.clear();
@@ -557,6 +552,6 @@ fn memory_labels_use_frozen_cgroup_and_sample_evidence_in_both_profiles() {
     context.memory_sample_bytes = Some(536_871_437);
     context.installed_limits = vec![p::LocalLimit::SampledMemory { bytes: 536_870_912 }];
     assert!(test_label(&TestVerdict::MemoryLimit, &context).contains(
-        "sampled memory limit 512 MiB exceeded (group footprint 512.001 MiB, target interval 10 ms)"
+        "sampled memory limit 512 MiB exceeded (group footprint 512 MiB, target interval 10 ms)"
     ));
 }

@@ -56,6 +56,20 @@ refuse disabled cases.
 | `CHECKER-FAILED` | The judge could not decide. |
 | Unchecked | No verified answer. |
 
+Each test line shows the verdict, elapsed time and measured memory when available:
+
+```text
+small  OK   12 ms  3.1 MiB
+small  WA   12 ms  3.1 MiB  line 1, token 1: expected 3, got -1
+small  RE   12 ms  3.1 MiB  segmentation fault (SIGSEGV)
+```
+
+A run ends with one summary such as `WA  1/2 passed`. The default token
+comparison is implicit; other comparators and checkers are named in the
+summary. Runtime and limit failures show their cause without an output
+comparison. If there are no tests, add one with
+`cpf test add --input <file> --answer <file>`.
+
 Read diagnostics as well as the verdict. The [exit table](troubleshooting.md)
 distinguishes solution failures from build, verification and judging failures.
 
@@ -113,7 +127,9 @@ int main() {
 }
 ```
 
-`cpf test --debug` catches the invalid subscript and names the library or
+`cpf test --debug` prints `debug build: time and memory limits are off`
+(with a note that explicit profile limits still apply), then puts the finding
+before the test result and any output comparison. It catches the invalid subscript and names the library or
 sanitizer finding. Full stderr remains in the run's files. Debug runs ignore
 inherited time and memory limits and use a generous hang deadline; use a
 normal run when assessing speed. `--deadline` still overrides the safety

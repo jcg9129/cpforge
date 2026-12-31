@@ -543,15 +543,7 @@ pub fn view(
                             report.tests.iter().filter(|t| !t.failed()).count(),
                             report.tests.len()
                         )),
-                        Line::from(if area.width < 100 {
-                            if report.elapsed_us < 1_000 {
-                                format!("{}us", report.elapsed_us)
-                            } else {
-                                super::format::duration(Some(report.elapsed_us)).replace(' ', "")
-                            }
-                        } else {
-                            super::format::duration(Some(report.elapsed_us))
-                        }),
+                        Line::from(super::format::duration(Some(report.elapsed_us))),
                     ])
                 }
                 Some(Err(error)) => Row::new(vec![

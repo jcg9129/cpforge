@@ -29,13 +29,13 @@ fn label(data: &Data, row: &Row) -> String {
             let bytes = data.chunk(row);
             let preview = escape(&bytes[..bytes.len().min(48)], false);
             format!(
-                "{} {} B @{} {}{}",
+                "{} {} @{} {}{}",
                 if matches!(row.kind, Kind::Read) {
                     "read"
                 } else {
                     "sent"
                 },
-                row.bytes,
+                crate::human::size(row.bytes as u64),
                 row.offset,
                 preview,
                 if bytes.len() > 48 { "..." } else { "" }
@@ -230,9 +230,9 @@ pub fn view(state: &State, frame: &mut Frame<'_>, area: Rect, theme: Theme) {
         let time_width = 14.min(rect.width);
         frame.render_widget(
             Paragraph::new(format!(
-                "{}+{:>9}us",
+                "{}+{:>11}",
                 if divergent == Some(*index) { "!" } else { " " },
-                row.at
+                fmt::duration(Some(row.at))
             ))
             .style(style),
             Rect::new(rect.x, rect.y, time_width, 1),

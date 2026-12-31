@@ -1415,7 +1415,7 @@ mod tests {
             "second"
         );
         assert!(state.note.contains("scored"));
-        assert!(state.note.contains("0.01 ms"));
+        assert!(state.note.contains("<1 ms"));
         key(&mut state, KeyCode::Char('L'));
         assert!(state.logs);
         assert_eq!(state.stderr.back().unwrap(), "last diagnostic");

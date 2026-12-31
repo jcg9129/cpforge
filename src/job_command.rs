@@ -188,7 +188,7 @@ impl JobCommand for NamedCommand {
                         format!("command exited with code {code}")
                     }
                     crate::supervisor::Termination::Signalled { signal, .. } => {
-                        format!("command killed by signal {signal}")
+                        format!("command: {}", crate::human::signal(signal))
                     }
                     crate::supervisor::Termination::Unknown => "command status unknown".into(),
                 };
@@ -335,7 +335,8 @@ impl JobCommand for RunCommand {
                     signal,
                     core_dumped,
                 } => format!(
-                    " | child killed by signal {signal}{}",
+                    " | child: {}{}",
+                    crate::human::signal(signal),
                     if core_dumped { " (core dumped)" } else { "" }
                 ),
                 crate::supervisor::Termination::Unknown => " | child status unknown".into(),
@@ -541,6 +542,34 @@ impl JobCommand for TestRunCommand {
         } else {
             Vec::new()
         };
+        if data
+            .details
+            .target
+            .as_ref()
+            .is_some_and(|t| t.debug.is_some())
+        {
+            for test in &data.tests {
+                #[cfg(any(target_os = "linux", target_os = "macos"))]
+                if let (Some(target), Some(check)) = (
+                    &data.target,
+                    data.details.target.as_ref().and_then(|t| t.check.as_ref()),
+                ) {
+                    let display = crate::jobs::engine::test_display(
+                        test,
+                        &data.executions,
+                        &target.compare.value,
+                        target,
+                        check,
+                        data.details.target.as_ref().and_then(|t| t.io.as_ref()),
+                    );
+                    lines.push(format!(
+                        "{}  {}",
+                        test.frozen.id,
+                        crate::jobs::engine::render_test_label(&display, test, &data.executions)
+                    ));
+                }
+            }
+        }
         let passed = data
             .tests
             .iter()
@@ -635,47 +664,6 @@ impl JobCommand for TestRunCommand {
             data.result.verdict,
             JobVerdict::Cancelled | JobVerdict::Infrastructure | JobVerdict::InternalError
         );
-        // debug_summary already names runtime failures with their finding.
-        // Keep the ordinary aggregate label when no finding explains it.
-        let explained_runtime_failure = matches!(
-            data.result.verdict,
-            JobVerdict::Signal | JobVerdict::NonzeroExit
-        ) && data
-            .details
-            .target
-            .as_ref()
-            .and_then(|target| target.debug.as_ref())
-            .is_some_and(|debug| {
-                debug.findings.iter().any(|finding| {
-                    finding
-                        .execution
-                        .and_then(|index| data.executions.get(index as usize))
-                        .is_some_and(|e| {
-                            matches!(
-                                e.result.class,
-                                Some(RunClass::Signal { .. } | RunClass::NonzeroExit { .. })
-                            )
-                        })
-                })
-            });
-        if !explained_runtime_failure
-            && !matches!(
-                data.result.verdict,
-                JobVerdict::Passed
-                    | JobVerdict::Unchecked
-                    | JobVerdict::NoTests
-                    | JobVerdict::BuildFailed
-            )
-        {
-            lines.push(crate::report::render_label(&label(
-                LabelSubject::Job(data.result.verdict),
-                &DisplayContext {
-                    invariant: data.result.internal.as_ref().map(|i| i.invariant),
-                    job_score: data.details.score.clone(),
-                    ..DisplayContext::default()
-                },
-            )));
-        }
         if unchecked > 0 {
             lines.push(crate::report::SummaryTemplate::Unchecked { count: unchecked }.render());
         }
@@ -697,7 +685,23 @@ impl JobCommand for TestRunCommand {
         {
             summary = summary.with_file_io();
         }
-        let mut rendered = summary.render();
+        let display = label(
+            LabelSubject::Job(data.result.verdict),
+            &DisplayContext::default(),
+        );
+        let verdict = crate::human::verdict(
+            display
+                .token
+                .map_or("", crate::report::LabelToken::wire_token),
+        );
+        let mut rendered = if matches!(
+            data.result.verdict,
+            JobVerdict::NoTests | JobVerdict::BuildFailed
+        ) {
+            summary.render()
+        } else {
+            format!("{verdict}  {}", summary.render())
+        };
         if data
             .details
             .target
@@ -2277,20 +2281,16 @@ fn debug_summary(report: &FinalizedReport) -> Vec<String> {
     else {
         return Vec::new();
     };
-    let mut lines =
-        vec!["[debug] inherited time/memory limits off; explicit profile limits apply".into()];
-    for finding in &debug.findings {
-        let prefix = if finding
+    // Stress prints its findings with the result before the engine closes progress.
+    if report.data().command == JobKind::Stress {
+        return Vec::new();
+    }
+    let mut lines = debug.human_lines(|finding| {
+        finding
             .execution
             .and_then(|index| report.data().executions.get(index as usize))
             .is_some_and(|e| e.result.class != Some(RunClass::ExitedZero))
-        {
-            "RE"
-        } else {
-            "sanitizer finding"
-        };
-        lines.push(format!("{prefix}  {}", finding.human()));
-    }
+    });
     let wall = report.data().executions.iter().any(|e| {
         e.plan.stage == crate::jobs::engine::Stage::Run
             && e.result.class == Some(RunClass::WallDeadline)
@@ -2339,7 +2339,7 @@ pub(crate) fn cache_summary(report: &FinalizedReport) -> Vec<String> {
                 .map_or(String::new(), |name| format!(" {name}"));
             lines.push(format!(
                 "{}{name} build: OK (cache hit {}, from {})",
-                role.role.wire_token(),
+                crate::human::human(role.role.wire_token()),
                 cache.key,
                 cache.source_job.as_deref().expect("hit source")
             ));
@@ -2387,7 +2387,7 @@ pub(crate) fn build_summary(report: &FinalizedReport) -> Vec<String> {
     let mut parts = vec![
         display
             .token
-            .map_or("", |token| token.wire_token())
+            .map_or("", |token| crate::human::verdict(token.wire_token()))
             .to_owned(),
     ];
     if data
@@ -2402,11 +2402,11 @@ pub(crate) fn build_summary(report: &FinalizedReport) -> Vec<String> {
             Qualifier::BuildCause(BuildCause::Run(RunClass::NonzeroExit { code })) => {
                 format!("compiler exited with code {code}")
             }
-            Qualifier::BuildCause(cause) => cause.wire_token().replace('_', " "),
+            Qualifier::BuildCause(cause) => crate::human::human(cause.wire_token()),
             Qualifier::MemoryEvidence(text) => text,
             other => other
                 .fixed_text()
-                .map_or_else(|| format!("{other:?}"), str::to_owned),
+                .map_or_else(|| crate::human::human(other.wire_token()), str::to_owned),
         });
     }
     let mut lines = Vec::new();
@@ -2687,7 +2687,7 @@ fn role_build_failures(report: &FinalizedReport) -> Vec<String> {
             .join(", ");
         lines.push(format!(
             "could not build the {} ({sources})",
-            role.role.wire_token()
+            crate::human::human(role.role.wire_token())
         ));
     }
     lines

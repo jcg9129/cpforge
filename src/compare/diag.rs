@@ -109,12 +109,9 @@ impl fmt::Display for Item {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(
             f,
-            "\"{}\"{} at byte {}, line {}, column {}",
+            "{}{}",
             self.excerpt.rendered,
-            if self.excerpt.truncated { "…" } else { "" },
-            self.offset,
-            self.line,
-            self.col
+            if self.excerpt.truncated { "…" } else { "" }
         )
     }
 }
@@ -265,44 +262,69 @@ fn byte(f: &mut fmt::Formatter<'_>, value: Option<u8>) -> fmt::Result {
     }
 }
 
+fn position(f: &mut fmt::Formatter<'_>, item: &Item, token: Option<u64>) -> fmt::Result {
+    write!(f, "line {}", item.line)?;
+    if item.col > 160 {
+        write!(f, ", column {}", item.col)?;
+    } else if let Some(token) = token {
+        write!(f, ", token {token}")?;
+    }
+    Ok(())
+}
+
 impl fmt::Display for Diag {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::TokenMismatch { index, o, a } => {
-                write!(f, "token {index} differs: output {o}; answer {a}")
+                position(f, a, Some(*index))?;
+                write!(f, ": expected {a}, got {o}")
             }
             Self::LineMismatch { line, o, a } => {
-                write!(f, "line {line} differs: output {o}; answer {a}")
+                write!(f, "line {line}: expected {a}, got {o}")
             }
-            Self::ByteMismatch { offset, o, a } => {
-                write!(f, "byte {offset} differs: output ")?;
-                byte(f, *o)?;
-                f.write_str("; answer ")?;
-                byte(f, *a)
+            Self::ByteMismatch { o, a, .. } => {
+                f.write_str("expected ")?;
+                byte(f, *a)?;
+                f.write_str(", got ")?;
+                byte(f, *o)
             }
             Self::CountMismatch {
                 unit,
                 o,
                 a,
                 first_extra,
-            } => write!(
-                f,
-                "{unit:?} count differs: output {o}; answer {a}; first extra {} {first_extra}",
-                if o > a { "output" } else { "answer" }
-            ),
+            } => {
+                let noun = match unit {
+                    Unit::Tokens => "token",
+                    Unit::Lines => "line",
+                };
+                write!(
+                    f,
+                    "expected {a} {noun}{}, got {o} (first {}: {first_extra})",
+                    if *a == 1 { "" } else { "s" },
+                    if o > a { "extra" } else { "missing" }
+                )
+            }
             Self::ClassMismatch {
                 index,
                 o,
                 a,
                 expected,
-            } => write!(
-                f,
-                "token {index} requires {expected:?}: output {o}; answer {a}"
-            ),
-            Self::IntegerMismatch { index, o, a } => write!(
-                f,
-                "integer at token {index} differs: output {o}; answer {a}"
-            ),
+            } => {
+                position(f, a, Some(*index))?;
+                let class = match expected {
+                    Class::Int => "integer",
+                    Class::Dec => "decimal",
+                    Class::Special => "special number",
+                    Class::Other => "text",
+                    Class::Numeric => "number",
+                };
+                write!(f, ": expected {a} ({class}), got {o}")
+            }
+            Self::IntegerMismatch { index, o, a } => {
+                position(f, a, Some(*index))?;
+                write!(f, ": expected {a}, got {o}")
+            }
             Self::Tolerance {
                 index,
                 o,
@@ -315,9 +337,10 @@ impl fmt::Display for Diag {
                 b_rel_scaled,
                 diff,
             } => {
+                position(f, a, Some(*index))?;
                 write!(
                     f,
-                    "tolerance exceeded at token {index}: output {o} ({o_val}); answer {a} ({a_val}); scale {scale}; scaled difference {diff_scaled}; difference "
+                    ": expected {a} ({a_val}), got {o} ({o_val}); outside tolerance; scale {scale}; scaled difference {diff_scaled}; difference "
                 )?;
                 display_optional(f, diff.as_ref())?;
                 let (abs, rel) = self.unscaled_bounds();
@@ -343,10 +366,13 @@ impl fmt::Display for Diag {
                 a,
                 dist,
                 ulps,
-            } => write!(
-                f,
-                "ULP distance {dist} exceeds {ulps} at token {index}: output {o}; answer {a}"
-            ),
+            } => {
+                position(f, a, Some(*index))?;
+                write!(
+                    f,
+                    ": expected {a}, got {o}; ULP distance {dist} exceeds {ulps}"
+                )
+            }
             Self::OutOfRange { index, o } => {
                 write!(f, "output token {index} overflows binary64: {o}")
             }

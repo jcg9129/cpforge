@@ -214,11 +214,11 @@ pub fn render(
                     "Id: {}",
                     failure.id.as_deref().unwrap_or(&failure.name)
                 )),
-                safe(format!("Class: {}", failure.class)),
+                safe(format!("Kind: {}", crate::human::human(&failure.class))),
                 safe(format!(
-                    "Size: {} | input: {} bytes",
+                    "Size: {} | input: {}",
                     value(failure.size),
-                    value(failure.bytes)
+                    crate::human::memory_limit(failure.bytes)
                 )),
                 safe(format!("Seed: {}", value(failure.seed))),
                 safe(format!("Created: {}", failure.created)),
@@ -271,7 +271,11 @@ fn list(
             let lines = if let Some(id) = &failure.id {
                 vec![
                     safe(format!("{id}{marker}")),
-                    safe(format!("{} | size {}", failure.class, value(failure.size),)),
+                    safe(format!(
+                        "{} | size {}",
+                        crate::human::human(&failure.class),
+                        value(failure.size),
+                    )),
                     safe(format!("seed {}", value(failure.seed))),
                     safe(format!("{} | {}", failure.created, failure.binaries)),
                 ]
@@ -357,11 +361,11 @@ fn live(
         safe(format!("Elapsed {} / {time}", fmt::duration(elapsed))),
         safe(format!("Iteration: {}", value(live.iteration))),
         safe(if model.running && !live.reader.newer {
-            "running"
+            "running".into()
         } else if !live.verdict.is_empty() {
-            &live.verdict
+            crate::human::human(&live.verdict)
         } else {
-            "ended; awaiting final report"
+            "ended; awaiting final report".into()
         }),
     ];
     for pair in CLASSES.chunks(2) {
@@ -369,7 +373,8 @@ fn live(
             pair.iter()
                 .map(|class| {
                     format!(
-                        "{class}: {}",
+                        "{}: {}",
+                        crate::human::human(class),
                         live.classes.get(*class).copied().unwrap_or(0)
                     )
                 })
@@ -381,7 +386,10 @@ fn live(
         lines.push(safe(&live.replay));
     }
     if !live.stop.is_empty() {
-        lines.push(safe(format!("Stop: {}", live.stop)));
+        lines.push(safe(format!(
+            "Stopped: {}",
+            crate::human::human(&live.stop)
+        )));
     }
     if live.reader.gaps > 0 || live.reader.dropped > 0 {
         lines.push(safe(format!(
@@ -427,9 +435,9 @@ fn shrinking(
         safe(format!(
             "Verdict: {}",
             if model.live.verdict.is_empty() {
-                "running"
+                "running".into()
             } else {
-                &model.live.verdict
+                crate::human::human(&model.live.verdict)
             }
         )),
         safe(&model.live.replay),
@@ -452,9 +460,9 @@ fn shrinking(
                 shrink.final_size.to_string()
             },
             if shrink.stop.is_empty() {
-                "running"
+                "running".into()
             } else {
-                &shrink.stop
+                crate::human::human(&shrink.stop)
             }
         )),
         safe("o: open minimized saved input | bounded size-guided search"),

@@ -1104,7 +1104,10 @@ impl e::Context<'_> {
                 && (decision.class.failing() || progress_at.elapsed() >= Duration::from_millis(250))
             {
                 if let Some(progress) = &self.progress {
-                    progress.offer(&format!("iteration {k}: {}", decision.class.token()));
+                    progress.offer(&format!(
+                        "iteration {k}: {}",
+                        crate::human::human(decision.class.token())
+                    ));
                 }
                 progress_at = Instant::now();
             }

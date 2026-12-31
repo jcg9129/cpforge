@@ -322,7 +322,7 @@ mod execution {
         let output = w.run(&["run", "--deadline", "1s"]);
         status(&output, 1);
         assert!(stderr(&output).contains("TLE"));
-        assert!(stderr(&output).contains("child killed by signal 9"));
+        assert!(stderr(&output).contains("child: killed (SIGKILL)"));
         let (dir, report) = w.report();
         assert_eq!(report["result"]["verdict"], "wall_deadline");
         assert_eq!(raw(&report)["summary"]["class"]["kind"], "wall_deadline");
@@ -346,7 +346,7 @@ mod execution {
         let output = wait(child);
         assert_eq!(output.status.signal(), Some(libc::SIGINT), "{output:?}");
         assert!(stderr(&output).contains("CANCELLED"));
-        assert!(stderr(&output).contains("child killed by signal 9"));
+        assert!(stderr(&output).contains("child: killed (SIGKILL)"));
         let (_, report) = w.report();
         assert_eq!(report["result"]["verdict"], "cancelled");
         assert_eq!(report["result"]["pre_delivery_exit"]["reraise"], "sigint");

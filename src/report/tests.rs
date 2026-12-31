@@ -2757,7 +2757,7 @@ fn summary_fixtures() {
             },
             true,
             false,
-            "2/3 passed (tokens comparison)",
+            "2/3 passed",
         ),
         (
             "job_summary_exact",
@@ -2804,7 +2804,7 @@ fn summary_fixtures() {
             SummaryTemplate::NoTests,
             true,
             false,
-            "no tests: nothing verified",
+            "no tests: add one with `cpf test add --input <file> --answer <file>`",
         ),
         (
             "interrupted_after_completion",
@@ -2815,7 +2815,7 @@ fn summary_fixtures() {
             },
             true,
             true,
-            "3/3 passed (tokens comparison) (interrupted after completion)",
+            "3/3 passed (interrupted after completion)",
         ),
         (
             "unchecked_interrupted_after_completion",
@@ -2833,7 +2833,7 @@ fn summary_fixtures() {
             },
             false,
             true,
-            "1/3 passed (tokens comparison)",
+            "1/3 passed",
         ),
     ];
     for (name, template, complete, intent, expected) in rows {

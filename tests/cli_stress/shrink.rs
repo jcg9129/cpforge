@@ -577,7 +577,123 @@ fn failure_stop_uses_zero_based_iteration_with_and_without_shrink() {
         }
         let output = f.run(&args, 1);
         let text = String::from_utf8_lossy(&output.stderr);
-        assert!(text.contains("stress stop: failure at 0"), "{text}");
-        assert!(text.contains("first iteration 0 seed 5"), "{text}");
+        assert!(
+            text.contains("wrong answer at iteration 0, seed 5"),
+            "{text}"
+        );
+        assert!(!text.contains("at iteration 1"), "{text}");
     }
+}
+
+/// Exercise real processes and the complete human renderer, including shrinking.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[test]
+fn representative_human_results_have_no_wire_or_rust_tokens() {
+    let f = Fixture::new();
+    configure(&f, "size={min=3,max=100}\nshrink_seeds=0\n");
+    f.program("tests.toml", "schema=1\n[[test]]\nid='sample-1'\ninput='tests/one.in'\nanswer='tests/one.ans'\norigin='custom'\nenabled=true\n");
+    f.program("tests/one.in", "3\n");
+    f.program("tests/one.ans", "3\n");
+    let wire = regex::Regex::new(r"\b[a-z][a-z0-9]*(?:_[a-z0-9]+)+\b").unwrap();
+    let units = regex::Regex::new(r"\b[0-9]+(?:\.[0-9]+)?\s*(?:ns|us|µs|μs)\b").unwrap();
+    let check = |output: &Output| {
+        let text = String::from_utf8_lossy(&output.stderr).into_owned();
+        assert!(!wire.is_match(&text), "{text}");
+        assert!(!units.is_match(&text), "{text}");
+        for forbidden in [
+            "{ ",
+            "Some(",
+            "None",
+            "executions finished",
+            "output differs",
+            "tokens comparison",
+        ] {
+            assert!(!text.contains(forbidden), "{forbidden}: {text}");
+        }
+        text
+    };
+    f.program("main.py", "print(input())\n");
+    let ok = check(&f.run(&["test"], 0));
+    assert!(ok.contains("OK  1/1 passed"), "{ok}");
+    let line = ok.lines().find(|s| s.starts_with("sample-1  OK")).unwrap();
+    assert!(line.contains(" ms") || line.contains(" s"), "{line}");
+    let clean = check(&f.run(&["stress", "--seed", "1", "--iterations", "3"], 0));
+    assert!(
+        clean.contains("no failure in 3 iterations (seeds 1–3,"),
+        "{clean}"
+    );
+    f.program("main.py", "print(-1)\n");
+    let wa = check(&f.run(&["test"], 1));
+    assert!(wa.contains("line 1, token 1: expected 3, got -1"), "{wa}");
+    assert!(wa.contains("WA  0/1 passed"), "{wa}");
+    f.program(
+        "main.py",
+        "import os, signal\nos.kill(os.getpid(), signal.SIGSEGV)\n",
+    );
+    let re = check(&f.run(&["test"], 1));
+    assert!(re.contains("segmentation fault (SIGSEGV)"), "{re}");
+    f.program("main.py", "import time\ntime.sleep(5)\n");
+    let tle = check(&f.run(&["test", "--deadline", "100ms"], 1));
+    assert!(
+        tle.contains("stopped after")
+            && tle.contains("time limit 0.1 s")
+            && tle.contains("TLE  0/1 passed"),
+        "{tle}"
+    );
+    f.program("main.py", "import sys\nprint('main.py:2:1: runtime error: illustrative finding', file=sys.stderr)\nsys.exit(1)\n");
+    let debug = check(&f.run(&["test", "--debug"], 1));
+    assert!(
+        debug.contains("debug build: time and memory limits are off"),
+        "{debug}"
+    );
+    assert!(
+        debug.contains("illustrative finding (UBSan) at main.py:2:1\n"),
+        "{debug}"
+    );
+    assert!(
+        debug.find("illustrative finding").unwrap() < debug.find("sample-1").unwrap(),
+        "{debug}"
+    );
+    // A recovered sanitizer finding can coexist with WA: the finding must come first.
+    f.program("main.py", "import sys\nprint('main.py:2:1: runtime error: recovered finding', file=sys.stderr)\nprint(-1)\n");
+    let recovered = check(&f.run(&["test", "--debug"], 1));
+    assert!(
+        recovered.find("recovered finding").unwrap() < recovered.find("expected 3").unwrap(),
+        "{recovered}"
+    );
+    let stress_debug = check(&f.run(
+        &["stress", "--debug", "--seed", "5", "--iterations", "1"],
+        1,
+    ));
+    assert!(
+        stress_debug.find("recovered finding").unwrap() < stress_debug.find("expected:").unwrap(),
+        "{stress_debug}"
+    );
+    f.program("main.py", "n=int(input())\nprint(n if n < 40 else -1)\n");
+    let failure = check(&f.run(
+        &["stress", "--seed", "5", "--iterations", "1", "--shrink"],
+        1,
+    ));
+    for text in [
+        "wrong answer at iteration 0, seed 5",
+        "shrunk from size 100",
+        "to size 40",
+        "expected: 40",
+        "actual:   -1",
+        "input: problems/A/stress/failures/",
+        "cpf stress --replay f-",
+        "cpf test add --from-stress f-",
+    ] {
+        assert!(failure.contains(text), "missing {text}: {failure}");
+    }
+    f.program(
+        "problem.toml",
+        "schema=1\n[problem]\nid='local:A'\n[config]\nlanguage='cpp'\n",
+    );
+    f.program("main.cpp", "#error illustrative compiler error\n");
+    let ce = check(&f.run(&["test"], 3));
+    assert!(
+        ce.contains("illustrative compiler error") && ce.contains("CE"),
+        "{ce}"
+    );
 }

@@ -54,7 +54,7 @@ REPLAY_CASES = {
 MIN_OUTPUT_LINES = 3
 # This is the complete substitution allowlist. No generic hex/number/path rule.
 # Group ``value`` is the volatile part; context is never replaced.
-DURATION = r"[0-9]+(?:\.[0-9]+)?(?:m [0-9]{2})? ?(?:ms|µs|μs|us|s)"
+DURATION = r"(?:<1 ms|[0-9]+(?:\.[0-9]+)?(?:m [0-9]{2})? ?(?:ms|µs|μs|us|s))"
 MEMORY = r"[0-9]+(?:\.[0-9]+)? (?:KiB|MiB|GiB|bytes|B)"
 JOB = "20261222120000000-6b1a9c3e4d8fa2c1"
 FAILURE_EPOCH = "7a3c9e21b8644f0da6e5128c93bf7402"
@@ -104,6 +104,7 @@ METRICS = (
     ("detail wall time", rf"\btime (?P<value>{DURATION}) /", "12 ms"),
     ("detail memory", rf"\bmemory (?P<value>{MEMORY})", "14.0 MiB"),
     ("transcript gaps", rf"\bgap (?P<value>{DURATION})", "1 ms"),
+    ("formatted transcript offsets", r"[ !]\+(?P<value> *(?:<1 ms|[0-9]+(?:\.[0-9]+)? (?:ms|s)|[0-9]+m [0-9]{2}s))(?= +)", lambda m: "1 ms".rjust(len(m['value']))),
     ("transcript offsets", r"[ !]\+(?P<value> *[0-9]+)us", lambda m: transcript_offset(len(m['value']))),
     ("transcript duration", rf"[0-9]+ chunks \| (?P<value>{DURATION})", "12 ms"),
     ("interactive session duration", rf"\| S [^|]+\| I [^|]+\| (?P<value>{DURATION})", "12 ms"),
@@ -115,6 +116,9 @@ METRICS = (
     ("live finished run time", rf"(?:✓|✗)(?P<value> +{DURATION})  \[", "    12 ms"),
     ("live spinner", rf"  (?P<value>{SPINNER})  (?=125 ms )", lambda m: "⠋" if ord(m['value']) > 127 else "|"),
     ("time bars", rf"(?:{CHIP} +|  {SPINNER}  ){DURATION} (?P<value>{GAUGE}) ", lambda m: "▰▱▱▱▱▱▱▱" if "▱" in m['value'] or "▰" in m['value'] else "#-------"),
+    ("CLI test wall time", rf"^\S+  (?:OK|WA|RE|TLE|MLE|OLE|PE|SC|UNCHECKED) +(?P<value>{DURATION})(?=  | *$)", "12 ms"),
+    ("CLI test memory", rf"^\S+  (?:OK|WA|RE|TLE|MLE|OLE|PE|SC|UNCHECKED) +{DURATION}  (?P<value>{MEMORY})", "3.1 MiB"),
+    ("clean stress elapsed", rf"no failure in [0-9]+ iterations \(seeds [0-9]+–[0-9]+, (?P<value>{DURATION})\)", "3.20 s"),
     ("stress elapsed", r"iterations from seed [0-9]+ in (?P<value>[0-9]+\.[0-9]{3})s", "0.125"),
     ("stress role wall times", r"(?:generator|brute|candidate): [0-9]+ runs, wall min/max/total (?P<value>[0-9]+/[0-9]+/[0-9]+) us", "12000/12000/12000"),
     ("retained binary bytes", r"failures: [0-9]+ saved, [0-9]+ promoted, [0-9]+ not saved, (?P<value>[0-9]+) binaries bytes", "768"),

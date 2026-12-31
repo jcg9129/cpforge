@@ -211,10 +211,7 @@ fn stress_uses_own_comparison_and_ignores_catalog_groups_and_overrides() {
     );
     let human = f.run(&["stress", "--seed", "0", "--iterations", "1"], 0);
     let human = String::from_utf8_lossy(&human.stderr);
-    assert!(
-        human.contains("overrides ignored") && human.contains("groups not applicable"),
-        "{human}"
-    );
+    assert!(human.contains("no failure in 1 iteration"), "{human}");
     // Saved failures can be assigned explicitly when imported into the catalog.
     f.program("main.py", "print('wrong')\n");
     let saved = f.search(&["--seed", "0", "--iterations", "1"], 1).unwrap();
@@ -333,7 +330,10 @@ fn iteration_progress_can_be_disabled_without_changing_search_results() {
             assert!(!stderr.contains("iteration 0:"), "{stderr}");
         }
         assert!(stderr.contains("stress start seed: 0"), "{stderr}");
-        assert!(stderr.contains("1 iterations from seed 0"), "{stderr}");
+        assert!(
+            stderr.contains("wrong answer at iteration 0, seed 0"),
+            "{stderr}"
+        );
         let doc = wire::read::read_json(&output.stdout).unwrap();
         assert_eq!(doc["stress"]["iterations"]["retired"], "1");
         assert_eq!(doc["stress"]["classes"][0]["class"], "candidate_failure");

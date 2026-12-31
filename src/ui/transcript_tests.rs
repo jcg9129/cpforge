@@ -100,7 +100,7 @@ fn ordered_partial_prefix_fixture_keeps_reads_forwards_and_terminal_markers() {
     assert!(matches!(&data.rows[6].kind, Kind::Marker(s) if s == "EOF"));
     assert!(matches!(&data.rows[7].kind, Kind::Marker(s) if s == "I exit 0"));
     assert!(matches!(&data.rows[9].kind, Kind::Marker(s) if s == "close | eof"));
-    assert!(matches!(&data.rows[12].kind, Kind::Marker(s) if s == "S signal 15 (TERM)"));
+    assert!(matches!(&data.rows[12].kind, Kind::Marker(s) if s == "S terminated (SIGTERM)"));
 }
 
 #[test]
@@ -190,9 +190,9 @@ fn strict_pause_threshold_and_explicit_gap_markers() {
     let data = Data::parse(&meta, &events, raw, false);
     assert_valid(&data);
     assert!(
-        data.rows.iter().any(
-            |r| matches!(&r.kind, Kind::Marker(s) if s.contains("3 records / 0 bytes dropped"))
-        )
+        data.rows
+            .iter()
+            .any(|r| matches!(&r.kind, Kind::Marker(s) if s.contains("3 records / 0 KiB dropped")))
     );
 }
 

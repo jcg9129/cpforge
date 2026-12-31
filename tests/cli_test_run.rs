@@ -817,10 +817,7 @@ mod execution {
         assert_eq!(document(&output), report);
         let stderr = stderr(&output);
         let lines: Vec<_> = stderr.lines().collect();
-        assert_eq!(
-            lines.last().copied(),
-            Some("3000/3000 passed (tokens comparison)")
-        );
+        assert_eq!(lines.last().copied(), Some("OK  3000/3000 passed"));
         let mut progress = 0;
         let mut warnings = false;
         for line in &lines[..lines.len() - 1] {
@@ -963,12 +960,7 @@ mod execution {
         let lines: Vec<_> = text.lines().collect();
         assert!(lines[0].starts_with("one  OK"));
         assert!(lines[1].starts_with("two  CANCELLED"));
-        assert!(
-            lines[2..lines.len() - 1]
-                .iter()
-                .any(|line| line.contains("CANCELLED"))
-        );
-        assert_eq!(lines.last(), Some(&"1/2 passed (tokens comparison)"));
+        assert_eq!(lines.last(), Some(&"CANCELLED  1/2 passed"));
         assert_eq!(document(&output), report);
     }
 
@@ -999,20 +991,13 @@ mod execution {
         assert_eq!(report["executions"].as_array().unwrap().len(), 10_000);
         assert_eq!(report["tests"].as_array().unwrap().len(), 10);
         let warnings = report["warnings"].as_array().unwrap();
-        // The writer took exactly one progress line before blocking. All
-        // result lines survive, and E finalizes the other progress as dropped.
-        // Persistence warnings precede it in the list; on a host slower than
-        // the E §6.2 service assumption, `queue_full` refusals can push it
-        // among the counted, unlisted warnings.
-        if let Some(warning) = warnings
-            .iter()
-            .find(|warning| warning["kind"] == "progress_dropped")
-        {
-            assert_eq!(warning["lines"], 9999);
-        } else {
-            assert_eq!(warnings.len(), 24);
-            assert!(report["warnings_dropped"].as_u64().unwrap() > 0);
-        }
+        // Non-interactive execution-count notices are omitted; only the ten
+        // ordered test aggregates remain, even while stderr is blocked.
+        assert!(
+            !warnings
+                .iter()
+                .any(|warning| warning["kind"] == "progress_dropped")
+        );
         let tq = paused.queued_at(&w);
         wait_until(tq + Duration::from_secs(1));
         paused.release();
@@ -1020,17 +1005,26 @@ mod execution {
         status(&output, 0);
         let text = stderr(&output);
         let lines: Vec<_> = text.lines().collect();
-        assert_eq!(lines[0], "1/10000 executions finished");
-        for (n, line) in lines[1..11].iter().enumerate() {
+        for (n, line) in lines[..10].iter().enumerate() {
             assert!(
                 line.starts_with(&format!("{}  OK  1000/1000 succeeded", ids[n])),
                 "{line}"
             );
         }
         assert!(
-            lines[11..lines.len() - 1]
+            lines[10..lines.len() - 1]
                 .iter()
-                .all(|line| line.starts_with("cpf: warning:"))
+                .all(|line| line.starts_with("cpf: warning:")
+                    || *line == "command exited with code 0"
+                    || *line == "[further command executions omitted; see the job report]"),
+            "{text}"
+        );
+        assert_eq!(
+            lines
+                .iter()
+                .filter(|line| **line == "command exited with code 0")
+                .count(),
+            20
         );
         assert_eq!(lines.last(), Some(&"OK"));
         assert_eq!(
@@ -1038,7 +1032,7 @@ mod execution {
                 .iter()
                 .filter(|line| line.contains("executions finished"))
                 .count(),
-            1
+            0
         );
         assert_eq!(w.report().1["warnings"], report["warnings"]);
         assert_published_or_queue_full(&w, &report, 10_000);
@@ -1060,7 +1054,7 @@ mod execution {
             "custom-2  WA",
             "custom-3  UNCHECKED",
             "not verified",
-            "1/3 passed (tokens comparison)",
+            "WA  1/3 passed",
         ] {
             assert!(text.contains(label), "{text}");
         }
@@ -1095,7 +1089,7 @@ mod execution {
             status(&output, if answer.is_some() { 0 } else { 4 });
             assert!(output.stdout.is_empty());
             assert!(stderr(&output).contains(if answer.is_some() {
-                "2/2 passed (tokens comparison)"
+                "OK  2/2 passed"
             } else {
                 "2 unchecked (no answer): not verified"
             }));
@@ -1108,12 +1102,12 @@ mod execution {
             (
                 "#include <unistd.h>\n#include <iostream>\nint main() { std::cout << 5 << std::endl; sleep(30); }\n",
                 "wall_deadline",
-                "TLE  wall deadline 1s",
+                "time limit 1 s",
             ),
             (
                 "#include <cstdlib>\nint main() { std::abort(); }\n",
                 "signal",
-                "RE  signal",
+                "aborted (SIGABRT)",
             ),
         ] {
             let w = Workspace::new(Some("cpp"));
@@ -1132,7 +1126,7 @@ mod execution {
             assert_eq!(build_spec["wall_deadline_us"], "90000000");
             assert_eq!(run_spec["wall_deadline_us"], "1000000");
             if expected == "wall_deadline" {
-                assert!(stderr(&output).contains("(output matched)"));
+                assert!(!stderr(&output).contains("(output matched)"));
                 assert_eq!(report["tests"][0]["check"]["kind"], "passed");
             }
         }
@@ -1173,7 +1167,8 @@ mod execution {
         assert_eq!(verdicts(&report), ["not_run", "not_run"]);
         assert_eq!(report["result"]["verdict"], "build_failed");
         assert!(stderr(&output).contains("CE"));
-        assert!(stderr(&output).contains("one  NOT RUN  build not succeeded"));
+        assert!(stderr(&output).contains("one  NOT RUN"));
+        assert!(stderr(&output).contains("build not succeeded"));
         assert_eq!(report["executions"].as_array().unwrap().len(), 3);
         for execution in report["executions"].as_array().unwrap().iter().skip(1) {
             assert_eq!(execution["coverage"]["kind"], "skipped");
@@ -1245,7 +1240,11 @@ mod execution {
             w.write("problems/A/tests/candidate.in", "5\n");
             let output = w.run(&["test", "--json"]);
             status(&output, 4);
-            assert!(stderr(&output).contains("no tests: nothing verified"));
+            assert!(
+                stderr(&output).contains(
+                    "no tests: add one with `cpf test add --input <file> --answer <file>`"
+                )
+            );
             let (dir, report) = w.report();
             assert_eq!(report["build"]["result"]["kind"], "succeeded");
             assert_eq!(report["result"]["verdict"], "no_tests");
@@ -1297,7 +1296,9 @@ mod execution {
             status(&output, code);
             assert_eq!(verdicts(&document(&output)), [verdict]);
             if code == 5 {
-                assert!(stderr(&output).contains("CHECKER-FAILED  invalid answer"));
+                let text = stderr(&output);
+                assert!(text.contains("one  CHECKER-FAILED"), "{text}");
+                assert!(text.contains("invalid answer"), "{text}");
             }
         }
     }

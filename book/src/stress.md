@@ -98,9 +98,11 @@ cpf stress --seed 5 --iterations 1 --shrink
 
 ![Stress finds a wrong answer and shrinks it](images/generated/stress.svg)
 
-The first input is `4 7`: the brute prints `Even`, but the candidate prints
-`Odd`. Read the failure class and reason, then the saved id and shrink
-summary. Shrinking reruns the generator and judge at smaller sizes; it does
+The first input is `4 7`: the brute force solution prints `Even`, but your solution prints
+`Odd`. The result starts with `wrong answer at iteration 0, seed 5`, then
+shows the shrunk size, expected and actual lines, and the workspace-relative
+input path. It includes commands to replay the saved example and add it as
+a test. Shrinking reruns the generator and judge at smaller sizes; it does
 not delete arbitrary bytes or prove a globally minimal input. With this seed,
 size 1 passes and size 2 reproduces the bug as `2 1`.
 
@@ -143,6 +145,9 @@ cpf stress --seed 5 --iterations 20 --no-iteration-progress
 ```
 
 ![Twenty deterministic iterations find no failure](images/generated/stress-clean.svg)
+
+A clean result reads `no failure in 20 iterations (seeds 5–24, 3.20 s)`
+(the measured time varies). Detailed counters remain in the JSON report.
 
 `--no-iteration-progress` keeps this bounded search's output independent of
 how often the progress timer fires. Passing these iterations is evidence for

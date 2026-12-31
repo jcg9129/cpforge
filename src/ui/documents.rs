@@ -569,9 +569,9 @@ pub fn submission(bytes: &[u8]) -> Result<Submission> {
     let mut lines = vec![format!("Version: {}", text(member(s, "id")?)?)];
     for file in array(member(s, "files")?)? {
         lines.push(format!(
-            "{} ({} bytes)",
+            "{} ({})",
             summary_head(member(file, "path")?),
-            text(member(file, "bytes")?)?
+            crate::human::memory_limit(read::read_u64(member(file, "bytes")?).ok())
         ));
     }
     let clipboard = member(s, "clipboard")?;
@@ -684,7 +684,7 @@ mod tests {
         let summary =
             submission(include_bytes!("../../tests/fixtures/submit/submit.json")).unwrap();
         assert!(summary.contains("v-20261124T153012345Z-1a2b3c4d"));
-        assert!(summary.contains("main.cpp (7 bytes)"));
+        assert!(summary.contains("main.cpp (0.007 KiB)"));
         assert!(summary.contains("Clipboard: not_requested"));
         for bytes in [
             include_bytes!("../report/wire/fixtures/error.json").as_slice(),

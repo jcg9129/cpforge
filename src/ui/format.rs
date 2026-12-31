@@ -26,104 +26,7 @@ pub fn problem_label(
     super::view::clipped_line(ratatui::text::Line::from(label), 0, width, theme)
 }
 
-pub fn duration(us: Option<u64>) -> String {
-    let Some(us) = us else { return "-".into() };
-    if us < 1_000 {
-        return format!("{} ms", decimal(us as f64 / 1000.0, 3));
-    }
-    if us < 1_000_000 {
-        return format!("{} ms", us / 1000);
-    }
-    if us < 60_000_000 {
-        return format!("{} s", decimal(us as f64 / 1_000_000.0, 2));
-    }
-    format!("{}m {:02}s", us / 60_000_000, us / 1_000_000 % 60)
-}
-fn decimal(value: f64, precision: usize) -> String {
-    format!("{value:.precision$}")
-        .trim_end_matches('0')
-        .trim_end_matches('.')
-        .to_owned()
-}
-pub fn time_limit(us: Option<u64>) -> String {
-    us.map(|us| format!("{} s", decimal(us as f64 / 1_000_000.0, 3)))
-        .unwrap_or_else(|| "-".into())
-}
-pub fn memory_limit(bytes: Option<u64>) -> String {
-    bytes
-        .map(|n| format!("{} MiB", decimal(n as f64 / 1_048_576.0, 2)))
-        .unwrap_or_else(|| "-".into())
-}
-pub fn memory(recorded: &str) -> String {
-    recorded
-        .split_whitespace()
-        .next()
-        .and_then(|s| s.parse::<u64>().ok())
-        .map(|n| format!("{:.1} MiB", n as f64 / 1_048_576.0))
-        .unwrap_or_else(|| "-".into())
-}
-pub fn exit(class: &str, recorded: &str) -> String {
-    match class {
-        "wall_deadline" | "cpu_time_limit" | "session_limit" => return "time limit".into(),
-        "memory_limit" => return "memory limit".into(),
-        _ => {}
-    }
-    let status: Value = serde_json::from_str(recorded).unwrap_or(Value::Null);
-    match status["kind"].as_str() {
-        Some("exited") => status["code"].as_i64().map(|n| format!("exit {n}")),
-        Some("signalled") => status["signal"].as_i64().map(|n| {
-            let name = match n {
-                2 => "INT",
-                3 => "QUIT",
-                6 => "ABRT",
-                9 => "KILL",
-                11 => "SEGV",
-                13 => "PIPE",
-                15 => "TERM",
-                24 => "XCPU",
-                _ => "",
-            };
-            if name.is_empty() {
-                format!("signal {n}")
-            } else {
-                format!("signal {n} ({name})")
-            }
-        }),
-        _ => None,
-    }
-    .unwrap_or_else(|| "-".into())
-}
-pub fn human(token: &str) -> String {
-    match token {
-        "exited_zero" | "passed" | "succeeded" => "passed".into(),
-        "token_mismatch" => "different token".into(),
-        "line_mismatch" => "different line".into(),
-        "byte_mismatch" => "different byte".into(),
-        "count_mismatch" => "different count".into(),
-        "class_mismatch" => "unexpected value type".into(),
-        "integer_mismatch" => "different integer".into(),
-        "tolerance" | "ulp_excess" => "outside tolerance".into(),
-        "wall_deadline" | "cpu_time_limit" | "session_limit" => "time limit".into(),
-        "nonzero_exit" => "nonzero exit".into(),
-        "new" | "unknown" => "todo".into(),
-        _ => token.replace('_', " "),
-    }
-}
-pub fn chip(verdict: &str) -> &'static str {
-    match verdict {
-        "passed" | "succeeded" | "OK" => " OK  ",
-        "wrong_answer" | "WA" => " WA  ",
-        "wall_deadline" | "cpu_time_limit" | "session_limit" => " TLE ",
-        "memory_limit" => " MLE ",
-        "signal" | "nonzero_exit" => " RE  ",
-        "build_failed" => " CE  ",
-        "output_budget" | "output_rejected" => " OLE ",
-        "scored" => " SC  ",
-        "presentation_error" => " PE  ",
-        "infrastructure" | "internal_error" | "checker_failed" | "refused" => " ERR ",
-        _ => super::theme::Glyphs::UNICODE.pending,
-    }
-}
+pub use crate::human::{chip, duration, exit, human, memory, memory_limit, time_limit};
 pub fn short_id(id: &str) -> String {
     id.chars()
         .skip(id.chars().count().saturating_sub(6))
@@ -346,9 +249,9 @@ mod tests {
             (0, "0 ms"),
             (6_370, "6 ms"),
             (1_507_057, "1.51 s"),
-            (59_000_000, "59 s"),
+            (59_000_000, "59.00 s"),
             (63_000_000, "1m 03s"),
-            (2, "0.002 ms"),
+            (2, "<1 ms"),
         ] {
             assert_eq!(duration(Some(us)), expected);
         }
@@ -377,7 +280,7 @@ mod tests {
             (
                 "signal",
                 r#"{"kind":"signalled","signal":9,"core_dumped":false}"#,
-                "signal 9 (KILL)",
+                "killed (SIGKILL)",
             ),
             (
                 "signal",

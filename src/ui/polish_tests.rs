@@ -523,12 +523,12 @@ fn tiny_times_have_a_mark_and_theme_modes_keep_monochrome_cues() {
         state.ascii = true;
         let terminal = draw(&mut state, width, height);
         let text = buffer_text(terminal.backend().buffer());
-        assert!(text.contains("0.001 ms"), "{text}");
+        assert!(text.contains("<1 ms"), "{text}");
         assert!(text.contains('#'), "{text}");
         state.mouse.percent = Some(25);
         let terminal = draw(&mut state, width, height);
         let text = buffer_text(terminal.backend().buffer());
-        assert!(text.contains("0.001 ms"), "{text}");
+        assert!(text.contains("<1 ms"), "{text}");
         assert!(text.contains('#'), "{text}");
     }
     let plain = Theme::new(false);

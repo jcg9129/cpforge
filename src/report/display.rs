@@ -8,6 +8,7 @@ use super::{
     OutputFileType, RoleBuildCause, RoleBuildResult, RoleName, Score,
 };
 use crate::compare::Diag;
+use crate::human;
 use crate::supervisor::{LocalLimit, Measurement};
 use std::time::Duration;
 
@@ -22,12 +23,43 @@ pub const fn comparator_token(comparator: &crate::config::Comparator) -> &'stati
 
 /// Render typed labels using bounded, escaped comparator diagnostics.
 pub fn render_label(display: &DisplayLabel) -> String {
-    let mut parts = vec![display.token.map_or("", LabelToken::wire_token).to_owned()];
+    let mut parts =
+        vec![human::verdict(display.token.map_or("", LabelToken::wire_token)).to_owned()];
     let submitted_failure = display.qualifiers.iter().any(|q| matches!(q, Qualifier::OutputFile { outcome, .. } if matches!(outcome.as_ref(), OutputFile::Submitted { .. }))) && matches!(display.token, Some(LabelToken::WrongAnswer | LabelToken::OutputRejected));
     if submitted_failure {
         parts[0].push(':');
     }
     for qualifier in &display.qualifiers {
+        if matches!(
+            qualifier,
+            Qualifier::Comparator(_)
+                | Qualifier::Measurement(_)
+                | Qualifier::InstalledLimit(LocalLimit::CpuTime { .. })
+        ) {
+            continue;
+        }
+        if matches!(qualifier, Qualifier::InstalledLimit(_))
+            && !matches!(
+                display.token,
+                Some(LabelToken::RuntimeError | LabelToken::MemoryLimit)
+            )
+        {
+            continue;
+        }
+        if matches!(
+            display.token,
+            Some(
+                LabelToken::RuntimeError
+                    | LabelToken::TimeLimit
+                    | LabelToken::CpuTimeLimit
+                    | LabelToken::MemoryLimit
+            )
+        ) && matches!(
+            qualifier,
+            Qualifier::OutputDiffers(_) | Qualifier::OutputMatched
+        ) {
+            continue;
+        }
         let text = match qualifier {
             Qualifier::Comparator(mode) => format!("{mode} comparison"),
             Qualifier::TwoPassStage(stage) => (*stage).into(),
@@ -46,7 +78,7 @@ pub fn render_label(display: &DisplayLabel) -> String {
                             format!("missing submitted output {name}")
                         }
                         super::SubmittedOutput::TooLarge { .. } => {
-                            format!("submitted output exceeds {budget} bytes")
+                            format!("submitted output exceeds {}", human::size(*budget))
                         }
                         _ => format!("submitted output {name}"),
                     },
@@ -68,7 +100,7 @@ pub fn render_label(display: &DisplayLabel) -> String {
                         format!("too many files in the working directory to find {name}")
                     }
                     OutputFile::TooLarge { budget, .. } => {
-                        format!("output file {name}: more than {budget} bytes")
+                        format!("output file {name}: more than {}", human::size(*budget))
                     }
                     _ => format!("output file {name}"),
                 };
@@ -82,51 +114,62 @@ pub fn render_label(display: &DisplayLabel) -> String {
                 deadline,
                 measured_wall,
             } => {
-                let mut text = deadline.map_or_else(
-                    || "wall deadline".into(),
-                    |d| format!("wall deadline {}s", d.as_secs_f64()),
+                let mut text = measured_wall.map_or_else(
+                    || "time limit reached".into(),
+                    |wall| {
+                        format!(
+                            "stopped after {}",
+                            human::duration(Some(wall.as_micros() as u64))
+                        )
+                    },
                 );
-                if let Some(wall) = measured_wall {
+                if let Some(limit) = deadline {
                     text.push_str(&format!(
-                        "; measured wall {}s (root, observed)",
-                        wall.as_secs_f64()
+                        " (time limit {})",
+                        human::time_limit(Some(limit.as_micros() as u64))
                     ));
                 }
                 text
             }
             Qualifier::Signal {
                 signal,
-                name,
                 core_dumped,
+                ..
             } => format!(
-                "signal {}{}",
-                name.clone().unwrap_or_else(|| signal.to_string()),
+                "{}{}",
+                human::signal(*signal),
                 if *core_dumped { " (core dumped)" } else { "" }
             ),
             Qualifier::Exit { code, .. } => format!("exit code {code}"),
-            Qualifier::NotRun(reason) => reason.wire_token().replace('_', " "),
+            Qualifier::NotRun(reason) => human::human(reason.wire_token()),
             Qualifier::PrimaryCause(cause) => match cause {
                 InfrastructureCause::NotStarted { reason } => {
-                    format!("not started: {}", reason.wire_token().replace('_', " "))
+                    format!("not started: {}", human::human(reason.wire_token()))
                 }
                 InfrastructureCause::CaptureLoss { stream, loss } => format!(
                     "{} capture: {}",
                     stream.wire_token(),
-                    loss.wire_token().replace('_', " ")
+                    human::human(loss.wire_token())
                 ),
                 InfrastructureCause::SupervisorError { error } => {
-                    format!("supervisor: {}", error.wire_token().replace('_', " "))
+                    format!("supervisor: {}", human::human(error.wire_token()))
                 }
-                other => other.wire_token().replace('_', " "),
+                other => human::human(other.wire_token()),
             },
-            Qualifier::Invariant(invariant) => invariant.wire_token().replace('_', " "),
-            Qualifier::BuildCause(cause) => cause.wire_token().replace('_', " "),
+            Qualifier::Invariant(invariant) => human::human(invariant.wire_token()),
+            Qualifier::BuildCause(cause) => human::human(cause.wire_token()),
             Qualifier::OutputBudget { streams, budgets } => streams
                 .streams()
                 .map(|stream| {
                     budgets.iter().find(|(s, _)| *s == stream).map_or_else(
                         || format!("{} output budget", stream.wire_token()),
-                        |(_, bytes)| format!("{} output budget {bytes} bytes", stream.wire_token()),
+                        |(_, bytes)| {
+                            format!(
+                                "{} output budget {}",
+                                stream.wire_token(),
+                                human::size(*bytes)
+                            )
+                        },
                     )
                 })
                 .collect::<Vec<_>>()
@@ -144,22 +187,33 @@ pub fn render_label(display: &DisplayLabel) -> String {
                     format!("{value}/{max} ({})", aggregation_text(*aggregation))
                 }
                 AggregateScore::Incomplete { missing, .. } => incomplete_score(*missing),
-                AggregateScore::NoTests { .. } => "no tests: nothing verified".into(),
+                AggregateScore::NoTests { .. } => {
+                    "no tests: add one with `cpf test add --input <file> --answer <file>`".into()
+                }
             },
             Qualifier::RoleBuild { role, cause } => {
-                format!("{} build: {}", role.wire_token(), role_build_cause(cause))
+                format!(
+                    "{} build: {}",
+                    human::human(role.wire_token()),
+                    role_build_cause(cause)
+                )
             }
             Qualifier::PeerAllowanceExpired => "did not exit after the interactor finished".into(),
             Qualifier::SessionDeadline(deadline) => deadline.map_or_else(
                 || "session deadline".into(),
-                |d| format!("session deadline {}s", d.as_secs_f64()),
+                |d| {
+                    format!(
+                        "session time limit {}",
+                        human::time_limit(Some(d.as_micros() as u64))
+                    )
+                },
             ),
             Qualifier::Idle(interval) => interval.map_or_else(
                 || "no successful forwarding observed".into(),
                 |d| {
                     format!(
-                        "no successful forwarding observed for {} s",
-                        d.as_secs_f64()
+                        "no successful forwarding observed for {}",
+                        human::duration(Some(d.as_micros() as u64))
                     )
                 },
             ),
@@ -171,7 +225,10 @@ pub fn render_label(display: &DisplayLabel) -> String {
                 format!("cpu limit soft {seconds}s, hard {}s", seconds + 1)
             }
             Qualifier::InstalledLimit(LocalLimit::AddressSpace { bytes }) => {
-                format!("local address-space limit {bytes} bytes")
+                format!(
+                    "memory limit {} was set; an allocation may have failed",
+                    human::size(*bytes)
+                )
             }
             Qualifier::InstalledLimit(LocalLimit::CgroupMemory { bytes }) => {
                 format!("cgroup memory limit {}", memory_mib(*bytes))
@@ -180,13 +237,15 @@ pub fn render_label(display: &DisplayLabel) -> String {
                 format!("sampled memory limit {}", memory_mib(*bytes))
             }
             Qualifier::InstalledLimit(LocalLimit::JobCommit { bytes }) => {
-                format!("local job-commit limit {bytes} bytes")
+                format!("memory limit {} was set", human::size(*bytes))
             }
             other => other
                 .fixed_text()
-                .map_or_else(|| format!("{other:?}"), str::to_owned),
+                .map_or_else(|| human::human(other.wire_token()), str::to_owned),
         };
-        parts.push(text);
+        if !text.is_empty() {
+            parts.push(text);
+        }
     }
     parts.join(if submitted_failure { " " } else { "  " })
 }
@@ -223,11 +282,12 @@ fn run_cause(class: &RunClass) -> String {
             signal,
             core_dumped,
         } => format!(
-            "signal {signal}{}",
+            "{}{}",
+            human::signal(*signal),
             if *core_dumped { " (core dumped)" } else { "" }
         ),
         RunClass::NonzeroExit { code } => format!("exit code {code}"),
-        _ => class.wire_token().replace('_', " "),
+        _ => human::human(class.wire_token()),
     }
 }
 fn role_build_cause(cause: &RoleBuildCause) -> String {
@@ -236,7 +296,11 @@ fn role_build_cause(cause: &RoleBuildCause) -> String {
         RoleBuildCause::MissingOutput { .. } => "missing output".into(),
         RoleBuildCause::GeneratedProgramInvalid { .. } => "generated program invalid".into(),
         RoleBuildCause::OutputTooLarge { bytes, cap } => {
-            format!("output too large: {bytes} bytes, cap {cap}")
+            format!(
+                "output too large: {}, limit {}",
+                human::size(*bytes),
+                human::size(*cap)
+            )
         }
     }
 }
@@ -285,18 +349,18 @@ impl JudgedDisplayEvidence {
     }
     fn render(&self) -> String {
         match self {
-            Self::Deciding { role, message } => {
-                let mut text = judge_role_text(*role).to_owned();
-                if let Some(message) = message {
-                    // Match the shared line sanitization before quoting. The
-                    // progress sink applies the shared line-size cap afterward.
+            Self::Deciding { message, .. } => {
+                message.as_ref().map_or_else(String::new, |message| {
                     let head: String = String::from_utf8_lossy(&message.head)
                         .chars()
                         .map(|c| if c.is_control() { ' ' } else { c })
                         .collect();
-                    text.push_str(&format!(": \"{head}\""));
-                }
-                text
+                    if head.trim().is_empty() {
+                        String::new()
+                    } else {
+                        format!("\"{head}\"")
+                    }
+                })
             }
             Self::Failure {
                 role,
@@ -890,10 +954,20 @@ pub fn label(subject: LabelSubject<'_>, context: &DisplayContext) -> DisplayLabe
         qualifiers.push(Qualifier::BuildCause(cause.clone()));
     }
     if token == Some(LabelToken::CpuTimeLimit) {
-        let text = context.cpu_limit.map_or_else(
-            || "time limit (cpu)".into(),
-            |e| format!("time limit (cpu), signal {}, CPU {} us", e.signal, e.cpu_us),
+        let mut text = context.cpu_limit.map_or_else(
+            || "CPU time limit reached".into(),
+            |e| format!("used {}", human::cpu_time(e.cpu_us)),
         );
+        if let Some(seconds) = context
+            .installed_limits
+            .iter()
+            .find_map(|limit| match limit {
+                LocalLimit::CpuTime { seconds } => Some(seconds),
+                _ => None,
+            })
+        {
+            text.push_str(&format!(" (limit {seconds} s)"));
+        }
         qualifiers.push(Qualifier::CpuEvidence(text));
     }
     if context.memory_oom_observed {
@@ -920,7 +994,7 @@ pub fn label(subject: LabelSubject<'_>, context: &DisplayContext) -> DisplayLabe
                         || {
                             format!(
                                 "unavailable: {}",
-                                m.reason.as_deref().unwrap_or("accounting_failed")
+                                human::human(m.reason.as_deref().unwrap_or("accounting_failed"))
                             )
                         },
                         memory_mib,
@@ -932,7 +1006,7 @@ pub fn label(subject: LabelSubject<'_>, context: &DisplayContext) -> DisplayLabe
             |bytes| format!("cgroup memory limit {}", memory_mib(bytes)),
         );
         qualifiers.push(Qualifier::MemoryEvidence(format!(
-            "OOM kill observed ({source}, peak {peak})"
+            "memory limit exceeded: OOM kill observed ({source}, peak {peak})"
         )));
     }
     if token == Some(LabelToken::MemoryLimit) {
@@ -1079,9 +1153,17 @@ impl SummaryTemplate {
                 passed,
                 selected,
                 comparator,
-            } => format!("{passed}/{selected} passed ({comparator} comparison)"),
+            } => {
+                if *comparator == "tokens" {
+                    format!("{passed}/{selected} passed")
+                } else {
+                    format!("{passed}/{selected} passed ({comparator} comparison)")
+                }
+            }
             Self::Unchecked { count } => format!("{count} unchecked (no answer): not verified"),
-            Self::NoTests => "no tests: nothing verified".into(),
+            Self::NoTests => {
+                "no tests: add one with `cpf test add --input <file> --answer <file>`".into()
+            }
             Self::Checker {
                 passed,
                 selected,
@@ -1102,7 +1184,7 @@ impl SummaryTemplate {
                 match checking {
                     InteractiveChecking::Interactor => "interactor",
                     InteractiveChecking::Checker => "checker",
-                    InteractiveChecking::InteractorChecker => "interactor_checker",
+                    InteractiveChecking::InteractorChecker => "interactor and checker",
                 }
             ),
             Self::Points {
@@ -1160,28 +1242,20 @@ pub fn summary(template: SummaryTemplate, completed: bool, recorded_intent: bool
 }
 
 fn memory_mib(bytes: u64) -> String {
-    let q = (u128::from(bytes) * 1000 + 524288) / 1048576;
-    let fraction = format!("{:03}", q % 1000);
-    let fraction = fraction.trim_end_matches('0');
-    if fraction.is_empty() {
-        format!("{} MiB", q / 1000)
-    } else {
-        format!("{}.{fraction} MiB", q / 1000)
-    }
+    human::size(bytes)
 }
 
 #[cfg(test)]
 mod memory_quantity_tests {
     #[test]
-    fn mib_quantities_round_half_up_with_widened_arithmetic() {
+    fn binary_sizes_are_compact_and_do_not_overflow() {
         for (bytes, expected) in [
-            (0, "0 MiB"),
-            (524, "0 MiB"),
-            (525, "0.001 MiB"),
-            (1_049_100, "1 MiB"),
-            (1_049_101, "1.001 MiB"),
+            (0, "0 KiB"),
+            (525, "0.513 KiB"),
+            (3277, "3.2 KiB"),
+            (1_049_101, "1 MiB"),
             (536_870_912, "512 MiB"),
-            (u64::MAX, "17592186044416 MiB"),
+            (u64::MAX, "17179869184 GiB"),
         ] {
             assert_eq!(super::memory_mib(bytes), expected);
         }

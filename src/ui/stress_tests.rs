@@ -286,7 +286,7 @@ fn drops_cut_recovery_and_windows_refusal_follow_the_shared_reader() {
     );
     assert!(!state.active);
     assert!(!state.stress.running);
-    assert!(state.note.contains("Cut stream"));
+    assert!(state.note.contains("Lost the live output"));
     assert!(
         effects.iter().any(
             |e| matches!(e, Effect::Stress(work) if matches!(work.as_ref(), Work::Final { .. }))

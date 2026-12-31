@@ -846,14 +846,11 @@ fn display_profiles_change_only_target_check_display() {
     checker.result.class = Some(r::RunClass::NonzeroExit { code: 2 });
     report.executions.push(checker);
     let mut documents = Vec::new();
-    // Report §2.8 requires the deciding judge's role; profiles change only
-    // the label and retain the presentation-error and judge qualifiers.
+    // The report retains the deciding role; human summaries name the checker.
+    // Profiles change only the label and retain the typed judge qualifiers.
     for (profile, expected) in [
-        (r::DisplayProfile::Cpf, "PE  presentation error  checker"),
-        (
-            r::DisplayProfile::JudgeCf,
-            "WA  presentation error  checker",
-        ),
+        (r::DisplayProfile::Cpf, "PE  presentation error"),
+        (r::DisplayProfile::JudgeCf, "WA  presentation error"),
     ] {
         report.details.target.as_mut().unwrap().check = Some(r::CheckConfig {
             run_twice: None,

@@ -38,6 +38,7 @@ mod fetch_command;
 mod fsck;
 mod hooks;
 pub mod http;
+pub mod human;
 pub mod job_command;
 pub mod jobs;
 mod list;

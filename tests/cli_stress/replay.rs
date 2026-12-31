@@ -129,7 +129,7 @@ fn st_p02_current_candidate_passes_and_human_says_not_reproduced() {
     let out = f.run(&["stress", "--replay", id(&saved)], 0);
     let human = String::from_utf8_lossy(&out.stderr);
     assert!(human.contains("not reproduced"));
-    assert!(human.contains("saved candidate_failure, replay passed"));
+    assert!(human.contains("no failure in 1 iteration"));
 }
 
 #[test]
@@ -160,7 +160,7 @@ fn st_p03_controlled_candidate_reproduction_and_changed_class() {
     let out = f.run(&["stress", "--replay", id(&saved)], 5);
     let human = String::from_utf8_lossy(&out.stderr);
     assert!(human.contains("not reproduced"));
-    assert!(human.contains("saved candidate_failure, replay oracle_failure"));
+    assert!(human.contains("brute force exited with code 1"));
 }
 
 #[test]

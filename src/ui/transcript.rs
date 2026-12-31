@@ -59,7 +59,7 @@ impl Session {
             directions
                 .and_then(|d| d.get(index))
                 .and_then(|d| read::read_u64(&d["read"]).ok())
-                .map(|n| n.to_string())
+                .map(crate::human::size)
                 .unwrap_or_else(|| "unavailable".into())
         };
         let status = transcript["kind"].as_str().unwrap_or("unavailable");
@@ -77,9 +77,9 @@ impl Session {
             dir: transcript["dir"].as_str().map(str::to_owned),
             status: if status == "gapped" {
                 format!(
-                    "gapped | {} records / {} bytes dropped",
+                    "gapped | {} records / {} dropped",
                     transcript["dropped_records"].as_str().unwrap_or("?"),
-                    transcript["dropped_bytes"].as_str().unwrap_or("?")
+                    crate::human::memory_limit(read::read_u64(&transcript["dropped_bytes"]).ok())
                 )
             } else if status == "failed" {
                 format!("failed | {}", transcript["error"].as_str().unwrap_or("?"))
@@ -98,7 +98,7 @@ impl Session {
                 interactor_exit,
                 fmt::duration(read::read_u64(&session["timing"]["elapsed_us"]).ok())
             ),
-            counts: format!("S -> I {} bytes | I -> S {} bytes", count(0), count(1)),
+            counts: format!("S -> I {} | I -> S {}", count(0), count(1)),
         }))
     }
 }
@@ -560,7 +560,10 @@ impl Transport {
                 return Err("invalid transcript gap".into());
             }
             self.gapped = true;
-            row.kind = Kind::Marker(format!("GAP | {records} records / {bytes} bytes dropped"));
+            row.kind = Kind::Marker(format!(
+                "GAP | {records} records / {} dropped",
+                crate::human::size(bytes)
+            ));
             return Ok(row);
         }
         row.offset = number(value, "offset")?;

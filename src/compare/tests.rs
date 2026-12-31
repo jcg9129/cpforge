@@ -1375,3 +1375,57 @@ fn several_mib_stream_with_constant_state_and_borrowed_items() {
         CheckOutcome::Passed
     );
 }
+
+#[test]
+fn human_diagnostics_put_expected_first_and_show_one_position() {
+    for (mode, output, answer, expected) in [
+        (
+            Comparator::Tokens,
+            "-1",
+            "3",
+            "line 1, token 1: expected 3, got -1",
+        ),
+        (
+            Comparator::Tokens,
+            "",
+            "3",
+            "expected 1 token, got 0 (first missing: 3)",
+        ),
+        (
+            Comparator::Tokens,
+            "3 4",
+            "3",
+            "expected 1 token, got 2 (first extra: 4)",
+        ),
+        (
+            Comparator::Lines,
+            "wrong\n",
+            "right\n",
+            "line 1: expected right, got wrong",
+        ),
+        (
+            Comparator::Lines,
+            "",
+            "right\n",
+            "expected 1 line, got 0 (first missing: right)",
+        ),
+        (Comparator::Exact, "x", "y", "expected \"y\", got \"x\""),
+    ] {
+        let CheckOutcome::Failed(diag) =
+            check(&mode, output.as_bytes(), Some(answer.as_bytes()), true)
+        else {
+            panic!("expected mismatch")
+        };
+        assert_eq!(diag.to_string(), expected);
+    }
+    let prefix = " ".repeat(200);
+    let diag = tokens(
+        format!("{prefix}bad").as_bytes(),
+        format!("{prefix}good").as_bytes(),
+    )
+    .unwrap_err();
+    assert_eq!(
+        diag.to_string(),
+        "line 1, column 201: expected good, got bad"
+    );
+}

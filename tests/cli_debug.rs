@@ -178,13 +178,16 @@ mod cpp {
         let human = f.run(&["test", "--debug"]);
         let stderr = String::from_utf8_lossy(&human.stderr);
         assert!(
-            stderr.contains("[debug]")
+            stderr.contains("debug build:")
                 && (stderr.contains("libstdc++ debug")
                     || stderr.contains("libc++ hardening")
                     || stderr.contains("AddressSanitizer")),
             "{stderr}"
         );
-        assert!(!stderr.lines().any(|line| line.trim() == "RE"), "{stderr}");
+        assert!(
+            stderr.lines().any(|line| line == "RE  0/1 passed"),
+            "{stderr}"
+        );
         cpforge::report::wire::read::read_document_kind(&debug.stdout).unwrap();
     }
 
@@ -200,8 +203,11 @@ mod cpp {
         let stderr = String::from_utf8_lossy(&normal.stderr);
         assert_eq!(normal.status.code(), Some(1));
         assert!(stderr.contains("exit code 1"), "{stderr}");
-        assert!(stderr.lines().any(|line| line.trim() == "RE"), "{stderr}");
-        assert!(!stderr.contains("[debug]"), "{stderr}");
+        assert!(
+            stderr.lines().any(|line| line == "RE  0/1 passed"),
+            "{stderr}"
+        );
+        assert!(!stderr.contains("debug build:"), "{stderr}");
 
         let debug = f.run(&["test", "--debug"]);
         let stderr = String::from_utf8_lossy(&debug.stderr);
@@ -210,23 +216,24 @@ mod cpp {
             stderr.contains("RE  illustrative diagnostic (UBSan) at main.py:2:1"),
             "{stderr}"
         );
-        assert!(!stderr.lines().any(|line| line.trim() == "RE"), "{stderr}");
         assert!(
-            stderr.contains(
-                "[debug] inherited time/memory limits off; explicit profile limits apply"
-            ),
+            stderr.lines().any(|line| line == "RE  0/1 passed"),
             "{stderr}"
         );
         assert!(
-            stderr.contains("0/1 passed (tokens comparison)"),
+            stderr.contains("debug build: time and memory limits are off"),
             "{stderr}"
         );
+        assert!(stderr.contains("0/1 passed"), "{stderr}");
 
         f.write("problems/a/main.py", "raise SystemExit(1)\n");
         let unexplained = f.run(&["test", "--debug"]);
         let stderr = String::from_utf8_lossy(&unexplained.stderr);
         assert_eq!(unexplained.status.code(), Some(1));
-        assert!(stderr.lines().any(|line| line.trim() == "RE"), "{stderr}");
+        assert!(
+            stderr.lines().any(|line| line == "RE  0/1 passed"),
+            "{stderr}"
+        );
     }
 
     #[test]

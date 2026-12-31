@@ -270,6 +270,17 @@ class SubstitutionTests(unittest.TestCase):
         self.assertEqual(normalised(' +        9us   read 2 B @0 3'),
                          ' +      431us   read 2 B @0 3')
 
+    def test_compact_cli_measurements_and_clean_stress(self):
+        self.assertEqual(
+            normalised('sample-1  WA   0.84 s  4.7 MiB  line 1, token 1: expected 3, got -1'),
+            'sample-1  WA   12 ms  3.1 MiB  line 1, token 1: expected 3, got -1')
+        self.assertEqual(
+            normalised('no failure in 500 iterations (seeds 1–500, 4.67 s)'),
+            'no failure in 500 iterations (seeds 1–500, 3.20 s)')
+        self.assertEqual(
+            normalised(' +      <1 ms   read 0.002 KiB @0 3'),
+            ' +       1 ms   read 0.002 KiB @0 3')
+
     def test_stress_cli_timings_and_artifact_bytes(self):
         self.assertEqual(normalised('1 iterations from seed 1 in 0.113s'),
                          '1 iterations from seed 1 in 0.125s')

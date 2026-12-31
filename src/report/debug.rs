@@ -29,9 +29,10 @@ impl SanitizerFinding {
         format!(
             "{} ({tool}){}",
             self.message,
-            self.location
-                .as_ref()
-                .map_or(String::new(), |s| format!(" at {s}"))
+            self.location.as_ref().map_or(String::new(), |s| format!(
+                " at {}",
+                s.trim_end_matches(':')
+            ))
         )
     }
 }
@@ -43,6 +44,25 @@ pub struct DebugReport {
     pub findings: Vec<SanitizerFinding>,
     pub findings_dropped: u32,
 }
+impl DebugReport {
+    /// Advisory findings precede any comparison in both test and stress output.
+    pub fn human_lines(&self, runtime_failure: impl Fn(&SanitizerFinding) -> bool) -> Vec<String> {
+        let mut lines = vec![
+            "debug build: time and memory limits are off (explicit profile limits still apply)"
+                .into(),
+        ];
+        for finding in &self.findings {
+            let prefix = if runtime_failure(finding) {
+                "RE"
+            } else {
+                "sanitizer finding"
+            };
+            lines.push(format!("{prefix}  {}", finding.human()));
+        }
+        lines
+    }
+}
+
 impl From<crate::config::DebugRun> for DebugReport {
     fn from(value: crate::config::DebugRun) -> Self {
         Self {

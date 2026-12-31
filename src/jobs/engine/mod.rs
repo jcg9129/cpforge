@@ -1447,18 +1447,25 @@ impl<'probe> Engine<'probe> {
                 details.warnings.extend(warnings);
                 executions.extend(members);
                 for test in &results {
-                    if let Some(progress) = &progress {
+                    if let Some(progress) = progress
+                        .as_ref()
+                        .filter(|_| details.target.as_ref().is_none_or(|t| t.debug.is_none()))
+                    {
                         progress.result(&format!(
                             "{}  {}",
                             test.frozen.id,
-                            report::render_label(&judging::display(
-                                test,
-                                &executions,
-                                comparator.as_ref().expect("test comparator"),
-                                ready.target.as_ref().expect("test target"),
-                                &config.report_config(),
-                                None,
-                            ))
+                            render_test_label(
+                                &judging::display(
+                                    test,
+                                    &executions,
+                                    comparator.as_ref().expect("test comparator"),
+                                    ready.target.as_ref().expect("test target"),
+                                    &config.report_config(),
+                                    None,
+                                ),
+                                &test,
+                                &executions
+                            )
                         ));
                     }
                     if let Some(report::TestVerdict::InternalError { invariant }) = test.verdict {
@@ -1616,18 +1623,25 @@ impl<'probe> Engine<'probe> {
                         },
                     );
                 }
-                if let Some(progress) = &progress {
+                if let Some(progress) = progress
+                    .as_ref()
+                    .filter(|_| details.target.as_ref().is_none_or(|t| t.debug.is_none()))
+                {
                     progress.result(&format!(
                         "{}  {}{}",
                         test_report.frozen.id,
-                        report::render_label(&judging::display(
+                        render_test_label(
+                            &judging::display(
+                                &test_report,
+                                &executions,
+                                comparator.as_ref().expect("test comparator"),
+                                ready.target.as_ref().expect("test target"),
+                                &config.report_config(),
+                                None
+                            ),
                             &test_report,
-                            &executions,
-                            comparator.as_ref().expect("test comparator"),
-                            ready.target.as_ref().expect("test target"),
-                            &config.report_config(),
-                            None
-                        )),
+                            &executions
+                        ),
                         original.map_or_else(String::new, |v| rerun_suffix(
                             &test_report,
                             v.verdict.as_ref()
@@ -2036,7 +2050,10 @@ impl<'probe> Engine<'probe> {
                     session: None,
                     rerun: None,
                 };
-                if let Some(progress) = &progress {
+                if let Some(progress) = progress
+                    .as_ref()
+                    .filter(|_| details.target.as_ref().is_none_or(|t| t.debug.is_none()))
+                {
                     let context = report::DisplayContext {
                         output_file: file_io
                             .as_ref()
@@ -2091,7 +2108,7 @@ impl<'probe> Engine<'probe> {
                     progress.result(&format!(
                         "{}  {}",
                         test_report.frozen.id,
-                        report::render_label(&display)
+                        render_test_label(&display, &test_report, std::slice::from_ref(&execution))
                     ));
                 }
                 tests.push(test_report);
@@ -2136,16 +2153,6 @@ impl<'probe> Engine<'probe> {
                 done: executions.len() as u32 + 1,
                 total: planned_count,
             });
-            if let Some(progress) = progress
-                .as_ref()
-                .filter(|_| !matches!(kind, JobKind::Test | JobKind::Run))
-            {
-                progress.offer(&format!(
-                    "{}/{} executions finished",
-                    executions.len() + 1,
-                    planned_count
-                ));
-            }
             if kind == JobKind::Hook {
                 record_hook(&mut details, &execution);
             }
@@ -2200,22 +2207,29 @@ impl<'probe> Engine<'probe> {
                         },
                     );
                 }
-                if let Some(progress) = &progress {
+                if let Some(progress) = progress
+                    .as_ref()
+                    .filter(|_| details.target.as_ref().is_none_or(|t| t.debug.is_none()))
+                {
                     progress.result(&format!(
                         "{}  {}",
                         test_report.frozen.id,
-                        report::render_label(&judging::display(
+                        render_test_label(
+                            &judging::display(
+                                &test_report,
+                                &executions,
+                                comparator.as_ref().expect("test comparator"),
+                                ready.target.as_ref().expect("test target"),
+                                details
+                                    .target
+                                    .as_ref()
+                                    .and_then(|t| t.check.as_ref())
+                                    .expect("judged config"),
+                                file_io.as_ref(),
+                            ),
                             &test_report,
-                            &executions,
-                            comparator.as_ref().expect("test comparator"),
-                            ready.target.as_ref().expect("test target"),
-                            details
-                                .target
-                                .as_ref()
-                                .and_then(|t| t.check.as_ref())
-                                .expect("judged config"),
-                            file_io.as_ref(),
-                        ))
+                            &executions
+                        )
                     ));
                 }
                 tests.push(test_report);
@@ -2299,18 +2313,25 @@ impl<'probe> Engine<'probe> {
                     Some((output, first, skip)),
                 );
                 first += own_runs.len() as u32;
-                if let Some(progress) = &progress {
+                if let Some(progress) = progress
+                    .as_ref()
+                    .filter(|_| details.target.as_ref().is_none_or(|t| t.debug.is_none()))
+                {
                     progress.result(&format!(
                         "{}  {}",
                         test.id,
-                        report::render_label(&judging::display(
+                        render_test_label(
+                            &judging::display(
+                                &test_report,
+                                &executions,
+                                comparator.as_ref().expect("file comparator"),
+                                target,
+                                config,
+                                None
+                            ),
                             &test_report,
-                            &executions,
-                            comparator.as_ref().expect("file comparator"),
-                            target,
-                            config,
-                            None
-                        ))
+                            &executions
+                        )
                     ));
                 }
                 tests.push(test_report);
@@ -2738,10 +2759,10 @@ impl<'probe> Engine<'probe> {
                 );
                 if let Some([min, median, max]) = group.wall {
                     line.push_str(&format!(
-                        "; wall min/median/max {} / {} / {} s",
-                        min.as_secs_f64(),
-                        median.as_secs_f64(),
-                        max.as_secs_f64()
+                        "; wall min/median/max {} / {} / {}",
+                        crate::human::duration(Some(min.as_micros() as u64)),
+                        crate::human::duration(Some(median.as_micros() as u64)),
+                        crate::human::duration(Some(max.as_micros() as u64))
                     ));
                 }
                 progress.result(&line);
@@ -2791,7 +2812,35 @@ impl<'probe> Engine<'probe> {
             &progress,
             details.stress.as_ref().filter(|_| playback.is_none()),
         ) {
-            for line in stress.result_lines(cancel.start.elapsed()) {
+            if let Some(debug) = details.target.as_ref().and_then(|t| t.debug.as_ref()) {
+                for line in debug.human_lines(|_| false) {
+                    progress.result(&line);
+                }
+                if debug.safety_deadline
+                    && stress
+                        .classes
+                        .iter()
+                        .flatten()
+                        .flat_map(|class| &class.diagnostics)
+                        .any(|diag| diag.decision.reason == "wall_deadline")
+                {
+                    progress.result("TLE  debug safety deadline");
+                }
+            }
+            for line in stress.result_lines_in(
+                cancel.start.elapsed(),
+                &ready.workspace,
+                ready
+                    .problem
+                    .as_ref()
+                    .and_then(|p| p.dir.strip_prefix(&ready.workspace).ok())
+                    .unwrap_or_else(|| std::path::Path::new("")),
+                ready
+                    .owner
+                    .directory()
+                    .strip_prefix(&ready.workspace)
+                    .unwrap_or_else(|_| std::path::Path::new("")),
+            ) {
                 progress.result(&line);
             }
         }
@@ -4490,7 +4539,7 @@ fn rerun_suffix(test: &TestReport, original: Option<&report::SessionVerdict>) ->
                     report::SessionVerdict::InternalPolicyError => "internal_policy_error",
                 },
             };
-            format!(" | not reproduced (was {verdict})")
+            format!(" | not reproduced (was {})", crate::human::human(verdict))
         }
         None => " | not compared".into(),
     }
@@ -4498,3 +4547,50 @@ fn rerun_suffix(test: &TestReport, original: Option<&report::SessionVerdict>) ->
 
 #[cfg(test)]
 pub(crate) mod tests;
+
+/// Compact measured columns, shared by serial, parallel and final debug test lines.
+pub(crate) fn render_test_label(
+    display: &report::DisplayLabel,
+    test: &TestReport,
+    executions: &[ExecutionReport],
+) -> String {
+    let runs = executions.iter().filter(|e| {
+        e.plan.index >= test.first_execution
+            && e.plan.index < test.first_execution + test.execution_count
+            && e.plan.stage == Stage::Run
+    });
+    let mut wall = None;
+    let mut memory = None;
+    for e in runs {
+        if let Some(ExecutionRecord::Started(root)) = e.evidence.as_deref() {
+            if let Some(value) = root.timing.wall {
+                wall = Some(wall.unwrap_or(Duration::ZERO) + value);
+            }
+            for m in &root.measurements {
+                if m.unit == crate::supervisor::Unit::Bytes {
+                    if let Some(value) = m.value {
+                        memory = Some(memory.unwrap_or(0).max(value));
+                    }
+                }
+            }
+        }
+    }
+    let rendered = report::render_label(display);
+    let (verdict, cause) = rendered.split_once("  ").unwrap_or((&rendered, ""));
+    let mut text = format!(
+        "{verdict:<3}  {}",
+        crate::human::duration(
+            test.session
+                .as_ref()
+                .map(|s| s.timing.elapsed_us)
+                .or_else(|| wall.map(|d| d.as_micros() as u64))
+        )
+    );
+    if let Some(bytes) = memory {
+        text.push_str(&format!("  {}", crate::human::size(bytes)));
+    }
+    if !cause.is_empty() {
+        text.push_str(&format!("  {cause}"));
+    }
+    text
+}

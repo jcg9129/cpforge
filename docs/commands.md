@@ -791,9 +791,32 @@ mode/scale; a compare override on a points problem gives scale/0. Answer
 policy follows each effective judge; interactive overrides refuse in phase 2.
 Human output marks overrides; reports include `tests[].check_override` and
 nullable checker `name` in roles/judges. Stress ignores overrides and groups,
-uses the problem's own judge, and reports that effective judge explicitly.
+uses the problem's own judge. A checker is named in test summaries.
 
 ## Output and exit status
+
+Human test lines show the verdict, elapsed time and measured memory, for example
+`sample-1  OK   12 ms  3.1 MiB`. Wrong answers explain expected and actual
+values once: `line 1, token 1: expected 3, got -1`, or
+`expected 1 token, got 0 (first missing: 3)`. Runtime and limit failures name
+the cause, such as `segmentation fault (SIGSEGV)`,
+`stopped after 2.00 s (time limit 2 s)`, or `used 1.00 s CPU (limit 1 s)`,
+without comparing incomplete output. Local memory allowances are hints;
+`MLE` requires measured limit evidence. The summary merges verdict and count:
+`WA  1/2 passed`. Default token comparison is implicit; other comparators and
+checkers are named in the summary. Empty catalogs show how to add a test.
+Debug findings precede result lines and comparisons. Non-interactive output
+omits execution-count progress notices.
+
+Human stress results start with the finding, for example
+`wrong answer at iteration 0, seed 5`. They show the shrunk input size,
+workspace-relative saved input path, expected and actual lines, and commands
+`cpf stress --replay <id>` and `cpf test add --from-stress <id>` for saved
+batch solution failures. Helper failures name the generator, brute force,
+validator or checker and its exit cause. A clean search prints, for example,
+`no failure in 500 iterations (seeds 1–500, 3.20 s)`. Detailed counters and
+binary sizes remain available in the report. JSON and event schemas are
+unchanged by human presentation.
 
 Solution verdict tokens are `passed`, `wrong_answer`, `presentation_error`,
 `scored`, `wall_deadline`, `cpu_time_limit`, `session_limit`, `idle`,

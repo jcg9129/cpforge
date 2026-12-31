@@ -656,7 +656,7 @@ fn file_io_labels_keep_wa_and_diagnostic_class_labels() {
     );
     assert_eq!(
         r::render_label(&label),
-        "OLE  output file out.txt: more than 4096 bytes"
+        "OLE  output file out.txt: more than 4 KiB"
     );
     let summary = r::summary(
         r::SummaryTemplate::Passed {
@@ -668,10 +668,7 @@ fn file_io_labels_keep_wa_and_diagnostic_class_labels() {
         false,
     )
     .with_file_io();
-    assert_eq!(
-        summary.render(),
-        "1/1 passed (tokens comparison) (file I/O)"
-    );
+    assert_eq!(summary.render(), "1/1 passed (file I/O)");
     for (verdict, exit) in [
         (r::JobVerdict::WrongAnswer, 1),
         (r::JobVerdict::OutputBudget, 1),

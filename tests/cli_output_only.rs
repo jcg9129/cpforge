@@ -218,7 +218,7 @@ fn output_cap_is_enforced_while_capturing_and_partial_copies_are_removed() {
             let out = f.run(&["test"], 1);
             assert!(
                 String::from_utf8_lossy(&out.stderr)
-                    .contains("OUTPUT-REJECTED: submitted output exceeds 4 bytes")
+                    .contains("OUTPUT-REJECTED: submitted output exceeds 0.004 KiB")
             );
         }
     }

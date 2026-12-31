@@ -2969,18 +2969,18 @@ fn ten_thousand_execution_flood_keeps_ten_ordered_test_aggregates() {
     assert_eq!(report.data().tests.len(), 10);
     assert_eq!(report.data().aggregates.len(), 10);
     assert_eq!(report.data().result.verdict, JobVerdict::Succeeded);
-    assert_eq!(queue.close(), 10_000);
+    assert_eq!(queue.close(), 0);
     assert!(
-        report
+        !report
             .data()
             .details
             .warnings
             .iter()
-            .any(|warning| matches!(warning.kind, WarningKind::ProgressDropped { lines: 10_000 }))
+            .any(|warning| matches!(warning.kind, WarningKind::ProgressDropped { .. }))
     );
-    let text = stderr.finish(&["warning: 10000 progress lines dropped".into(), "OK".into()]);
+    let text = stderr.finish(&["OK".into()]);
     let lines: Vec<_> = text.lines().collect();
-    assert_eq!(lines.len(), 13);
+    assert_eq!(lines.len(), 12);
     for (n, line) in lines[1..11].iter().enumerate() {
         assert!(
             line.starts_with(&format!("t{n}  OK  1000/1000 succeeded")),
@@ -2988,11 +2988,8 @@ fn ten_thousand_execution_flood_keeps_ten_ordered_test_aggregates() {
         );
         assert!(line.contains("wall min/median/max"));
     }
-    assert_eq!(
-        &lines[11..],
-        &["warning: 10000 progress lines dropped", "OK"]
-    );
-    assert_eq!(queue.close(), 10_000);
+    assert_eq!(&lines[11..], &["OK"]);
+    assert_eq!(queue.close(), 0);
 }
 
 struct ReleasePersistenceGate(Arc<tokio::sync::Notify>);

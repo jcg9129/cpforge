@@ -241,150 +241,207 @@ impl StressReport {
         self.cleanup_failed = result.cleanup_failed;
     }
 
+    #[cfg(test)]
     pub(crate) fn result_lines(&self, elapsed: Duration) -> Vec<String> {
+        self.result_lines_in(
+            elapsed,
+            std::path::Path::new(""),
+            std::path::Path::new("problems/A"),
+            std::path::Path::new(".cpforge/runs/job"),
+        )
+    }
+
+    pub(crate) fn result_lines_in(
+        &self,
+        elapsed: Duration,
+        workspace: &std::path::Path,
+        problem: &std::path::Path,
+        job: &std::path::Path,
+    ) -> Vec<String> {
+        use crate::human;
         let start = match self.schedule {
             Schedule::Search { start_seed, .. } => start_seed,
             Schedule::Replay { seed, .. } => seed,
         };
-        let mut lines = vec![
-            format!(
-                "{} iterations from seed {start} in {:.3}s",
-                self.counters.retired,
-                elapsed.as_secs_f64()
-            ),
-            format!(
-                "stress stop: {} at {}",
-                self.stop.reason.token(),
-                self.stop.iteration.map_or_else(
-                    || "none".into(),
-                    |k| {
-                        // Admission stops before the next iteration; shrink retains the failing one.
-                        let iteration = if self.stop.reason == super::StopReason::Failure
-                            && self.shrink.is_none()
-                            && matches!(self.schedule, Schedule::Search { .. })
-                        {
-                            k.saturating_sub(1)
-                        } else {
-                            k
-                        };
-                        iteration.to_string()
-                    }
-                )
-            ),
-        ];
-        for (index, class) in IterationClass::ALL.into_iter().enumerate() {
-            if let Some(aggregate) = &self.classes[index] {
+        if self.stop.reason == StopReason::BuildFailed {
+            return Vec::new();
+        }
+        let mut lines = Vec::new();
+        if self.failures.is_empty() {
+            let count = self.counters.retired;
+            if matches!(
+                self.stop.reason,
+                StopReason::Iterations | StopReason::TimeBudget | StopReason::Replay
+            ) {
+                if count == 0 {
+                    lines.push(format!(
+                        "no iterations ran ({})",
+                        human::human(self.stop.reason.token())
+                    ));
+                } else {
+                    let end = start.saturating_add(count - 1);
+                    let noun = if count == 1 {
+                        "iteration"
+                    } else {
+                        "iterations"
+                    };
+                    lines.push(format!(
+                        "no failure in {count} {noun} (seeds {start}–{end}, {})",
+                        human::duration(Some(elapsed.as_micros() as u64))
+                    ));
+                }
+            } else {
                 lines.push(format!(
-                    "{}: {}, first iteration {} seed {}",
-                    class.token(),
-                    self.counters.classes[index],
-                    aggregate.first.0,
-                    aggregate.first.1
+                    "stress stopped: {} after {count} iterations",
+                    human::human(self.stop.reason.token())
                 ));
             }
         }
-        if let Some(shrink) = &self.shrink {
-            lines.push(format!(
-                "shrink: {}/{} -> {}/{}, {} attempts ({})",
-                shrink.from.size,
-                shrink.from.bytes,
-                shrink.to.size,
-                shrink.to.bytes,
-                shrink.attempts,
-                shrink.stop
-            ));
-            lines.push(match shrink.publication {
-                SaveOutcome::Promoted => {
-                    let mut best = shrink.original.clone();
-                    best.shrunk = shrink.best_attempt.is_some();
-                    format!("original: {}; best saved: {best}", shrink.original)
-                }
-                outcome => {
-                    let reason = match outcome {
-                        SaveOutcome::Staged(reason) => reason.token(),
-                        SaveOutcome::NotSaved(reason) => reason.token(),
-                        SaveOutcome::Promoted => unreachable!(),
-                    };
-                    format!(
-                        "original: {}; best staged: {}; publication failed: {reason}",
-                        shrink.original,
-                        shrink.publication_path.display()
-                    )
-                }
-            });
-        }
         for failure in &self.failures {
-            // Report §8: the id or "not saved", then the saved outcome.
-            let (id, saved) = match failure.saved {
-                SaveOutcome::Promoted => (
-                    failure.id.to_string(),
-                    format!("promoted binaries {}", failure.binaries.token()),
-                ),
-                SaveOutcome::Staged(reason) => (
-                    failure.id.to_string(),
-                    format!("not_promoted {}", reason.token()),
-                ),
-                SaveOutcome::NotSaved(reason) => (
-                    "not saved".to_owned(),
-                    format!("not_saved {}", reason.token()),
-                ),
+            let decision = failure.decision;
+            let role = decision
+                .role
+                .map_or_else(|| "stress".into(), |r| human::human(r.token()));
+            let run = failure
+                .runs
+                .iter()
+                .find(|(r, _)| Some(*r) == decision.role)
+                .map(|(_, c)| c);
+            let comparison = decision.class == IterationClass::CandidateFailure
+                && matches!(
+                    decision.reason,
+                    "token_mismatch"
+                        | "line_mismatch"
+                        | "byte_mismatch"
+                        | "count_mismatch"
+                        | "class_mismatch"
+                        | "integer_mismatch"
+                        | "tolerance"
+                        | "ulp_excess"
+                        | "score_below_threshold"
+                        | "wrong_answer"
+                        | "presentation_error"
+                );
+            let cause = if comparison {
+                "wrong answer".into()
+            } else {
+                match run {
+                    Some(r::RunClass::Signal { signal, .. }) => {
+                        format!("{role}: {}", human::signal(*signal))
+                    }
+                    Some(r::RunClass::NonzeroExit { code }) => {
+                        format!("{role} exited with code {code}")
+                    }
+                    _ => format!("{role}: {}", human::human(decision.reason)),
+                }
             };
             lines.push(format!(
-                "{id}: {} {} {} seed {} {saved}",
-                failure.decision.class.token(),
-                failure.decision.role.map_or("none", |r| r.token()),
-                failure.decision.reason,
-                failure.seed,
+                "{cause} at iteration {}, seed {}",
+                failure.id.iteration, failure.seed
             ));
-        }
-        for class in IterationClass::ALL.into_iter().filter(|c| c.failing()) {
-            if let Some(diag) = self.classes[class.index()]
+            let shrink = self.shrink.as_ref().filter(|s| s.original == failure.id);
+            let mut id = failure.id.clone();
+            let (saved, path) = if let Some(shrink) = shrink {
+                id.shrunk = shrink.best_attempt.is_some();
+                lines.push(format!(
+                    "  shrunk from size {} ({}) to size {} ({}) in {} attempts",
+                    shrink.from.size,
+                    human::size(shrink.from.bytes),
+                    shrink.to.size,
+                    human::size(shrink.to.bytes),
+                    shrink.attempts
+                ));
+                let path = if matches!(shrink.publication, SaveOutcome::Staged(_)) {
+                    job.join(&shrink.publication_path)
+                } else {
+                    shrink.publication_path.clone()
+                };
+                (shrink.publication, path)
+            } else {
+                (
+                    failure.saved,
+                    match failure.saved {
+                        SaveOutcome::Promoted => {
+                            problem.join("stress/failures").join(id.to_string())
+                        }
+                        _ => job.join("failures").join(id.to_string()),
+                    },
+                )
+            };
+            // A shrunk example has its own output; don't describe it using the original comparison.
+            let preview = |name: &str| -> Option<String> {
+                use std::io::Read;
+                let file = crate::jobs::engine::judge_files::open_regular(
+                    &workspace.join(&path).join(name),
+                )
+                .ok()?;
+                let mut bytes = Vec::new();
+                file.take(256).read_to_end(&mut bytes).ok()?;
+                let text = String::from_utf8_lossy(&bytes);
+                Some(text.lines().take(3).collect::<Vec<_>>().join(" / "))
+            };
+            let expected = if self.two_pass {
+                "out/brute_run2"
+            } else {
+                "out/brute"
+            };
+            let actual = if self.two_pass {
+                "out/candidate_run2"
+            } else {
+                "out/candidate"
+            };
+            if comparison && !self.interactive {
+                if let (Some(expected), Some(actual)) = (preview(expected), preview(actual)) {
+                    lines.push(format!("  expected: {expected}"));
+                    lines.push(format!("  actual:   {actual}"));
+                } else if let Some(diag) = self.classes[decision.class.index()]
+                    .as_ref()
+                    .and_then(|a| a.diagnostics.first())
+                {
+                    let text = String::from_utf8_lossy(&diag.text.head);
+                    if !text.trim().is_empty() {
+                        lines.push(format!("  {text}"));
+                    }
+                }
+            } else if let Some(diag) = self.classes[decision.class.index()]
                 .as_ref()
                 .and_then(|a| a.diagnostics.first())
             {
-                lines.push(format!(
-                    "{}: {}",
-                    class.token(),
-                    String::from_utf8_lossy(&diag.text.head)
-                ));
+                let text = String::from_utf8_lossy(&diag.text.head);
+                if !text.trim().is_empty() {
+                    lines.push(format!("  {text}"));
+                }
+            }
+            match saved {
+                SaveOutcome::Promoted => {
+                    lines.push(format!("  input: {}", path.join("input").display()));
+                    lines.push(format!("  replay: cpf stress --replay {id}"));
+                    if decision.class == IterationClass::CandidateFailure && !self.interactive {
+                        lines.push(format!("  keep it: cpf test add --from-stress {id}"));
+                    }
+                }
+                SaveOutcome::Staged(reason) => lines.push(format!(
+                    "  input saved in {} ({}); publication failed",
+                    path.join("input").display(),
+                    human::human(reason.token())
+                )),
+                SaveOutcome::NotSaved(reason) => lines.push(format!(
+                    "  input not saved: {}",
+                    human::human(reason.token())
+                )),
             }
         }
         if let Some(replay) = &self.replay {
-            let current = IterationClass::ALL
-                .into_iter()
-                .find(|c| self.counters.classes[c.index()] != 0)
-                .map_or("none", IterationClass::token);
             lines.push(format!(
-                "replay {} -> {}: {} (saved {}, replay {current})",
+                "replay {}: {}",
                 replay.requested,
-                replay.of,
                 if replay.reproduced {
                     "reproduced"
                 } else {
                     "not reproduced"
-                },
-                replay.original_class
+                }
             ));
         }
-        for (role, timing) in BatchRole::ORDER
-            .into_iter()
-            .map(|role| (role, self.timing[role.index()]))
-        {
-            if let Some([min, max, total]) = timing.wall {
-                lines.push(format!(
-                    "{}: {} runs, wall min/max/total {min}/{max}/{total} us",
-                    role.token(),
-                    timing.runs
-                ));
-            }
-        }
-        lines.push(format!(
-            "failures: {} saved, {} promoted, {} not saved, {} binaries bytes",
-            self.counters.saved,
-            self.counters.promoted,
-            self.counters.not_saved,
-            self.binaries_bytes
-        ));
         if !self.cleanup_failed.paths.is_empty() {
             lines.push(format!(
                 "stress cleanup: {} leftover paths",
@@ -460,7 +517,8 @@ pub(super) fn run_warnings(
                     bytes,
                 },
                 message: format!(
-                    "CwdOverflow: working directory exceeded its byte limit ({bytes} bytes)"
+                    "working directory exceeded its size limit ({})",
+                    crate::human::size(bytes)
                 ),
             },
         );

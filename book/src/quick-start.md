@@ -64,8 +64,9 @@ cpf test
 ![The missing final 1 gets a wrong answer](images/generated/quick-wrong.svg)
 
 `WA` means the output differs from the answer. The diagnostic reports the
-missing final token: the expected sequence ends in `1`, while this solution
-ends in `2`. Print the final `1` after the loop:
+missing final token: `expected 8 tokens, got 7 (first missing: 1)`.
+The result ends with `WA  0/1 passed`. Each test line also shows elapsed
+time and memory when measured. Print the final `1` after the loop:
 
 ```cpp
 #include <iostream>

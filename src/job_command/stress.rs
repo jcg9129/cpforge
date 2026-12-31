@@ -6,6 +6,7 @@ use crate::jobs::engine::stress::{
 };
 use crate::report::RoleName;
 use std::cell::Cell;
+use std::io::IsTerminal;
 use std::time::Duration;
 mod binaries;
 
@@ -45,7 +46,7 @@ impl StressSearch {
 }
 impl JobCommand for StressSearch {
     fn iteration_progress(&self) -> bool {
-        self.iteration_progress
+        self.iteration_progress && std::io::stderr().is_terminal()
     }
     fn transcript_playback(&self) -> Option<&crate::cli::TranscriptPlayback> {
         self.playback.as_ref()
@@ -181,20 +182,7 @@ impl JobCommand for StressSearch {
             lines.push("stress: build failed; no iterations ran.".into());
             return lines;
         }
-        let mut lines = Vec::new();
-        // The verdict token: a test-job label would call a harness failure
-        // an invalid answer.
-        let judge = data
-            .details
-            .target
-            .as_ref()
-            .and_then(|t| t.check.as_ref())
-            .map_or("compare", |c| c.kind.wire_token());
-        lines.push(format!(
-            "effective judge: {judge}; catalog overrides ignored; groups not applicable"
-        ));
-        lines.push(format!("stress: {}", data.result.verdict.wire_token()));
-        lines
+        Vec::new()
     }
 }
 

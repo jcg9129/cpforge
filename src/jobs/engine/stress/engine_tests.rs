@@ -1725,17 +1725,13 @@ async fn human_delivery(real: bool, iterations: u64) {
         .unwrap();
     assert!(dropped > 0);
     let lines = stress(&report).result_lines(report.data().timing.duration);
-    assert_eq!(lines.len(), 14);
-    assert!(lines[7].starts_with("candidate_failure:"));
-    for (role, line) in BatchRole::ALL.into_iter().zip(&lines[8..13]) {
-        assert!(line.starts_with(&format!(
-            "{}: {iterations} runs, wall min/max/total ",
-            role.token()
-        )));
-    }
-    assert_eq!(
-        lines[13],
-        "failures: 0 saved, 0 promoted, 3 not saved, 0 binaries bytes"
+    assert_eq!(lines.len(), 6);
+    assert!(lines[0].contains("at iteration 3, seed 22"));
+    assert!(lines.iter().any(|line| line.contains("input not saved")));
+    assert!(
+        !lines
+            .iter()
+            .any(|line| line.contains("wall min/max/total") || line.contains("candidate_failure"))
     );
     let mut final_lines: Vec<_> = report
         .data()
@@ -1748,21 +1744,12 @@ async fn human_delivery(real: bool, iterations: u64) {
     let output = writer.finish(&final_lines);
     let actual: Vec<_> = std::str::from_utf8(&output).unwrap().lines().collect();
     let mut expected = vec!["startup diagnostic".to_owned()];
-    assert!(actual[1].starts_with(&format!("{iterations} iterations from seed 19 in ")));
+    assert_eq!(actual[1], lines[0]);
     let mut expected_lines = lines.clone();
-    expected_lines[0] = actual[1].to_owned(); // elapsed is rendered before F
+    expected_lines[0] = actual[1].to_owned();
     expected.extend(expected_lines);
     expected.extend(final_lines);
     assert_eq!(actual, expected);
-    assert_eq!(lines[1], format!("stress stop: iterations at {iterations}"));
-    assert!(lines[2].starts_with(&format!(
-        "passed: {}, first iteration 0 seed 19",
-        iterations - 3
-    )));
-    assert!(lines[3].starts_with("candidate_failure: 3, first iteration 3 seed 22"));
-    for line in &lines[4..7] {
-        assert!(line.starts_with("not saved: candidate_failure checker wrong_answer"));
-    }
     assert_eq!(actual.last(), Some(&"summary"));
     wire(&report);
     drop((report, persistence, executor));
@@ -2386,15 +2373,7 @@ fn role_timing_aggregates_use_each_roles_started_runs() {
             .filter(|line| line.contains("wall min/max/total"))
             .map(String::as_str)
             .collect();
-        assert_eq!(
-            timings,
-            [
-                "generator: 3 runs, wall min/max/total 10/12/22 us",
-                "brute: 3 runs, wall min/max/total 30/32/93 us",
-                "candidate: 2 runs, wall min/max/total 40/42/82 us",
-                "checker: 2 runs, wall min/max/total 50/52/102 us",
-            ]
-        );
+        assert!(timings.is_empty()); // detailed counters remain in the report above
         drop((report, persistence, executor));
         released_budget(&budget).await;
     });
@@ -2679,8 +2658,8 @@ fn two_pass_unverified_passes_are_saved_judge_failures() {
             }
             assert!(summary.result_lines(Duration::ZERO).iter().any(|line| {
                 line.contains(&format!(
-                    "judge_failure {} checking_unverified",
-                    role.token()
+                    "{}: checking unverified",
+                    crate::human::human(role.token())
                 ))
             }));
             let value = wire(&report);
