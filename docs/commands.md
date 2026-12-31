@@ -517,9 +517,61 @@ to the current directory, even with `--problem`; an omitted answer option
 infers a sibling `.ans` if present. `--no-answer` suppresses inference;
 `--id` overrides the default valid, available input stem. `ls` lists
 registered tests, unregistered inputs and stray answers. `enable`/`disable`
-edit the exact id. See [catalog details](../README.md#test-catalogs).
+edit the exact id. See [catalog details](#test-catalog-details).
 Job options such as `--case`, `--profile`, machine output and playback
 cannot be combined with catalog subcommands.
+
+### Test catalog details
+
+For an existing selected problem, `cpf test ls` lists registered tests, then
+unregistered `*.in` candidates and stray `*.ans` files. It reads without a
+workspace lock or recovery and reports invalid catalogs and unhealthy files.
+The output is for people and is not a stable machine format. A named answer
+is shown as `present` with a separate health error if it cannot be used;
+`empty` requires a healthy zero-byte file, and `absent` means no answer was
+registered.
+
+`cpf test register tests/example.in` registers an existing input, using its
+sibling `example.ans` if present and reporting that choice on stderr. Use
+`--no-answer` to omit it, `--answer <file>` to choose one, or `--id <id>` when
+the stem is invalid or already taken. Relative paths are resolved lexically
+from the **current directory**, including when `--problem` selects a
+different problem; absolute paths are also accepted for the same lexical
+destination. There is no fallback to paths relative to that problem:
+from the workspace root, for example, use
+`cpf --problem A test register problems/local/A/tests/example.in`. Files can be
+links to regular data; registration never copies or changes them.
+
+`cpf test add --input <file> [--answer <file>]` copies a new custom test and
+prints its id (`custom-1`, `custom-2`, ...). Omit `--answer` for no reference
+answer; an empty answer file is a present, empty answer. Either source may
+be `-` for stdin, but both cannot be stdin. Paths are relative to the current
+directory and may name streams, including FIFOs and links. Both sources are
+captured with bounded memory in private OS temporary files before locking;
+read errors publish nothing. Captures are removed on normal exit, including
+failure; a crash can leave them for OS cleanup.
+
+Published test files are never overwritten or deleted. A failure after input
+publication reports the committed paths, that they are not registered, and
+the failing step and cause. `cpf test ls` shows unregistered inputs as
+candidates; a retry may allocate the next number. A durability warning means
+the publication committed and the transaction continued.
+
+`cpf test enable <id>` and `cpf test disable <id>` change registered entries
+by exact id spelling. Discovery does not register or run files. Bare
+`cpf test` builds the solution and judges enabled tests using frozen copies
+of the inputs and answers.
+
+Catalogs use ordered `[[test]]` tables; omit the tables for an empty catalog.
+Discovery recognizes the literal lowercase `.in` and `.ans` suffixes and
+pairs siblings by exact stem spelling; `register` infers a sibling the same
+way and records every path with its exact on-disk spelling, refusing a name
+that a case-insensitive filesystem would only match by case. A sibling already
+named by an entry is not offered with a candidate. Collision keys still exclude paths
+already reserved by either catalog role and determine candidate ordering
+(with exact spelling breaking ties). Invalid portable filenames are reported
+as diagnostics instead of offered for registration. These spelling choices
+make discovery deterministic even on filesystems that distinguish case.
 
 ## Configuration inspection
 
