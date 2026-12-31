@@ -34,20 +34,21 @@ contract §6.2 `io`, the verdicts and report members report contract
 
 **Helper operations** (the one normative statement
 of helper lifecycles; the submission contract §9.3 refers here for
-`ClipboardHelper`). A helper run is an ordinary supervised run outside any
-job plan. The `ClipboardHelper` lifecycle is:
+`ClipboardHelper`). `BrowserHelper` opens UI links. A helper run is an
+ordinary supervised run outside any job plan. The `ClipboardHelper` and
+`BrowserHelper` lifecycle is:
 
 1. *Host.* The caller (the source-copy command, or a `submit` job at
-   phase A) opens a **helper host**: it reserves atomically, without
-   blocking, 1 thread credit (§3.3) and creates one creation thread, before
-   any child exists. Failure: credit returned, outcome `NotStarted{Worker}`
-   or `NotStarted{CleanupCapacity}` (no process). A `submit` job's own
+   phase A, or the UI browser effect worker) opens a **helper host**: it reserves
+   atomically, without blocking, 1 thread credit (§3.3) and creates one creation
+   thread, before any child exists. Failure: credit returned, outcome
+   `NotStarted{Worker}` or `NotStarted{CleanupCapacity}` (no process). A `submit` job's own
    creation thread is not used (its queue may already be closed).
 2. *Admission.* The run reserves one cleanup slot with its transfer-queue
-   entry (§3.3); it needs no other worker: stdin is `File`, stdout and
-   stderr use `Sink::Null` (the child's stream opened on the null device by
-   the creation thread; no pipe, reader or drain), which is legal only for
-   this stage. Reservation failure → `NotStarted{CleanupCapacity}`.
+   entry (§3.3); it needs no other worker: stdin is `File` for clipboard,
+   `Null` for browser; stdout and stderr use `Sink::Null` (the child's stream
+   opened on the null device by the creation thread; no pipe, reader or drain),
+   which is legal only for these helper kinds. Reservation failure → `NotStarted{CleanupCapacity}`.
 3. *Creation* on the host's creation thread exactly as §3.4 (open stdin and
    null devices, commit, spawn with its own process group, register);
    `NotStarted` reasons as for any run. Nothing is persisted: no spec,
@@ -60,16 +61,22 @@ job plan. The `ClipboardHelper` lifecycle is:
    of §4.1 step 6's containment kill and cleanup scan, the supervisor
    clears the signalling capability, reaps the root (§3.1.6 order, reap
    deadline as usual) and records cleanup `Released`: members still in
-   the group (a selection server) are no longer cpf's, and the group is
-   never signalled again.
-6. *Stop trigger* (wall deadline 2 s, cancellation): §4.1 step 7 and then
-   step 6 **unchanged**: `killpg`, reap, cleanup verification (`Confirmed`,
-   `Incomplete` or `Unverified`). `Released` never follows a trigger.
+   the group (a selection server or browser) are no longer cpf's, and the group
+   is never signalled again.
+6. *Stop trigger* (wall deadline 2 s for clipboard, 10 s for browser;
+   cancellation): §4.1 step 7 and then step 6 **unchanged**: `killpg`, reap,
+   cleanup verification (`Confirmed`, `Incomplete` or `Unverified`).
+   `Released` never follows a trigger.
 7. *Transfer and teardown.* A root not reaped by the reap deadline is
    transferred with its slot to the cleanup service (§3.3) like any run.
    The host then closes its creation queue, which hands the thread and its
    credit to the cleanup poller (§3.3). Orderly exit and force exit treat
    the helper like any run (§3.4, §8.2).
+
+`BrowserHelper` resolves `open` (macOS) or `xdg-open` (Linux) on the captured
+PATH and passes the HTTP(S) URL as one argv element, without a shell. All three
+streams use the null device. Unsupported platforms start no process. The UI
+runs this operation as a worker effect and reports success or failure inline.
 
 The separate **`DoctorProbe`** helper runs each of `cpf doctor`'s effective
 C++ debug build and run stages. It does not use the clipboard handoff.
@@ -164,7 +171,7 @@ pub struct ResolvedExecutionSpec {
     pub stage: Stage,                    // Build | Run | Command | Hook | Checker | Validator
                                          // | Interactor | Bridge (judging, §§2.1, 2.3) | Generator | Brute
                                          // (stress contract §3.1)
-                                         // | Submit | SubmitProbe | ClipboardHelper | DoctorProbe
+                                         // | Submit | SubmitProbe | ClipboardHelper | BrowserHelper | DoctorProbe
     pub program: PathBuf,                // resolved executable; shell mode already turned into program+args (configuration contract)
     pub args: Vec<OsString>,
     pub cwd: PathBuf,                    // absolute (storage contract decides which directory)
@@ -183,7 +190,7 @@ pub struct ResolvedExecutionSpec {
 
 pub struct StreamPolicy {
     pub sink: Sink,                      // File(PathBuf) | Forward(ConsoleStream) | Discard
-                                         // | Null (ClipboardHelper only)
+                                         // | Null (ClipboardHelper and BrowserHelper only)
                                          // | Memory (DoctorProbe: bounded combined capture)
                                          // | Connected(PeerRef) (reserved, §9a)
     pub budget: u64,                     // output budget on observed bytes, independent of sink
@@ -765,7 +772,7 @@ diagnose an absent `record.json`.
   **4 runs are admitted concurrently** (an interactive pair needs 2).
 - **Helper hosts** use the same credited creation threads and run slots;
   the helper-specific admission and sinks are defined under Helper operations
-  above (`ClipboardHelper` and `DoctorProbe`). An async memory-capture reader
+  above (`ClipboardHelper`, `BrowserHelper` and `DoctorProbe`). An async memory-capture reader
   adds no worker credit.
 - **Workers** (except the post-run cwd worker below, all created before
   any child exists): per job, one
@@ -964,9 +971,9 @@ internal node with an enabled controller. Child placement is a separate
 child-side installation step during spawn: its phase-pipe failure is always
 `NotStarted{Limit(errno)}`, with no retry on the non-cgroup path.
 
-`ClipboardHelper` keeps its existing handoff/`Released` lifecycle and
-uses no run cgroup or memory sampler; its spec requests no measurements
-or local limits (memory, pids or CPU). If it is the process's first spawn
+`ClipboardHelper` and `BrowserHelper` keep their handoff/`Released` lifecycle and
+use no run cgroup or memory sampler; their specs request no measurements
+or local limits (memory, pids or CPU). If a helper is the process's first spawn
 and no leased job marker can be prepared, select the process-group
 fallback for that process before spawning; do not initialise cgroups later.
 
@@ -1253,7 +1260,7 @@ pub enum Cleanup {
     Confirmed,                                // no live member observed by the stated algorithm
     Incomplete { survivors: u32 },            // live members observed at the deadline
     Unverified { reason: UnverifiedReason },  // unavailable, failed, truncated, observer failed
-    Released,                                 // ClipboardHelper exit without a stop trigger only (helper operations, step 5)
+    Released,                                 // ClipboardHelper/BrowserHelper exit without a stop trigger only (helper operations, step 5)
 }
 ```
 

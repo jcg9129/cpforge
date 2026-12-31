@@ -217,9 +217,9 @@ def modules(source, module_dir, attribute_dir=None):
 
 
 class ProcessOwnership(unittest.TestCase):
-    def test_clipboard_spawns_only_through_supervisor_transaction(self):
+    def test_handoff_helpers_spawn_only_through_supervisor_transaction(self):
         helper = production((ROOT / 'src' / 'supervisor' / 'helper.rs').read_text(encoding='utf-8'))
-        declaration = re.search(r'\basync\s+fn\s+clipboard_helper\s*\(', helper)
+        declaration = re.search(r'\basync\s+fn\s+handoff_helper\s*\(', helper)
         self.assertIsNotNone(declaration)
         start = helper.index('{', declaration.end())
         body = helper[start + 1:closing(helper, start)]
@@ -236,8 +236,11 @@ class ProcessOwnership(unittest.TestCase):
             offsets.append(matches[0].start())
         self.assertEqual(offsets, sorted(offsets))
         clipboard = production((ROOT / 'src' / 'submit' / 'clipboard.rs').read_text(encoding='utf-8'))
-        self.assertEqual(len(re.findall(r'\bsupervisor\s*::\s*clipboard_helper\s*\(', clipboard)), 1)
+        self.assertEqual(len(re.findall(r'\bsupervisor\s*::\s*handoff_helper\s*\(', clipboard)), 1)
         self.assertEqual(violations(clipboard), [])
+        browser = production((ROOT / 'src' / 'ui' / 'browser.rs').read_text(encoding='utf-8'))
+        self.assertEqual(len(re.findall(r'\bhandoff_helper\s*\(', browser)), 1)
+        self.assertEqual(violations(browser), [])
 
     def test_production_process_creation_is_owned_by_supervisor_sys(self):
         pending = [ROOT / 'src' / 'lib.rs', ROOT / 'src' / 'main.rs']

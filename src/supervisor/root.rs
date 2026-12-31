@@ -118,7 +118,7 @@ pub enum UnverifiedReason {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
 pub enum Cleanup {
-    /// Clipboard helper exited without a committed stop trigger.
+    /// Handoff helper exited without a committed stop trigger.
     Released,
     Confirmed,
     Incomplete {

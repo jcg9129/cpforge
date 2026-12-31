@@ -28,6 +28,7 @@ argv = ["java", "-cp", "{artifact_dir}", "{entry}"]
 
 [ui]
 bell = false
+hyperlinks = true
 
 [ui.tabs]
 max_running = 2

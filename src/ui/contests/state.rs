@@ -125,6 +125,7 @@ pub(super) enum Effect {
     None,
     Quit,
     Refresh,
+    OpenUrl(String),
     Older,
     Enumerate,
     Fetch { args: Vec<OsString>, first: String },
@@ -132,6 +133,7 @@ pub(super) enum Effect {
 #[derive(Debug)]
 pub(super) struct Picker {
     pub session: Session,
+    pub links: crate::ui::hyperlinks::Links,
     pub search: Search,
     pub tasks: Option<Tasks>,
     pub bindings: Bindings,
@@ -152,6 +154,7 @@ impl Picker {
         };
         Self {
             session,
+            links: Default::default(),
             search: Search {
                 text,
                 accepted,
@@ -285,6 +288,24 @@ impl Picker {
                     .as_mut()
                     .map_or(&mut self.search, |tasks| &mut tasks.search);
                 search.list_focus = !search.list_focus;
+            }
+            Action::OpenUrl => {
+                let url = self
+                    .tasks
+                    .as_ref()
+                    .map(|tasks| tasks.contest.url.clone())
+                    .or_else(|| {
+                        self.visible()
+                            .get(self.search.selected)
+                            .map(|entry| entry.url.clone())
+                    });
+                match url {
+                    Some(url) => match crate::ui::browser::validate(&url) {
+                        Ok(()) => return Effect::OpenUrl(url),
+                        Err(reason) => self.note = format!("could not open browser: {reason}"),
+                    },
+                    None => self.note = "no URL for this problem".into(),
+                }
             }
             Action::Refresh if self.tasks.is_none() && !self.busy => return Effect::Refresh,
             Action::Open if !self.busy => {

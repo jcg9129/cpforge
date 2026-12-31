@@ -59,6 +59,7 @@ pub struct Problem {
     pub id: String,
     pub name: String,
     pub title: Option<String>,
+    pub url: Option<String>,
     pub fetch: Option<String>,
     pub site: String,
     pub contests: Vec<String>,
@@ -511,22 +512,54 @@ pub fn summary_head(v: &Value) -> String {
     result
 }
 
+/// A truncated summary is displayable, but must never open an incomplete URL.
+pub fn submission_url(value: &Value) -> Result<Option<String>> {
+    if value.is_null() || value["truncated"] == true {
+        return Ok(None);
+    }
+    if value["truncated"] != false {
+        return Err("invalid submit URL summary".into());
+    }
+    let head = serde_json::to_vec(member(value, "head")?).map_err(|e| e.to_string())?;
+    let url = crate::report::wire::decode_native(&head).map_err(|e| e.to_string())?;
+    Ok(url.into_string().ok())
+}
+
 /// Source-copy results and refusals use distinct schema-1 documents.
-pub fn submission(bytes: &[u8]) -> Result<String> {
+#[derive(Debug, Default)]
+pub struct Submission {
+    pub text: String,
+    pub url: Option<String>,
+}
+impl From<String> for Submission {
+    fn from(text: String) -> Self {
+        Self { text, url: None }
+    }
+}
+impl From<&str> for Submission {
+    fn from(text: &str) -> Self {
+        text.to_owned().into()
+    }
+}
+impl std::ops::Deref for Submission {
+    type Target = str;
+    fn deref(&self) -> &str {
+        &self.text
+    }
+}
+pub fn submission(bytes: &[u8]) -> Result<Submission> {
     let v = read::read_json(bytes).map_err(|e| e.to_string())?;
     if v["document"] == "error" {
         envelope(&v, "error")?;
         return Ok(format!(
             "Refused: {}",
             text(member(member(&v, "error")?, "message")?)?
-        ));
+        )
+        .into());
     }
     if v["outcome"] == "refused" {
         envelope(&v, "job_report")?;
-        return Ok(format!(
-            "Refused: {}",
-            text(&v["refusal"]["error"]["message"])?
-        ));
+        return Ok(format!("Refused: {}", text(&v["refusal"]["error"]["message"])?).into());
     }
     envelope(&v, "submit")?;
     let s = member(&v, "submission")?;
@@ -548,7 +581,15 @@ pub fn submission(bytes: &[u8]) -> Result<String> {
             lines.push(text(value)?.into());
         }
     }
-    Ok(lines.join("\n"))
+    let summary = member(s, "submit_url")?;
+    let url = submission_url(summary)?;
+    if !summary.is_null() {
+        lines.push(summary_head(summary));
+    }
+    Ok(Submission {
+        text: lines.join("\n"),
+        url,
+    })
 }
 
 pub fn solution_source(bytes: &[u8]) -> Result<PathBuf> {

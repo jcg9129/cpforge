@@ -154,8 +154,8 @@ pub(super) fn validate(ui: &mut RawNode) -> Vec<Diagnostic> {
         match name.as_str() {
             "keys" => {}
             "theme" => errors.extend(super::theme::validate(value)),
-            "bell" if matches!(value.value, RawValue::Boolean(_)) => {}
-            "bell" => errors.push(diagnostic(value, "", "expected a boolean")),
+            "bell" | "hyperlinks" if matches!(value.value, RawValue::Boolean(_)) => {}
+            "bell" | "hyperlinks" => errors.push(diagnostic(value, "", "expected a boolean")),
             "tabs" => {
                 if let Some(tabs) = value.table() {
                     for (key, node) in tabs {

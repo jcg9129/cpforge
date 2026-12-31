@@ -74,6 +74,7 @@ and the problem record, not to configuration.
 | `commands.<c>` | command table | 1, 2 | §8.1 |
 | `ui.theme.preset` | `"dark"` (default), `"light"`, `"mono"` | 1 only (including `--config`) | §9.8; terminal UI palette |
 | `ui.theme.styles.<role>` | style string | 1 only (including `--config`) | §9.8; replaces a complete role style |
+| `ui.hyperlinks` | boolean, default `true` | 1 only (including `--config`) | §9.8; OSC 8 links, disabled by ASCII mode or `TERM=dumb` |
 | `ui.bell` | boolean, default `false` | 1 only (including `--config`) | §9.8; ring on background-tab completion |
 | `ui.tabs.max_running` | integer 1–9, default `2` | 1 only (including `--config`) | §9.8; concurrent UI job tabs, further jobs wait FIFO |
 | `ui.keys` | UI key tables and optional leader | 1 only (including `--config`) | §9.8; rejected in workspace and problem config |
@@ -2102,6 +2103,11 @@ preset and every normalized effective role style, identifying `preset` or
 `user` origins; JSON includes origins and user file locations, like `ui.keys`.
 Inspection reflects configuration even when its output uses no color. This
 setting affects terminal interfaces only; plain CLI output keeps its colors.
+
+`ui.hyperlinks` is a boolean, default `true`, in user config only (including
+`--config`). It enables OSC 8 annotations on rendered URLs, without changing
+cell text, widths or clipping. ASCII mode and `TERM=dumb` disable annotations.
+`cpf config check` validates its type.
 
 `ui.bell` is a boolean, default `false`. A job finishing in a background work
 tab always posts a footer notice until the next key; only `true` adds a terminal

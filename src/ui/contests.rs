@@ -25,7 +25,7 @@ impl Picker {
     fn draw(&mut self, frame: &mut Frame<'_>, output: Option<&VecDeque<String>>, theme: Theme) {
         frame.render_widget(Block::default().style(theme.text()), frame.area());
         let areas = Layout::vertical([
-            Constraint::Length(3),
+            Constraint::Length(4),
             Constraint::Min(1),
             Constraint::Length(2),
         ])
@@ -110,7 +110,22 @@ impl Picker {
             )
         };
         frame.render_widget(
-            Paragraph::new(clean(&query)).block(
+            Paragraph::new(vec![
+                Line::from(clean(&query)),
+                Line::from(clean(
+                    &self
+                        .tasks
+                        .as_ref()
+                        .map(|tasks| tasks.contest.url.clone())
+                        .or_else(|| {
+                            self.visible()
+                                .get(self.search.selected)
+                                .map(|entry| entry.url.clone())
+                        })
+                        .unwrap_or_default(),
+                )),
+            ])
+            .block(
                 Block::default()
                     .title(clean(&title))
                     .borders(Borders::ALL)
@@ -140,6 +155,7 @@ impl Picker {
                     binding.target,
                     crate::config::keys::Target::Action(
                         super::actions::Action::Open
+                            | super::actions::Action::OpenUrl
                             | super::actions::Action::Back
                             | super::actions::Action::ToggleValue
                             | super::actions::Action::SelectAll
@@ -156,6 +172,7 @@ impl Picker {
                     let label = match &binding.target {
                         crate::config::keys::Target::Action(action) => match action {
                             super::actions::Action::Open => "open",
+                            super::actions::Action::OpenUrl => "web",
                             super::actions::Action::Back => "back",
                             super::actions::Action::ToggleValue => "toggle",
                             super::actions::Action::SelectAll => "select all",
@@ -195,6 +212,16 @@ impl Picker {
             Paragraph::new(format!("{}\n{}", clean(&footer), clean(&hints))).style(theme.dim()),
             areas[2],
         );
+        let url = self
+            .tasks
+            .as_ref()
+            .map(|tasks| tasks.contest.url.clone())
+            .or_else(|| {
+                self.visible()
+                    .get(self.search.selected)
+                    .map(|entry| entry.url.clone())
+            });
+        self.links.detect(frame.buffer_mut(), url.as_deref());
     }
 }
 
@@ -210,6 +237,11 @@ pub(crate) fn run(session: Session) -> Result<ExitCode, Error> {
     let cwd = std::env::current_dir().map_err(|error| Error::Workspace(error.to_string()))?;
     let settings = bindings::load_settings(&cwd, session.config.clone())?;
     let theme = settings.theme;
+    let hyperlinks = super::hyperlinks::enabled(
+        settings.hyperlinks,
+        theme.ascii,
+        std::env::var("TERM").ok().as_deref(),
+    );
     let bindings = bindings::Bindings::new(settings.keys);
     let runner = ProcessRunner {
         cwd,
@@ -236,6 +268,9 @@ pub(crate) fn run(session: Session) -> Result<ExitCode, Error> {
     let mut switch_to: Option<String> = None;
     let mut fetch_code: Option<ExitCode> = None;
     let mut dirty = true;
+    let mut browser_workers = super::Workers::new();
+    let (browser_messages, browser_incoming) = mpsc::channel();
+    let mut link_painter = super::hyperlinks::Painter::default();
     if refresh && let Some(request) = picker.request(Effect::Refresh) {
         worker.send(request);
     }
@@ -243,6 +278,10 @@ pub(crate) fn run(session: Session) -> Result<ExitCode, Error> {
         #[cfg(unix)]
         if let Some(code) = SIGNALS.exit_code() {
             return Ok(code);
+        }
+        while let Ok(note) = browser_incoming.try_recv() {
+            picker.note = note;
+            dirty = true;
         }
         while let Ok(response) = worker.responses.try_recv() {
             picker.response(response);
@@ -305,8 +344,13 @@ pub(crate) fn run(session: Session) -> Result<ExitCode, Error> {
             Effect::None
         };
         if dirty {
-            terminal
+            let buffer = terminal
                 .draw(|frame| picker.draw(frame, output.as_ref(), theme))
+                .map_err(ui_error)?
+                .buffer
+                .clone();
+            link_painter
+                .paint(terminal.backend_mut(), &buffer, &picker.links, hyperlinks)
                 .map_err(ui_error)?;
             dirty = false;
         }
@@ -364,6 +408,13 @@ pub(crate) fn run(session: Session) -> Result<ExitCode, Error> {
                         .map_err(ui_error)?,
                 );
                 dirty = true;
+            }
+            Effect::OpenUrl(url) => {
+                let cwd = runner.cwd.clone();
+                let messages = browser_messages.clone();
+                browser_workers.start(move |stop| {
+                    let _ = messages.send(super::browser::open(&cwd, &url, &stop));
+                });
             }
             Effect::None => {}
             other => {

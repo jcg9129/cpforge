@@ -33,6 +33,7 @@ pub struct Model {
     pub running: bool,
     pub stage: bool,
     pub stage_summary: bool,
+    pub submit_url: Option<String>,
     pub terminal: Vec<String>,
     pub archive: Option<Confirmation>,
 }
@@ -82,6 +83,7 @@ pub struct Loaded {
 pub struct Output {
     pub lines: Vec<String>,
     pub hash: Option<String>,
+    pub submit_url: Option<String>,
 }
 
 fn request(argv: &[String]) -> Request {
@@ -97,6 +99,8 @@ fn begin(state: &mut State, title: &str) {
     }
     model.title = title.into();
     model.form = None;
+    model.stage_summary = false;
+    model.submit_url = None;
     model.lines.clear();
     model.archive = None;
     model.scroll = 0;
@@ -517,6 +521,7 @@ pub fn plan(bytes: &[u8]) -> doc::Result<Output> {
     Ok(Output {
         lines,
         hash: Some(hash),
+        submit_url: None,
     })
 }
 pub fn fetch(bytes: &[u8]) -> doc::Result<Output> {
@@ -561,7 +566,11 @@ pub fn fetch(bytes: &[u8]) -> doc::Result<Output> {
     if value["cancelled"] == true {
         lines.push("Fetch cancelled; committed changes are retained".into());
     }
-    Ok(Output { lines, hash: None })
+    Ok(Output {
+        lines,
+        hash: None,
+        submit_url: None,
+    })
 }
 pub fn archive(bytes: &[u8]) -> doc::Result<Output> {
     let value = document(bytes, "archive")?;
@@ -604,13 +613,18 @@ pub fn archive(bytes: &[u8]) -> doc::Result<Output> {
             ));
         }
     }
-    Ok(Output { lines, hash: None })
+    Ok(Output {
+        lines,
+        hash: None,
+        submit_url: None,
+    })
 }
 pub fn stage(value: &Value) -> doc::Result<Output> {
     if let Some(message) = refusal(value)? {
         return Ok(Output {
             lines: vec![message],
             hash: None,
+            submit_url: None,
         });
     }
     let report = doc::Report::parse(value)?;
@@ -664,9 +678,15 @@ pub fn stage(value: &Value) -> doc::Result<Output> {
             doc::summary_head(&submission["path"])
         ));
     }
+    let summary = doc::member(submission, "submit_url")?;
+    let submit_url = doc::submission_url(summary)?;
+    if !summary.is_null() {
+        lines.push(doc::summary_head(summary));
+    }
     Ok(Output {
         lines: lines.into_iter().map(|s| doc::clean(&s)).collect(),
         hash: None,
+        submit_url,
     })
 }
 pub fn diagnostics(output: &Captured) -> Vec<String> {
@@ -712,6 +732,7 @@ fn capture_output(output: &Captured, argv: &[String], is_plan: bool) -> Output {
         return Output {
             lines: captured_lines(output),
             hash: None,
+            submit_url: None,
         };
     };
     match parsed {
@@ -725,7 +746,11 @@ fn capture_output(output: &Captured, argv: &[String], is_plan: bool) -> Output {
         Err(error) => {
             let mut lines = vec![doc::clean(&error)];
             lines.extend(captured_lines(output));
-            Output { lines, hash: None }
+            Output {
+                lines,
+                hash: None,
+                submit_url: None,
+            }
         }
     }
 }
@@ -764,6 +789,7 @@ pub fn work(runner: &ProcessRunner, work: Work, stop: &AtomicBool) -> Loaded {
             result: Ok(Output {
                 lines: doctor::load(runner, stop),
                 hash: None,
+                submit_url: None,
             }),
         },
         Work::StageReport { epoch, job } => Loaded {
@@ -797,6 +823,10 @@ pub fn loaded(state: &mut State, loaded: Loaded) -> Vec<Effect> {
     state.dirty = true;
     match loaded.result {
         Ok(output) => {
+            if loaded.stage {
+                state.flows.submit_url = output.submit_url;
+                state.flows.stage_summary = true;
+            }
             if let Some(argv) = loaded.plan {
                 if let Some(hash) = output.hash {
                     let mut apply = argv.clone();
@@ -851,7 +881,10 @@ pub fn runner(state: &mut State, event: RunnerEvent) -> Vec<Effect> {
                         .map_err(|e| e.to_string())
                         .and_then(|v| stage(&v["report"]));
                     state.flows.lines = result
-                        .map(|r| r.lines)
+                        .map(|r| {
+                            state.flows.submit_url = r.submit_url;
+                            r.lines
+                        })
                         .unwrap_or_else(|e| vec![doc::clean(&e)]);
                     state.flows.stage_summary = true;
                     state.screen = Screen::Guided;
@@ -929,7 +962,21 @@ pub fn view(state: &State, frame: &mut Frame<'_>, area: Rect, theme: Theme) {
         ));
     }
     text.extend(state.flows.lines.iter().map(|line| doc::clean(line)));
-    let wrapped = forms::lines(&text.join("\n"), area.width.saturating_sub(2));
+    let wrapped: Vec<_> = text
+        .into_iter()
+        .flat_map(|line| {
+            if state
+                .flows
+                .submit_url
+                .as_deref()
+                .is_some_and(|url| doc::clean(url) == line)
+            {
+                vec![line]
+            } else {
+                forms::lines(&line, area.width.saturating_sub(2))
+            }
+        })
+        .collect();
     state.mouse.hits.scroll(
         area,
         super::mouse::Target::Guided,
@@ -1093,6 +1140,7 @@ mod tests {
                 result: Ok(Output {
                     lines: vec!["Refused: busy".into()],
                     hash: None,
+                    submit_url: None,
                 }),
             },
         );
@@ -1265,6 +1313,49 @@ mod tests {
         assert!(result.contains("Artifact test: tested | result passed | 1 tests"));
         assert!(result.contains("Clipboard: not_requested"));
         assert!(result.contains("Publication:"));
+    }
+    #[test]
+    fn stage_submit_url_is_visible_and_reaches_the_browser_effect() {
+        let mut value = crate::report::wire::read::read_json(STAGE).unwrap();
+        value["submission"]["submit_url"] =
+            serde_json::from_slice(&crate::report::wire::encode_native_summary(
+                std::ffi::OsStr::new("https://example.test/stage"),
+                512,
+            ))
+            .unwrap();
+        let output = stage(&value).unwrap();
+        let mut state = State::new(true);
+        begin(&mut state, "Stage submission");
+        let epoch = state.flows.epoch;
+        loaded(
+            &mut state,
+            Loaded {
+                epoch,
+                stage: true,
+                plan: None,
+                result: Ok(output),
+            },
+        );
+        assert_eq!(
+            state.flows.submit_url.as_deref(),
+            Some("https://example.test/stage")
+        );
+        let mut terminal =
+            ratatui::Terminal::new(ratatui::backend::TestBackend::new(80, 24)).unwrap();
+        terminal
+            .draw(|frame| crate::ui::view::view(&mut state, frame))
+            .unwrap();
+        assert!(
+            crate::ui::test_support::buffer_text(terminal.backend().buffer())
+                .contains("https://example.test/stage")
+        );
+        let effects = super::super::state::key_update(
+            &mut state,
+            KeyEvent::new(KeyCode::Char('v'), KeyModifiers::NONE),
+        );
+        assert!(
+            matches!(effects.as_slice(), [Effect::OpenUrl(url)] if url == "https://example.test/stage")
+        );
     }
     #[test]
     fn palette_and_form_stage_commands_share_job_admission() {
@@ -1476,6 +1567,7 @@ mod tests {
                                 "[Configuration files in effect]".into(),
                             ],
                             hash: None,
+                            submit_url: None,
                         },
                     };
                     let effects = loaded(

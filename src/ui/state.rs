@@ -49,6 +49,8 @@ pub struct State {
     pub bindings: super::bindings::Bindings,
     pub mouse: super::mouse::Mouse,
     pub ascii: bool,
+    pub hyperlinks: bool,
+    pub links: super::hyperlinks::Links,
     pub truecolor: bool,
     pub theme: super::theme::Theme,
     pub timeline: Box<super::transcript_state::Timeline>,
@@ -94,7 +96,7 @@ pub struct State {
     pub keep_test: Option<String>,
     pub stderr: VecDeque<String>,
     pub logs: bool,
-    pub submission: Option<String>,
+    pub submission: Option<doc::Submission>,
     pub busy: bool,
     pub editor_pending: bool,
     pub history: Box<super::history::History>,
@@ -121,6 +123,8 @@ impl State {
             bindings: super::bindings::Bindings::default(),
             mouse: super::mouse::Mouse::default(),
             ascii: theme.ascii,
+            hyperlinks: true,
+            links: Default::default(),
             truecolor: theme.truecolor,
             theme,
             timeline: Box::default(),
@@ -394,6 +398,7 @@ impl State {
 
 #[derive(Debug)]
 pub enum Loaded {
+    Browser(String),
     History(Box<super::history::Loaded>),
     Palette(Box<super::palette::Loaded>),
     Flows(Box<super::flows::Loaded>),
@@ -407,7 +412,7 @@ pub enum Loaded {
         key: String,
         detail: Box<Detail>,
     },
-    Submission(doc::Result<String>),
+    Submission(doc::Result<doc::Submission>),
     Workspace(doc::Result<Vec<Problem>>),
     Report {
         problem: String,
@@ -432,6 +437,7 @@ pub enum Msg {
 }
 #[derive(Debug)]
 pub enum Effect {
+    OpenUrl(String),
     Tab(Action),
     Watch(super::watch::Control),
     History(super::history::Work),
@@ -558,9 +564,14 @@ fn update_inner(state: &mut State, msg: Msg) -> Vec<Effect> {
                     }
                     Vec::new()
                 }
+                Loaded::Browser(note) => {
+                    state.note = note;
+                    Vec::new()
+                }
                 Loaded::Submission(result) => {
                     state.busy = false;
-                    state.submission = Some(result.unwrap_or_else(|e| format!("Refused: {e}")));
+                    state.submission =
+                        Some(result.unwrap_or_else(|e| format!("Refused: {e}").into()));
                     Vec::new()
                 }
                 Loaded::Workspace(Ok(problems)) => {
@@ -958,6 +969,9 @@ pub(super) fn apply(state: &mut State, action: Action) -> Vec<Effect> {
             "Force termination requested".into()
         };
         return vec![Effect::Cancel];
+    }
+    if action == Action::OpenUrl && !state.help {
+        return super::browser::effect(state);
     }
     if state.submission.is_some() {
         if matches!(action, Action::Back | Action::Quit | Action::CopySource) {

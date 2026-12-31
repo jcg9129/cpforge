@@ -323,3 +323,44 @@ fn tick_executes_timeout_and_text_focus_clears_a_pending_prefix() {
     assert_eq!(state.filter, "f");
     assert!(!state.quit && state.bindings.hint().is_none());
 }
+
+#[test]
+fn browser_default_rebinding_help_and_palette() {
+    for screen in [Screen::Workspace, Screen::Problem] {
+        let context = Context::Screen(screen);
+        let mut defaults = Bindings::default();
+        assert_eq!(
+            resolve(&mut defaults, context, "v"),
+            [Target::Action(Action::OpenUrl)]
+        );
+        let mut configured =
+            bindings("[ui.keys.global]\n'b'='open_url'\n[ui.keys.problem]\nv='none'");
+        assert_eq!(
+            resolve(&mut configured, context, "b"),
+            [Target::Action(Action::OpenUrl)]
+        );
+        let mut state = State::new(true);
+        state.screen = screen;
+        state.bindings = configured;
+        assert!(
+            super::keys::entries_for(&state)
+                .iter()
+                .any(|(key, _, description)| key == "b" && description == "Open page in browser")
+        );
+    }
+    assert!(
+        super::palette::complete("open_")
+            .iter()
+            .any(|entry| entry.word == "open_url")
+    );
+    let mut state = State::new(true);
+    super::palette::open(&mut state);
+    state.palette.input = "open_url".into();
+    press(&mut state, "enter");
+    assert!(!state.palette.open);
+    assert_eq!(state.note, "no URL for this problem");
+    assert_eq!(
+        super::actions::KeyMap::defaults().resolve(Screen::Problem, "w".parse().unwrap()),
+        Some(Action::Whitespace)
+    );
+}

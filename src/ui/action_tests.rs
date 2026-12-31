@@ -417,6 +417,16 @@ fn every_action_and_parameter_is_reachable_in_its_original_contexts() {
             },
             &[On(Screen::Transcript)],
         ),
+        (
+            OpenUrl,
+            &[
+                On(Screen::Workspace),
+                On(Screen::Problem),
+                Context::Submission,
+                Context::Contests,
+                Context::Tasks,
+            ],
+        ),
         (Divergence, &[On(Screen::Transcript)]),
         (TabNext, &[On(Screen::Workspace)]),
         (TabPrev, &[On(Screen::Workspace)]),

@@ -281,6 +281,7 @@ impl Shell {
         let mut state = State::with_theme(source.theme);
         state.bindings = super::bindings::Bindings::new(source.bindings.user.clone());
         state.ascii = source.ascii;
+        state.hyperlinks = source.hyperlinks;
         state.truecolor = source.truecolor;
         state.size = source.size;
         state.palette.config.clone_from(&source.palette.config);

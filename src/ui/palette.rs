@@ -104,6 +104,10 @@ pub fn complete(input: &str) -> Vec<Completion> {
     } else {
         words.pop().unwrap_or_default()
     };
+    let local = Completion {
+        word: "open_url".into(),
+        help: Action::OpenUrl.description().into(),
+    };
     let tree = tree();
     let mut command = &tree;
     let mut skip = false;
@@ -130,6 +134,9 @@ pub fn complete(input: &str) -> Vec<Completion> {
         return Vec::new();
     }
     let mut out = Vec::new();
+    if words.is_empty() && local.word.starts_with(&prefix) {
+        out.push(local);
+    }
     for sub in command.get_subcommands().filter(|sub| !sub.is_hide_set()) {
         let help = sub.get_about().map(ToString::to_string).unwrap_or_default();
         for word in std::iter::once(sub.get_name()).chain(sub.get_all_aliases()) {
@@ -592,6 +599,10 @@ pub fn apply(state: &mut State, action: Action) -> Option<Vec<Effect>> {
             }
         }
         Action::Accept => {
+            if state.palette.input.trim() == "open_url" {
+                state.palette.open = false;
+                return Some(super::state::apply(state, Action::OpenUrl));
+            }
             if !state.palette.input.trim().is_empty() {
                 state.palette.history.push_back(state.palette.input.clone());
                 if state.palette.history.len() > 50 {

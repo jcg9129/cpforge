@@ -705,7 +705,7 @@ fn log_and_submission_overlays_scroll_without_changing_underlying_rows() {
         logs.area.y + 1,
     );
     assert_eq!(state.mouse.logs_scroll, 0);
-    state.submission = Some("file entry\n".repeat(100));
+    state.submission = Some("file entry\n".repeat(100).into());
     draw(&mut state, 80, 24);
     let submission = hit(&state, Target::Submission, None);
     mouse(

@@ -362,6 +362,7 @@ pub(super) fn view_in(state: &mut State, frame: &mut Frame<'_>, area: Rect) {
         state.record_detail_viewport(0, 0);
     }
     state.mouse.begin(state.screen);
+    state.links.detect(frame.buffer_mut(), std::iter::empty());
     let theme = Theme {
         ascii: state.ascii,
         truecolor: state.truecolor,
@@ -383,11 +384,21 @@ pub(super) fn view_in(state: &mut State, frame: &mut Frame<'_>, area: Rect) {
         Rect::new(area.x, area.y, area.width, 1),
         theme,
     );
+    let url = (state.screen == Screen::Problem && state.submission.is_none())
+        .then(|| super::browser::problem(state).and_then(|p| p.url.as_deref()))
+        .flatten();
+    let url_height = u16::from(url.is_some());
+    if let Some(url) = url {
+        frame.render_widget(
+            Paragraph::new(safe_line(url)).style(theme.dim()),
+            Rect::new(area.x, area.y + 1, area.width, 1),
+        );
+    }
     let body = Rect::new(
         area.x,
-        area.y + 1,
+        area.y + 1 + url_height,
         area.width,
-        area.height.saturating_sub(3),
+        area.height.saturating_sub(3 + url_height),
     );
     let body = super::watch::view(state, frame, body, theme);
     match state.screen {
@@ -535,12 +546,21 @@ pub(super) fn view_in(state: &mut State, frame: &mut Frame<'_>, area: Rect) {
     }
     if let Some(submission) = &state.submission {
         frame.render_widget(Clear, body);
-        let content = submission
+        let lines = submission
             .lines()
-            .map(doc::clean)
-            .collect::<Vec<_>>()
-            .join("\n");
-        let lines = super::forms::lines(&content, body.width.saturating_sub(2));
+            .flat_map(|line| {
+                let line = doc::clean(line);
+                if submission
+                    .url
+                    .as_deref()
+                    .is_some_and(|url| doc::clean(url) == line)
+                {
+                    vec![line]
+                } else {
+                    super::forms::lines(&line, body.width.saturating_sub(2))
+                }
+            })
+            .collect::<Vec<_>>();
         let limit = lines
             .len()
             .saturating_sub(usize::from(body.height.saturating_sub(2)));
@@ -568,6 +588,14 @@ pub(super) fn view_in(state: &mut State, frame: &mut Frame<'_>, area: Rect) {
         &state.mouse.hits,
         Some(&state.bindings),
     );
+    let url = if let Some(submission) = &state.submission {
+        submission.url.as_deref()
+    } else if super::browser::stage_result(state) {
+        state.flows.submit_url.as_deref()
+    } else {
+        super::browser::problem(state).and_then(|p| p.url.as_deref())
+    };
+    state.links.detect(frame.buffer_mut(), url);
 }
 fn workspace(state: &State, frame: &mut Frame<'_>, area: Rect, theme: Theme) {
     let (mut left, mut right) = themed_panes(area, theme, true);
@@ -714,6 +742,9 @@ fn workspace(state: &State, frame: &mut Frame<'_>, area: Rect, theme: Theme) {
             theme.text().add_modifier(Modifier::BOLD),
         )));
         lines.push(Line::from(Span::styled(doc::clean(&p.id), theme.dim())));
+        if let Some(url) = &p.url {
+            lines.push(safe_line(url));
+        }
         if let Some(report) = state.reports.get(&p.id) {
             let limit = report.tests.iter().find_map(|t| t.run.limit_us);
             let memory = report.tests.iter().find_map(|t| t.run.memory_limit);

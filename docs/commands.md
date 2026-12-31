@@ -908,6 +908,12 @@ overrides. This preserves visible selection and verdict cues. An explicit
 `preset = "mono"` with color enabled does apply overrides. `--ascii` remains
 independent of the theme.
 
+URLs are OSC 8 hyperlinks by default. Set `[ui] hyperlinks = false` in the
+user config to disable them; `--ascii` and `TERM=dumb` also disable them.
+Hyperlinks preserve the displayed text and clipping. While mouse capture is
+active, terminals generally require a modifier to handle clicks: hold Option
+in iTerm2 or Fn in Terminal.app.
+
 ## Work tabs
 
 `cpf ui [<problem>]` restores the ordered problem and contest tabs in
@@ -969,9 +975,9 @@ Mouse capture is restored on exit, panic and editor/console suspension.
 The Workspace screen groups problems by workspace contest, listing problems
 that belong to none last under **No contest**, shows the last verdict,
 workflow status and tags, and marks source/test changes since the last completed
-run with `*`. Its preview shows available limits, test count, the latest report
-and the first lines of notes. The Problem screen shows the latest completed test
-report, grouped score rows and selected-test execution/checker details. Narrow
+run with `*`. Its preview shows the problem URL, available limits, test count,
+the latest report and the first lines of notes. The Problem screen shows the
+problem URL and latest completed test report, grouped score rows and selected-test execution/checker details. Narrow
 terminals stack the test list and detail panes; the layout supports 80×24.
 The detail tabs are Diff (expected answer and received stdout with line numbers),
 Input, Stderr (the solution capture), and Checker (judge messages and stderr
@@ -982,6 +988,16 @@ selected, from frozen job inputs and the report's capture paths. Each file read
 is capped at 1 MiB, with `... N more bytes` for the rest. Missing or pruned files
 show `not retained`. Invalid UTF-8 and control bytes are escaped as `\xNN`;
 line endings remain visible so a missing final newline can be distinguished.
+
+Press `v` (web) on a Workspace problem row or the Problem screen to open its
+page. Submission results show and open `submit_url`, falling back
+to the problem URL. In the contest picker, Tab focuses the list and `v` opens
+the selected contest. Clicking a displayed problem or submission URL opens it
+too. `v` preserves the existing Problem `w` whitespace binding.
+The command palette offers `open_url`; `[ui.keys]` can rebind the same action.
+Only HTTP(S) URLs are accepted. Opening uses `open` on macOS or `xdg-open` on
+Linux in a background supervised helper with a ten-second deadline and an inline
+result notice; Windows reports that link opening is not supported yet.
 
 The footer and `?` overlay use the same per-screen key map
 (`src/ui/keys.rs`); the table below mirrors that content. Wheel-scroll help
@@ -1001,6 +1017,7 @@ when the current screen has more keys than fit in the terminal.
 | All | `L` | Show last job stderr |
 | All | `?` / Esc (help) | Show / close help |
 | All | `q` | Quit (text inputs retain typed characters) |
+| Workspace, Problem, submission result, contest picker list | `v` | Open page in browser (`open_url`) |
 | Workspace, Problem | `W` | Toggle watch for selected problem |
 | Workspace, Problem, Live | `A` | Watch: cancel running job on change |
 | Workspace | `F` / `a` / `D` | Fetch / archive / doctor and config |
@@ -1117,6 +1134,7 @@ The table is checked against the Rust catalogue by unit tests and
 | `archive` | — | `"archive"` | Archive problems |
 | `doctor` | — | `"doctor"` | Doctor and config |
 | `history` | — | `"history"` | Open job History |
+| `open_url` | — | `"open_url"` | Open page in browser |
 | `open` | — | `"open"` | Open problem / fold contest |
 | `fold` | — | `"fold"` | Fold contest |
 | `debug_tests` | — | `"debug_tests"` | Run tests in debug mode |

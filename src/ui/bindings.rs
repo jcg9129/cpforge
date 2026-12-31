@@ -172,6 +172,7 @@ pub struct Settings {
     pub keys: UserKeys,
     pub max_running: usize,
     pub bell: bool,
+    pub hyperlinks: bool,
     pub theme: super::theme::Theme,
 }
 
@@ -225,6 +226,11 @@ pub fn load_settings(
         keys: config::keys::effective(loaded.merged()).0,
         max_running,
         bell,
+        hyperlinks: loaded
+            .merged()
+            .at(&["ui", "hyperlinks"])
+            .and_then(config::EffectiveNode::boolean)
+            .unwrap_or(true),
         theme: super::theme::Theme::resolve(
             &config::theme::effective(loaded.merged()),
             crate::color::enabled() && std::env::var_os("NO_COLOR").is_none_or(|v| v.is_empty()),

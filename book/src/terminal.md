@@ -16,12 +16,19 @@ least 80 columns; panes sit side by side at 100 columns.
 |---|---|
 | `j` / `k`, Up / Down | Move between rows; clicking also selects a row. |
 | `/` | Filter names and tags. |
+| `v` | Open the page in a browser. |
 | `e` | Open the editor. |
 | `r` | Refresh. |
 | `W` | Toggle watch. |
 | `A` | Choose whether a change cancels a running watch job. |
 | `?` | Show keys for the current screen. |
 | `q` | Quit. |
+
+Press `v` (web) to open the selected problem or contest page, or the submission
+result URL. The existing `w` key toggles whitespace, so web uses `v`. URLs are
+also hyperlinks; holding Option in iTerm2 or Fn in Terminal.app lets the
+terminal handle clicks while the UI captures the mouse. Set `hyperlinks = false`
+in `[ui]` to disable hyperlinks; ASCII mode and `TERM=dumb` disable them too.
 
 ## Colors
 

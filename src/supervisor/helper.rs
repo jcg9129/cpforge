@@ -1,10 +1,34 @@
-//! One disposable creation host per clipboard operation (execution §2).
+//! One disposable creation host per handoff helper operation (execution §2).
 use super::{
     CancelToken, CreationError, Creator, NotStarted, OutputSpec, ProgramSpec, RootOutcome,
     RunControls, SpawnOptions, StdinSpec, admit, create_root, wait_root,
 };
 
-pub(crate) async fn clipboard_helper(
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum HelperKind {
+    Clipboard,
+    #[cfg(feature = "ui")]
+    Browser,
+}
+impl HelperKind {
+    fn deadline(self) -> std::time::Duration {
+        std::time::Duration::from_secs(match self {
+            Self::Clipboard => 2,
+            #[cfg(feature = "ui")]
+            Self::Browser => 10,
+        })
+    }
+    fn accepts(self, stdin: &StdinSpec) -> bool {
+        match self {
+            Self::Clipboard => matches!(stdin, StdinSpec::File(_)),
+            #[cfg(feature = "ui")]
+            Self::Browser => matches!(stdin, StdinSpec::Null),
+        }
+    }
+}
+
+pub(crate) async fn handoff_helper(
+    kind: HelperKind,
     spec: ProgramSpec,
     cancel: &CancelToken,
 ) -> Result<Box<RootOutcome>, CreationError> {
@@ -12,9 +36,11 @@ pub(crate) async fn clipboard_helper(
         return Err(NotStarted::CancelledBeforeStart.into());
     }
     // Enforce the helper's worker-free I/O recipe at this boundary.
-    if !matches!(spec.stdin, StdinSpec::File(_))
+    if !kind.accepts(&spec.stdin)
         || !matches!(spec.stdout, OutputSpec::Null)
         || !matches!(spec.stderr, OutputSpec::Null)
+        || !spec.limits.is_empty()
+        || !spec.measure.is_empty()
     {
         return Err(NotStarted::Unsupported.into());
     }
@@ -34,13 +60,13 @@ pub(crate) async fn clipboard_helper(
         ..SpawnOptions::default()
     };
     let mut root = create_root(&creator, spec, admission, &options, cancel).await?;
-    root.inner.clipboard_helper = true;
+    root.inner.handoff_helper = true;
     crate::storage::crash::clipboard_trace(format_args!("helper.created {}", root.pid()));
     let outcome = Box::new(
         wait_root(
             root,
             RunControls {
-                wall_deadline: std::time::Duration::from_secs(2),
+                wall_deadline: kind.deadline(),
                 cancel: cancel.clone(),
                 events: None,
             },

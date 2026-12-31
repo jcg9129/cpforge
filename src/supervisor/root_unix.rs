@@ -141,7 +141,7 @@ pub(in crate::supervisor) struct Root {
     scan: Option<sys::CleanupScan>,
     cleanup_started: bool,
     early_usage: Option<crate::supervisor::sys::RawRusage>,
-    pub(in crate::supervisor) clipboard_helper: bool,
+    pub(in crate::supervisor) handoff_helper: bool,
     // A normal return can still transfer a stalled writer. Only a public
     // drop before finalization adds cancellation to that transferred outcome.
     finalized: bool,
@@ -823,7 +823,7 @@ pub(in crate::supervisor) fn spawn_prepared(
         scan: None,
         cleanup_started: false,
         early_usage: None,
-        clipboard_helper: false,
+        handoff_helper: false,
         finalized: false,
         captures: Some(captures),
         outcome: Some(RootOutcome {
@@ -1037,12 +1037,11 @@ async fn finish_observed(
     }
     let pid = root.pid() as i32;
     let deadline = root.outcome().timing.create_end + controls.wall_deadline;
-    if root.clipboard_helper {
+    if root.handoff_helper {
         crate::storage::crash::clipboard_trace("helper.before_handoff");
         crate::storage::crash::stderr_barrier("helper.before_handoff");
     }
-    let released =
-        root.clipboard_helper && commit_clipboard_handoff(&mut root, &controls, deadline);
+    let released = root.handoff_helper && commit_helper_handoff(&mut root, &controls, deadline);
     if released {
         crate::storage::crash::clipboard_trace("helper.handoff");
         crate::storage::crash::stderr_barrier("helper.handoff");
@@ -1140,7 +1139,7 @@ async fn finish_observed(
                         stamps.mark(Milestone::RootReaped);
                     }
                 }
-                if root.clipboard_helper {
+                if root.handoff_helper {
                     crate::storage::crash::clipboard_trace(format_args!("helper.reaped {pid}"));
                     crate::storage::crash::point("helper.reaped");
                 }
@@ -1173,7 +1172,7 @@ async fn finish_observed(
     finish_capture(&mut root, false).await
 }
 
-fn commit_clipboard_handoff(root: &mut Root, controls: &RunControls, deadline: Instant) -> bool {
+fn commit_helper_handoff(root: &mut Root, controls: &RunControls, deadline: Instant) -> bool {
     // Keep the watch read lock until the decision and capability revocation
     // are committed. CancelToken::cancel publishes under its write lock, so
     // cancellation either wins here or belongs to the caller after handoff.
@@ -1709,7 +1708,7 @@ pub(in crate::supervisor) mod tests {
                             )
                             .unwrap(),
                         );
-                        root.clipboard_helper = true;
+                        root.handoff_helper = true;
                         let controls = RunControls {
                             wall_deadline: Duration::from_secs(60),
                             cancel: CancelToken::new(),

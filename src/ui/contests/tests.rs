@@ -332,9 +332,26 @@ fn configured_selection_reaches_contest_and_task_picker_cells() {
         }
         terminal.draw(|frame| p.draw(frame, None, theme)).unwrap();
         // Padding avoids the independently styled phase label in a contest row.
-        let cell = &terminal.backend().buffer()[(110, 4)];
+        let cell = &terminal.backend().buffer()[(110, 5)];
         assert_eq!(cell.fg, Color::Black);
         assert_eq!(cell.bg, Color::Rgb(171, 205, 239));
         assert_eq!(cell.modifier, Modifier::ITALIC);
     }
+}
+
+#[test]
+fn browser_action_opens_selected_contest_and_respects_query_focus() {
+    let mut p = picker(&[]);
+    assert_eq!(key(&mut p, "v"), Effect::None);
+    assert_eq!(p.search.text, "v");
+    p.search.text.clear();
+    p = picker(&[]);
+    key(&mut p, "tab");
+    let expected = p.visible()[p.search.selected].url.clone();
+    assert_eq!(key(&mut p, "v"), Effect::OpenUrl(expected.clone()));
+    tasks(&mut p);
+    assert_eq!(p.apply(Action::OpenUrl), Effect::OpenUrl(expected));
+    p.tasks.as_mut().unwrap().contest.url = "file:///tmp/a".into();
+    assert_eq!(p.apply(Action::OpenUrl), Effect::None);
+    assert!(p.note.contains("only http:// and https://"));
 }

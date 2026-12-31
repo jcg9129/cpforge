@@ -185,6 +185,21 @@ pub fn update(state: &mut State, event: MouseEvent) -> Vec<Effect> {
             }
         }
     }
+    if !state.help
+        && !state.palette.open
+        && !state.logs
+        && event.kind == MouseEventKind::Down(MouseButton::Left)
+        && let Some(url) = state.links.at(event.column, event.row)
+    {
+        return match super::browser::validate(&url) {
+            Ok(()) => vec![Effect::OpenUrl(url)],
+            Err(reason) => {
+                state.note = format!("could not open browser: {reason}");
+                state.dirty = true;
+                Vec::new()
+            }
+        };
+    }
     let Some(hit) = state.mouse.hits.at(event.column, event.row) else {
         return Vec::new();
     };

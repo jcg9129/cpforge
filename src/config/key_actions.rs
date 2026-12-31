@@ -129,6 +129,10 @@ pub const ACTIONS: &[Spec] = &[
         parameter: None,
     },
     Spec {
+        action: Action::OpenUrl,
+        parameter: None,
+    },
+    Spec {
         action: Action::Open,
         parameter: None,
     },

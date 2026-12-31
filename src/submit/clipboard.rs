@@ -235,7 +235,8 @@ async fn unix_copy(path: &Path, workspace: &Path, cancel: &CancelState) -> Clipb
         return Clipboard::Skipped("cancelled");
     }
     let token = cancel.token();
-    let result = crate::supervisor::clipboard_helper(
+    let result = crate::supervisor::handoff_helper(
+        crate::supervisor::HelperKind::Clipboard,
         ProgramSpec {
             program,
             args,

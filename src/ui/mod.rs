@@ -1,10 +1,11 @@
-//! Terminal application. The UI process never starts the job supervisor.
+//! Terminal application. Jobs run in CLI children; browser helpers use supervision.
 #[cfg(test)]
 mod action_tests;
 pub(crate) mod actions;
 #[cfg(test)]
 mod binding_tests;
 mod bindings;
+mod browser;
 mod compare;
 pub(crate) mod contests;
 mod default_keys;
@@ -16,6 +17,7 @@ mod flows;
 mod format;
 mod forms;
 mod history;
+mod hyperlinks;
 mod keys;
 mod mouse;
 mod palette;
@@ -261,6 +263,11 @@ fn app(
     let mut state = State::with_theme(settings.theme);
     state.bindings = bindings::Bindings::new(settings.keys);
     state.ascii = theme::ascii_mode(ascii);
+    state.hyperlinks = hyperlinks::enabled(
+        settings.hyperlinks,
+        state.ascii,
+        std::env::var("TERM").ok().as_deref(),
+    );
     // Docs already use the HTTP fixture build. Freeze only presentation time;
     // the job, events, cancellation and supervisor deadlines remain live.
     #[cfg(feature = "http-test-hooks")]
@@ -311,6 +318,7 @@ fn app(
     let polling = watch::Polling::start(runner.clone(), shell.messages.clone())?;
     let publisher = work_tabs::Publisher::start(runner.clone(), root, shell.messages.clone());
     let mut workspace_workers = Workers::new();
+    let mut link_painter = hyperlinks::Painter::default();
     let mut last_draw = Instant::now() - Duration::from_secs(1);
     #[cfg(unix)]
     let mut exit = ExitCode::Success;
@@ -418,7 +426,14 @@ fn app(
         if shell.tabs.iter().any(|tab| tab.state.dirty)
             && last_draw.elapsed() >= Duration::from_millis(34)
         {
-            terminal.draw(|frame| shell.draw(frame))?;
+            let buffer = terminal.draw(|frame| shell.draw(frame))?.buffer.clone();
+            let state = shell.current_state();
+            link_painter.paint(
+                terminal.backend_mut(),
+                &buffer,
+                &state.links,
+                state.hyperlinks && !state.ascii,
+            )?;
             last_draw = Instant::now();
         }
         if event::poll(Duration::from_millis(10))? {
@@ -452,6 +467,7 @@ fn app(
 
 fn load_effect(runner: &ProcessRunner, effect: Effect, stop: &AtomicBool) -> Loaded {
     match effect {
+        Effect::OpenUrl(url) => Loaded::Browser(browser::open(&runner.cwd, &url, stop)),
         Effect::History(work) => Loaded::History(Box::new(history::load(runner, work, stop))),
         Effect::Palette(work) => Loaded::Palette(Box::new(palette::work(runner, work, stop))),
         Effect::Flows(work) => Loaded::Flows(Box::new(flows::work(runner, *work, stop))),
@@ -530,6 +546,20 @@ fn load_workspace(
     let mut request = Request::document("status", None);
     request.args.push("--all".into());
     let statuses = documents::status(&document(runner, request, stop)?)?;
+    let root = crate::workspace::find_root(&runner.cwd).map_err(|e| e.to_string())?;
+    let (metadata, _) = crate::organisation_read::problems(&root).map_err(|e| e.to_string())?;
+    for record in metadata {
+        if let Some(problem) = problems
+            .iter_mut()
+            .find(|p| p.id == record.selected.identity.to_string())
+        {
+            problem.url = record
+                .fields()
+                .and_then(|fields| fields.get("url"))
+                .and_then(toml_edit::Item::as_str)
+                .map(str::to_owned);
+        }
+    }
     for p in &mut problems {
         if let Some(status) = statuses.get(&p.id) {
             p.verdict.clone_from(&status.verdict);

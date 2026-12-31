@@ -1068,3 +1068,29 @@ fn ui_theme_config_check_rejects_bad_styles_and_workspace_settings() {
     assert!(stderr.contains("ui.keys is a user setting"), "{stderr}");
     assert!(stderr.contains("problem.toml:"), "{stderr}");
 }
+
+#[test]
+fn ui_hyperlinks_boolean_is_user_only_and_checked() {
+    let f = Fixture::new(true);
+    for value in ["true", "false"] {
+        f.write(
+            "user/cpforge/config.toml",
+            &format!("schema=1\n[ui]\nhyperlinks={value}\n"),
+        );
+        f.run(&["config", "check"], 0);
+    }
+    f.write(
+        "user/cpforge/config.toml",
+        "schema=1\n[ui]\nhyperlinks='yes'\n",
+    );
+    let output = f.run(&["config", "check"], 7);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains("ui.hyperlinks") && stderr.contains("boolean"),
+        "{stderr}"
+    );
+    f.write("user/cpforge/config.toml", "schema=1\n");
+    f.write("cpforge.toml", "schema=1\n[ui]\nhyperlinks=false\n");
+    let output = f.run(&["config", "check"], 7);
+    assert!(String::from_utf8_lossy(&output.stderr).contains("ui.keys is a user setting"));
+}
