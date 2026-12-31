@@ -1000,80 +1000,128 @@ Linux in a background supervised helper with a ten-second deadline and an inline
 result notice; Windows reports that link opening is not supported yet.
 
 The footer and `?` overlay use the same per-screen key map
-(`src/ui/keys.rs`); the table below mirrors that content. Wheel-scroll help
+(`src/ui/keys.rs`); the table below is generated from the same default key
+rows, and a unit test fails when they differ. Wheel-scroll help
 when the current screen has more keys than fit in the terminal.
 
-| Screen | Key | Action |
+<!-- ui-keys:start -->
+| Screen | Keys | Action |
 |---|---|---|
-| All | `:` / Ctrl-P | Open command palette unless a text input has focus |
-| Palette | Ctrl-F | Open guided form for typed command |
-| Palette | Tab | Complete selected command |
-| Palette | Up/Down | Choose completion |
-| Palette | Ctrl-Up/Down | Recall command history |
-| Palette | Enter | Run command / review confirmation |
-| Palette | Esc | Close palette / cancel confirmation |
-| Confirmation | `y` Enter | Execute reviewed command |
-| All | `j`/`k` / Up/Down | Move selection / scroll detail |
-| All | `L` | Show last job stderr |
-| All | `?` / Esc (help) | Show / close help |
-| All | `q` | Quit (text inputs retain typed characters) |
-| Workspace, Problem, submission result, contest picker list | `v` | Open page in browser (`open_url`) |
-| Workspace, Problem | `W` | Toggle watch for selected problem |
-| Workspace, Problem, Live | `A` | Watch: cancel running job on change |
-| Workspace | `F` / `a` / `D` | Fetch / archive / doctor and config |
-| Workspace, Problem | `H` | Open job History |
-| Workspace | Enter / `l` / Right | Open problem / fold contest |
-| Workspace | `h` / Left / Space | Fold contest |
+| Guided form | `v (submission result)` | Open page in browser |
+| Workspace | `v` | Open page in browser |
+| Problem | `v` | Open page in browser |
+| Submission result | `v` | Open page in browser |
+| Contest picker | `v` | Open page in browser |
+| Contest tasks | `v` | Open page in browser |
+| Contest picker | `Up / Down / PgUp / PgDn / HOME / END / Enter / Esc / Tab / Ctrl-C / q / r / Ctrl-R` | Tab query/list; type query; arrows move |
+| Contest tasks | `Up / Down / PgUp / PgDn / HOME / END / Enter / Esc / Tab / Ctrl-C / Space / a / n` | Tab query/list; type query; arrows move |
+| Workspace | `W` | Toggle watch for selected problem |
+| Workspace | `A` | Watch: cancel running job on change |
+| Workspace | `F / a / D` | Fetch / archive / doctor and config |
+| Workspace | `H` | Open job History |
+| Workspace | `Enter / l / Right` | Open problem / fold contest |
+| Workspace | `h / Left / Space` | Fold contest |
 | Workspace | `t` | Run tests |
-| Workspace | `/` | Filter names and tags |
+| Workspace | `/` | Filter (query: words, tag:dp, -status:solved, OR) |
 | Workspace | `e` | Edit solution |
 | Workspace | `r` | Refresh workspace |
+| Problem | `W` | Toggle watch for selected problem |
+| Problem | `A` | Watch: cancel running job on change |
 | Problem | `u` | Prepare and test stage submission |
+| Problem | `H` | Open job History |
 | Problem | `S` | Open stress failures |
 | Problem | `I` | Open retained transcript timeline |
-| Problem | `t` / `T` | Run all / failed tests |
-| Problem | Enter | Run selected test |
+| Problem | `t / T / D` | Run all / failed / debug tests |
+| Problem | `Enter` | Run selected test |
 | Problem | `R` | Rerun failed sessions |
-| Problem | `e` / `s` | Edit / prepare source copy |
-| Problem | Tab / Shift-Tab | Switch pane focus |
-| Problem | `[` / `]` | Previous / next detail tab |
-| Problem | `h`/`l` / Left/Right | Scroll detail horizontally |
+| Problem | `e / s` | Edit / prepare source copy |
+| Problem | `Tab / Shift-Tab` | Switch pane focus |
+| Problem | `[ / ]` | Previous / next detail tab |
+| Problem | `h/l / Left/Right` | Scroll detail horizontally |
 | Problem | `0` | Reset horizontal scroll |
-| Problem | `d` / `w` | Diff mode / show whitespace |
-| Problem | PgUp / PgDn | Scroll detail by a page |
-| Problem | Esc | Back to workspace / previous screen |
-| Live, Stress | Ctrl-C / `x` | Cancel; repeat to kill |
-| Live | Esc | Back to workspace (or pending transcript playback) |
+| Problem | `d / w` | Diff mode / show whitespace |
+| Problem | `PgUp / PgDn` | Scroll detail by a page |
+| Problem | `Esc` | Back to workspace / previous screen |
+| Live | `A` | Watch: cancel running job on change |
+| Live | `Ctrl-C / x` | Cancel; repeat to kill |
+| Live | `Esc` | Back to workspace |
 | History | `c` | Mark / unmark job |
 | History | `C` | Compare marked / previous job |
-| History | Enter | Open historical job |
-| History, command result, guided | Esc | Back to previous screen |
-| Comparison | Enter | Open test Diff in historical job |
-| Comparison | Esc | Back to History |
-| Command result | Up/Down / PgUp/PgDn | Scroll command output |
+| History | `Enter` | Open historical job |
+| History | `Esc` | Back to previous screen |
+| Comparison | `Enter` | Open test Diff in historical job |
+| Comparison | `Esc` | Back to History |
+| Command result | `Up/Down / PgUp/PgDn` | Scroll command output |
+| Command result | `Esc` | Back to previous screen |
 | Stress | `n` | New stress search |
-| Stress | Enter / `b` | Replay / use retained programs |
+| Stress | `Enter / b` | Replay / use retained programs |
 | Stress | `p` | Confirm promotion to test |
 | Stress | `o` | Open saved / minimized input |
-| Stress | Tab / Shift-Tab | Switch input pane focus |
-| Stress | PgUp / PgDn | Scroll saved input |
-| Stress | Esc | Close input / back to Problem |
-| Stress form | Tab / Up/Down | Choose stress search field |
-| Stress form | Enter | Start stress search |
+| Stress | `Tab / Shift-Tab` | Switch input pane focus |
+| Stress | `PgUp / PgDn` | Scroll saved input |
+| Stress | `Ctrl-C / x` | Cancel; repeat to kill |
+| Stress | `Esc` | Close input / back to Problem |
+| Stress form | `Tab / Up/Down / Shift-Tab (form)` | Choose stress search field |
+| Stress form | `Enter (form)` | Start stress search |
 | Transcript | `f` | Cycle all / S to I / I to S |
-| Transcript | `g` / `G` | First / last event |
-| Transcript | `n` / `N` | Next / previous gap or marker |
+| Transcript | `g / G` | First / last event |
+| Transcript | `n / N` | Next / previous gap or marker |
 | Transcript | `P` | Play back current solution |
 | Transcript | `B` | Play back preserved binaries |
 | Transcript | `E` | Play back eagerly |
 | Transcript | `D` | Jump to report divergence offset |
-| Transcript | PgUp / PgDn | Scroll full selected chunk |
-| Transcript | Esc | Back to source test |
-| Guided | Tab / Up / Down | Choose form field |
-| Guided | Space / Left / Right | Toggle flag / choose value |
-| Guided | Enter | Review argv / run / confirm yes |
-| Guided | Backspace | Edit focused value |
-| Guided | PgUp / PgDn | Scroll argv, plan or result |
+| Transcript | `PgUp / PgDn` | Scroll full selected chunk |
+| Transcript | `Esc` | Back to source test |
+| Form | `Tab / Up / Down / Shift-Tab` | Choose form field |
+| Form | `Space / Left / Right` | Toggle flag / choose value |
+| Form | `Enter` | Review argv / run / confirm yes |
+| Form | `Backspace` | Edit focused value |
+| Form | `PgUp / PgDn` | Scroll argv, plan or result |
+| Form | `Esc` | Back to previous screen |
+| All | `: / Ctrl-P` | Open command palette |
+| Palette | `Ctrl-F (palette)` | Open guided form for typed command |
+| Workspace, Problem, Live, History, Comparison, Command result, Stress, Transcript | `j/k / Up/Down` | Move selection / scroll detail |
+| Workspace, Problem, Live, History, Comparison, Command result, Stress, Transcript | `L` | Show last job stderr |
+| All | `? / Esc` | Close help |
+| All | `q` | Quit |
+| Palette | `Tab (palette)` | Complete selected command |
+| Palette | `Up/Down (palette)` | Choose completion |
+| Palette | `Ctrl-Up/Down (palette)` | Recall command history |
+| Palette | `Enter (palette)` | Run command / review confirmation |
+| Palette | `Esc (palette)` | Close palette / cancel confirmation |
+| Confirmation | `y Enter (confirm)` | Execute reviewed command |
+| All | `Ctrl-C` | Cancel active job or quit |
+| All | `x` | Cancel; repeat to kill |
+| Workspace | `T` | Run failed tests |
+| Problem | `r` | Refresh workspace |
+| Live | `t` | Run tests |
+| Live | `T` | Run failed tests |
+| Live | `r` | Refresh workspace |
+| Command result | `j/k` | Move selection / scroll detail |
+| Form review | `Down / Up (review)` | Move selection / scroll detail |
+| Form review | `PgDn / PgUp (review)` | Scroll detail by a page |
+| Confirmation | `PgDn / PgUp (confirm)` | Scroll detail by a page |
+| Confirmation | `Esc (confirm)` | Back to previous screen |
+| Picker | `Down / Up (switch)` | Move selection / scroll detail |
+| Picker | `Enter (switch)` | Open problem / fold contest |
+| Picker | `Esc / q / Ctrl-C (switch)` | Back to previous screen |
+| Form review | `? (review)` | Close help |
+| Stress | `Ctrl-E` | Edit solution |
+| Stress | `Ctrl-R` | Refresh workspace |
+| Stress | `Ctrl-T` | Run tests |
+| Stress | `Ctrl-Shift-T` | Run failed tests |
+| Stress | `Ctrl-Esc` | Back to workspace |
+| Stress | `Ctrl-J / Ctrl-Down / Ctrl-K / Ctrl-Up` | Move test selection |
+| Submission result | `s / q / Esc (copy)` | Prepare source copy |
+| Guided form | `PgUp / PgDn (result)` | Scroll detail by a page |
+| Guided form | `Up/Down (result)` | Move selection / scroll detail |
+| Form review | `Enter / Esc (review)` | Review argv / run / back to form |
+| All | `Alt-Left/Right` | Previous / next work tab |
+| All | `z T / z t` | Previous / next work tab |
+| All | `Alt-1..9` | Select work tab (1-9) |
+| All | `Ctrl-N / Ctrl-W` | Add / close work tab |
+| All | `Alt-Shift-Left/Right` | Move work tab left / right |
+<!-- ui-keys:end -->
 
 ## Configurable UI keys
 

@@ -349,3 +349,74 @@ fn work_tab_settings_and_tab_number_ranges() {
         EffectiveValue::Scalar(RawValue::Integer(2))
     ));
 }
+
+/// The terminal reference's key table is generated from the default key rows,
+/// with the same key text and descriptions as the `?` overlay, so help and
+/// documentation cannot drift. On failure, paste the printed table between
+/// the `ui-keys` markers in `docs/commands.md`.
+#[cfg(feature = "ui")]
+#[test]
+fn terminal_reference_key_table_matches_the_default_rows() {
+    use super::key_context::{Context, Screen};
+    use super::key_defaults::{Scope, rows};
+
+    fn screen(screen: Screen) -> &'static str {
+        match screen {
+            Screen::Workspace => "Workspace",
+            Screen::Problem => "Problem",
+            Screen::Live => "Live",
+            Screen::History => "History",
+            Screen::Comparison => "Comparison",
+            Screen::PaletteResult => "Command result",
+            Screen::Stress => "Stress",
+            Screen::Transcript => "Transcript",
+            Screen::Guided => "Guided form",
+        }
+    }
+    fn scope(scope: &Scope) -> String {
+        match scope {
+            Scope::Global => "All".into(),
+            Scope::Screens(screens) => screens
+                .iter()
+                .map(|s| screen(*s))
+                .collect::<Vec<_>>()
+                .join(", "),
+            Scope::Context(context) => match context {
+                Context::Screen(s) => screen(*s).into(),
+                Context::Palette => "Palette".into(),
+                Context::PaletteConfirm => "Confirmation".into(),
+                Context::Form => "Form".into(),
+                Context::FormReview => "Form review".into(),
+                Context::StressForm => "Stress form".into(),
+                Context::StressControl => "Stress".into(),
+                Context::Picker => "Picker".into(),
+                Context::Contests => "Contest picker".into(),
+                Context::Tasks => "Contest tasks".into(),
+                Context::Submission => "Submission result".into(),
+                Context::Help => "Help".into(),
+            },
+        }
+    }
+
+    let mut table = String::from("| Screen | Keys | Action |\n|---|---|---|\n");
+    for row in rows() {
+        let keys = row.key_text().replace('|', "\\|");
+        table.push_str(&format!(
+            "| {} | `{keys}` | {} |\n",
+            scope(&row.scope),
+            row.description()
+        ));
+    }
+
+    let docs = include_str!("../../docs/commands.md");
+    let start = "<!-- ui-keys:start -->\n";
+    let documented = docs
+        .split_once(start)
+        .and_then(|(_, rest)| rest.split_once("<!-- ui-keys:end -->"))
+        .map(|(table, _)| table);
+    assert_eq!(
+        documented,
+        Some(table.as_str()),
+        "docs/commands.md key table drifted; expected:\n{start}{table}<!-- ui-keys:end -->"
+    );
+}

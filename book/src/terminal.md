@@ -1,39 +1,352 @@
 # Use the terminal interface
 
-Inspect the local `sum` problem and a completed test run in the terminal:
+`cpf ui` puts your workspace on one screen: the problems, their latest
+results, a test's diff next to its input, live runs, stress failures and job
+history. Everything it does runs the same `cpf` commands you would type, so
+results and files are the same either way.
 
 ```sh
-cpf ui
+cpf ui            # open the workspace
+cpf ui 1-c        # open with this problem shown
 ```
 
-![Workspace screen](images/generated/ui-workspace.svg)
+Use a terminal of at least 80×24. From 100 columns, lists and details sit
+side by side. `--ascii` draws plain borders for terminals without Unicode
+line drawing.
 
-The Workspace screen lists problems and their latest results. `--ascii`
-selects plain borders; the captures use the default Unicode borders. Use at
-least 80 columns; panes sit side by side at 100 columns.
+Three keys work everywhere:
 
 | Key | Action |
 |---|---|
-| `j` / `k`, Up / Down | Move between rows; clicking also selects a row. |
-| `/` | Filter names and tags. |
-| `v` | Open the page in a browser. |
-| `e` | Open the editor. |
-| `r` | Refresh. |
-| `W` | Toggle watch. |
-| `A` | Choose whether a change cancels a running watch job. |
-| `?` | Show keys for the current screen. |
+| `?` | Show every key for the current screen. |
+| `:` or Ctrl-P | Type any `cpf` command (the command palette). |
 | `q` | Quit. |
 
-Press `v` (web) to open the selected problem or contest page, or the submission
-result URL. The existing `w` key toggles whitespace, so web uses `v`. URLs are
-also hyperlinks; holding Option in iTerm2 or Fn in Terminal.app lets the
-terminal handle clicks while the UI captures the mouse. Set `hyperlinks = false`
-in `[ui]` to disable hyperlinks; ASCII mode and `TERM=dumb` disable them too.
+The mouse works too: click a row to select it, scroll the pane under the
+pointer, click a tab, and drag the divider between list and details.
+
+## A first session
+
+This walks through solving one problem. It assumes a workspace with a fetched
+problem and a solution template (see [Test your first solution](quick-start.md)).
+
+**1. Find the problem.** The Workspace screen lists your problems, grouped
+by workspace contest; problems in no contest are listed last under
+**No contest**. Each row shows the latest verdict, your workflow status and
+tags, and `*` when sources or tests changed since the last run. The preview
+on the right shows limits, test count, the latest report and your notes.
+
+![Workspace screen](images/generated/ui-workspace.svg)
+
+Move with `j` / `k` or the arrow keys. Press `/` to filter, for example
+`dp -status:solved` (see [Filter the list](#filter-the-list)). Press `F` to
+fetch a new problem or contest from its URL, and `v` to open the selected
+problem's page in your browser (see [Open pages](#open-pages-in-the-browser)).
+
+**2. Open it and edit.** Press Enter to open the problem, then `e` to edit
+the solution in your editor (`$VISUAL`, `$EDITOR` or the configured one).
+The UI steps aside while the editor runs and comes back when you close it.
+
+Opening a problem in the UI does not change the workspace selection or the
+`active` link; use a [work tab](#keep-several-problems-open) or `cpf switch`
+for that.
+
+**3. Test.** Press `t` to run every enabled test.
+
+![Live test screen](images/generated/ui-live.svg)
+
+The Live screen shows each test as it is queued, runs and finishes. When the
+run ends you are back on the Problem screen. To stop a run, press `x` or
+Ctrl-C; press it again to kill the programs.
+
+**4. Read a failure.** The Problem screen lists the tests with their verdicts
+on the left and the selected test's details on the right.
+
+![Problem screen](images/generated/ui-problem.svg)
+
+The details have four tabs: **Diff** (expected answer and your output, with
+the first difference brought into view), **Input**, **Stderr** (what your
+program printed to stderr) and **Checker** (the judge's message). Switch tabs
+with `[` and `]`, and the focused pane with Tab.
+
+| Key | Action |
+|---|---|
+| `[` / `]` | Previous / next detail tab. |
+| Tab | Move focus between the test list and the details. |
+| `d` | Change the diff mode. |
+| `w` | Show whitespace (spaces, tabs, missing final newline). |
+| `h` / `l`, `0` | Scroll long lines sideways; `0` goes back to the start. |
+| PageUp / PageDown | Scroll the details by a page. |
+
+**5. Fix and rerun.** Edit with `e`, then rerun only what failed:
+
+| Key | Action |
+|---|---|
+| `t` | Run all enabled tests. |
+| `T` | Run only the tests that failed last time. |
+| Enter | Run the selected test. |
+| `D` | Run all tests in a [debug build](testing.md) with sanitizers, which names the cause of a crash. |
+| `R` | Rerun failed interactive sessions with their recorded seeds. |
+| `L` | Show the last job's stderr, for example a compile error. |
+
+**6. Submit.** Press `u` to prepare your submission: cpf runs your
+submission tool (for example one that inlines your library), tests the file
+it produced, and records it as a new version. The result shows the version,
+the artifact test and whether the file was copied to the clipboard
+(`[submit] clipboard = true`). Without a submission tool, `s` prepares a
+plain copy of your source instead. See [Submit an inlined solution](submitting.md).
+
+Press `v` on the result to open the judge's submit page; with the clipboard
+enabled, paste the file there.
+
+**7. Mark it solved.** Press `:` and type `mark 1-c solved` (your problem's
+name). The Workspace row shows the new status.
+
+## Open pages in the browser
+
+The Workspace preview and the Problem screen show the problem's URL, and a
+submission result shows the judge's submit page. Press `v` to open it in your
+browser, or click the URL. In the contest picker (`cpf contests`), `v` opens
+the selected contest.
+
+The UI captures the mouse, so the terminal's own link handling needs a
+modifier key: hold Shift in WezTerm, Option in iTerm2 or Fn in Terminal.app.
+URLs are marked as terminal hyperlinks (OSC 8), so terminals that support
+them open the whole link even when the screen cuts it short. Turn this off
+with `[ui] hyperlinks = false` in your user configuration; ASCII mode and
+`TERM=dumb` turn it off too.
+
+cpf opens pages with `open` on macOS and `xdg-open` on Linux, and only
+`http` and `https` links. Windows cannot open links from the UI yet.
+
+## Rerun tests while you edit
+
+Press `W` on a problem to watch it: every time you save a source, test or
+configuration file, cpf reruns the tests you ran last (all, failed or the
+selected one). The Problem header shows `watching` and how many files it
+observes. Press `W` again to stop, or on another problem to move the watch
+there.
+
+If a run is still going when you save again, cpf queues one rerun. Press `A`
+to cancel the running job instead, so the rerun starts sooner. Results
+started by a change show which file triggered them; a result whose inputs
+changed afterwards is marked `stale`.
+
+## Find a failing input with stress tests
+
+Configure `[stress]` first (see [Find a failing input](stress.md)). Then, on
+the Problem screen:
+
+1. Press `S` to open the Stress screen. It lists the failures saved so far.
+
+   ![Stress failures screen](images/generated/ui-stress.svg)
+
+2. Press `n` to start a search. The form has the iterations, a time limit,
+   the seed, keep-going and shrinking; leave a field blank for its default.
+   Move between fields with Tab or the arrows, and press Enter to start.
+
+   ![Stress search form](images/generated/ui-stress-form.svg)
+
+   While it runs you see the iterations so far, the count of each outcome
+   and the speed. `x` or Ctrl-C stops it; Esc goes back and leaves it
+   running.
+
+3. When a failure appears, select it and press `o` to see its input next to
+   the expected (brute) answer. If shrinking ran, this is the smallest input
+   it found.
+4. Fix your solution (Ctrl-E edits without leaving the Stress screen), then
+   press Enter on the failure to replay it with your current code. `b`
+   replays it with the programs saved at the time of the failure instead.
+5. Press `p` to keep the case as a regular test (`test add --from-stress`).
+   Ctrl-T runs all tests without leaving the screen.
+
+| Key | Action |
+|---|---|
+| `n` | New search. |
+| `o` | Show the saved input and expected answer. |
+| Enter / `b` | Replay with current sources / with the saved programs. |
+| `p` | Promote the failure to a test. |
+| `x`, Ctrl-C | Cancel the running search; repeat to kill. |
+| Esc | Close the input, then go back to the Problem screen. |
+
+## Debug an interactive problem
+
+For a failed interactive test, press `I` on the Problem screen. The timeline
+shows both directions of the dialogue between your solution and the
+interactor.
+
+![Transcript timeline](images/generated/ui-transcript.svg)
+
+| Key | Action |
+|---|---|
+| `f` | Show both directions, or only one. |
+| `g` / `G` | First / last event. |
+| `n` / `N` | Next / previous gap or marker. |
+| `D` | Jump to where the outputs diverged. |
+| `P` | Play the transcript back against your current solution. |
+| `B` | Play it back against the programs saved with it. |
+| `E` | Play back eagerly, feeding input without waiting. |
+| PageUp / PageDown | Scroll the selected chunk. |
+
+Persistent sessions keep a transcript per case; see the
+[playback limits](interactive.md).
+
+## Keep several problems open
+
+Work tabs keep up to nine problems or contests open. Each tab remembers its
+screen, selection, filter and scroll, and can run its own job: leave a stress
+search running in one tab while you test another problem.
+
+![Three work tabs: a problem, a passed problem and a contest with its solved count](images/generated/ui-work-tabs.svg)
+
+| Key | Action |
+|---|---|
+| Ctrl-N | Add the selected problem or contest as a tab. |
+| Ctrl-W | Close the current tab. |
+| Alt-1 … Alt-9 | Go to a tab. |
+| Alt-Left / Alt-Right, `z T` / `z t` | Previous / next tab. |
+| Alt-Shift-Left / Alt-Shift-Right | Move the current tab. |
+
+Going to a problem tab selects that problem for the whole workspace: it
+re-points the `active` link and runs your `on_switch` hooks, like
+`cpf switch`. A contest tab lists its members with the number solved
+(`3/7 ✓`); Enter opens a member inside the tab and Esc returns to the list.
+
+Tabs are saved in the workspace and restored next time; jobs stop when you
+quit. Closing a busy tab, or quitting with jobs running, asks first. The same
+tabs are available from the shell:
+
+```sh
+cpf tabs                      # list
+cpf tabs add cses:1068        # add a problem
+cpf tabs add --contest abc086 # add a saved contest
+cpf tabs go 2                 # select tab 2
+```
+
+By default two tabs run jobs at once and the rest wait as `queued`; change
+it with `[ui.tabs] max_running` (1–9) in your user configuration.
+`[ui] bell = true` rings the terminal bell when a background job finishes.
+
+## Filter the list
+
+Press `/` on the Workspace screen and type a query. The list updates as you
+type; Enter keeps the filter and Esc clears it.
+
+| Query | Shows |
+|---|---|
+| `graph` | Problems whose name, title or tags match the word (fuzzy). |
+| `tag:dp` | Problems tagged `dp`. |
+| `-status:solved` | Problems not marked solved. |
+| `site:codeforces` | Problems from one site. |
+| `tag:dp \| tag:greedy` | Either tag (`\|` is OR). |
+| `(tag:dp \| tag:graphs) -status:solved` | Parentheses group terms. |
+
+The same query language works in `cpf ls -q` and `cpf search`; see the
+[organising guide](organising.md) for every field.
+
+## Organise your problems
+
+Use the command palette (`:`) for the organising commands, naming the
+problem:
+
+```text
+tag 1-c geometry
+untag 1-c geometry
+mark 1-c in-progress
+mark 1-c solved
+```
+
+Workflow statuses are `new`, `in-progress`, `solved` and `skipped`, plus any
+you add in `[status] values`. Tags and statuses appear on the Workspace rows
+and in filters. See [Organise your work](organising.md).
+
+To put finished work away, press `a` on the Workspace screen for the archive
+form:
+
+![Archive form](images/generated/ui-archive.svg)
+
+It shows the plan first: what will be copied, where, and what happens to the
+originals. Type `yes` and Enter to apply it.
+
+## Fetch problems
+
+Press `F` on the Workspace screen and paste a problem or contest URL:
+
+![Fetch form](images/generated/ui-fetch.svg)
+
+The result lists the problems created, updated or unchanged, and the
+Workspace refreshes. `--create-on-failure` creates an empty problem when the
+page cannot be read. For pages that block automated access, save them in the
+browser and use [`cpf fetch --from-html`](fetching.md#sites-that-block-automated-requests)
+from the shell.
+
+## Run any command
+
+Press `:` or Ctrl-P and type a command without the `cpf` prefix, for example
+`status` or `ls --contests`:
+
+![Command palette](images/generated/ui-palette.svg)
+
+| Key | Action |
+|---|---|
+| Tab | Complete the command or option. |
+| Up / Down | Choose a completion. |
+| Ctrl-Up / Ctrl-Down | Recall earlier commands. |
+| Enter | Run it (commands that change things ask to confirm). |
+| Ctrl-F | Open a form for the command instead. |
+
+Commands from the palette run as if typed in the workspace, so `.` and a
+missing problem mean the problem selected with `cpf switch` (or a work tab),
+not necessarily the one open in the UI. Name the problem to be sure:
+`--problem 1-c test --case sample-1`.
+
+The palette parses quotes like a shell but never runs one. Output stays on a
+result screen you can scroll with PageUp / PageDown; Esc returns.
+
+![Command result screen](images/generated/ui-result.svg)
+
+Ctrl-F turns `test`, `stress`, `fetch`, `archive`, `submit-prep`, `add`,
+`tag` or `mark` into a form with one field per option and its help:
+
+![Guided test form](images/generated/ui-form.svg)
+
+| Key | Action |
+|---|---|
+| Tab, Up / Down | Move between fields. |
+| Space | Toggle a flag. |
+| Left / Right | Choose a value. |
+| Enter | Review the final command; Enter again runs it. |
+| Esc | Back to the form, then close it. |
+
+## Compare runs
+
+Press `H` on the Workspace or Problem screen to list past jobs:
+
+![History screen](images/generated/ui-history.svg)
+
+Enter opens an old result (read only). To see what changed between two runs,
+mark one with `c` and press `C` on the other; `C` alone compares with the
+previous run.
+
+![Comparison screen](images/generated/ui-comparison.svg)
+
+The comparison groups tests into changed, fixed and still failing; Enter
+opens a test's diff from that run. Results whose files were pruned show
+`not retained`.
+
+## Check your setup
+
+Press `D` on the Workspace screen for the host and configuration panel: the
+compilers found, which limits work on this machine, and the configuration
+files in effect with their values. Use it when a command cannot find a tool
+or refuses a limit.
+
+![Doctor and configuration screen](images/generated/ui-doctor.svg)
 
 ## Colors
 
-Normal text follows your terminal's foreground. Choose `dark` (default),
-`light` or `mono` in your user config, and replace individual role styles:
+Text uses your terminal's colors. Choose the `dark` (default), `light` or
+`mono` preset in your user configuration, and change individual parts:
 
 ```toml
 [ui.theme]
@@ -44,77 +357,17 @@ accent = "blue bold"
 selection = "bg:#dce6f0"
 ```
 
-Styles accept a foreground color, `bg:<color>` and modifiers such as `bold`
-or `underline`; `none` clears a role's style. Overrides replace the whole
-style. RGB overrides apply as written on any terminal. `NO_COLOR` or
-`--color never` forces mono and ignores overrides; ASCII mode is independent.
-Use `cpf config show ui.theme` (also `--json`) to inspect effective styles
-and their origins. See the [complete grammar, roles and preset values](https://github.com/jcg9129/cpforge/blob/main/docs/commands.md#colors-and-styles).
-
 ![Light palette on the problems screen](images/generated/ui-light.svg)
 
-## Work tabs
-
-Keep up to nine problems or contests open while you work. Each tab remembers
-its screen, selection, filter, scroll and detail pane, and can own one job.
-For example, leave a stress search running while you inspect a passed test
-in another tab.
-
-![Three work tabs: a problem, a passed problem and a contest with its solved count](images/generated/ui-work-tabs.svg)
-
-The bar shows running progress and completed results. Contest tabs show
-solved members out of total members (`3/7 ✓`), using the workspace workflow
-status, plus the member and job status while a job runs in that tab. Enter
-opens a member inside the contest tab; Esc returns to its member list with
-the selection and filter preserved.
-
-| Key | Action |
-|---|---|
-| Alt-Left / Alt-Right, `z T` / `z t` | Previous / next work tab. |
-| Alt-1 … Alt-9 | Select a numbered tab. |
-| Ctrl-N | Add the selected problem or workspace contest row as a tab. |
-| Ctrl-W | Close the current tab. |
-| Alt-Shift-Left / Alt-Shift-Right | Move the current tab left / right. |
-
-These actions are rebindable as `tab_prev`, `tab_next`, `tab_go`, `tab_add`,
-`tab_close` and `tab_move_left` / `tab_move_right`. Tab switches to problems
-update the workspace active link and run `on_switch`, like `cpf switch`.
-
-The same workspace tab record is available from the command line:
-
-```sh
-cpf tabs
-cpf tabs add cses:1068
-cpf tabs add --contest abc086
-cpf tabs go 2
-cpf tabs move 2 1
-cpf tabs rm 1
-cpf tabs clear
-```
-
-Use your saved contest's name in place of `abc086`; `cpf tabs --json` lists
-machine-readable entries. Tabs persist between UI sessions, but jobs stop
-with the UI. Closing a busy tab or quitting with jobs running asks for
-confirmation, then cancels those jobs.
-
-Set these options in your user configuration:
-
-```toml
-[ui]
-bell = false
-
-[ui.tabs]
-max_running = 2
-```
-
-`ui.bell` defaults to false. Completed background jobs always post a one-line
-notice; enabling it also rings the terminal bell. `ui.tabs.max_running`
-defaults to 2 and accepts 1–9. Additional jobs wait in their tabs as `queued`;
-each running job keeps its own `--jobs` setting.
+A style is a foreground color, `bg:<color>` and modifiers such as `bold` or
+`underline`; `none` clears a style. `NO_COLOR` or `--color never` uses mono
+and ignores overrides. `cpf config show ui.theme` lists every style and where
+it comes from. See the [full list of roles and presets](https://github.com/jcg9129/cpforge/blob/main/docs/commands.md#colors-and-styles).
 
 ## Choose your keys
 
-Use `cpf config paths` to locate your user config, then add:
+Every action can be rebound in your user configuration (find it with
+`cpf config paths`):
 
 ```toml
 [ui.keys]
@@ -134,174 +387,22 @@ leader = "ctrl-a"
 "k" = "move_up"
 ```
 
-Run `cpf config check` or `cpf config show ui.keys` to validate and inspect
-the bindings with their origins. Open `?` in the UI to see your effective keys.
-Type Ctrl-A then `f` to filter; the footer shows `leader …` while it waits.
-A sequence times out after one second. Ctrl-R enters review mode; Esc leaves it.
-Text fields still receive normal text, Backspace, Enter and Esc first.
+With this, Ctrl-A then `f` filters (the footer shows `leader …` while it
+waits; a sequence times out after one second), Ctrl-T runs the tests, `W`
+does nothing, and Ctrl-R enters a review mode that Esc leaves. Text fields
+still get normal typing, Backspace, Enter and Esc first.
 
-Bindings belong in your user file, including an explicit `--config` replacement.
-A workspace `cpforge.toml` cannot set `ui`. A command binding such as
-`"ctrl-x" = { command = "my-check" }` runs your resolved `[commands.my-check]`
-entry for the selected problem through the command palette. See the
-[full action reference](https://github.com/jcg9129/cpforge/blob/main/docs/commands.md#configurable-ui-keys) for action
-parameters, convenience names and platform overlays.
+`"ctrl-x" = { command = "my-check" }` runs your `[commands.my-check]` for
+the open problem. Key bindings belong in your user configuration; a
+workspace `cpforge.toml` cannot set them. `cpf config check` and
+`cpf config show ui.keys` validate and list them, and `?` in the UI shows the
+keys in effect. See the [full action reference](https://github.com/jcg9129/cpforge/blob/main/docs/commands.md#configurable-ui-keys).
 
-## Inspect a test
+## All keys
 
-Press Enter on a problem:
-
-![Problem screen](images/generated/ui-problem.svg)
-
-The Problem screen pairs verdicts with test details. `*` marks source changes
-since the last run.
-
-| Key | Action |
-|---|---|
-| Tab | Change pane focus. |
-| `[` / `]` | Choose Diff, Input, Stderr or Checker tabs. |
-| `h` / `l` | Scroll horizontally. |
-| `0` | Reset horizontal scroll. |
-| `d` | Change diff mode. |
-| `w` | Show whitespace. |
-| `t` | Test all enabled cases. |
-| Enter | Run the selected case. |
-| `T` | Run failed cases. |
-| `R` | Rerun eligible failed interactive sessions. |
-| `s` | Prepare a source copy. |
-| `u` | Prepare and test a stage submission, when configured. |
-| Esc | Return to Workspace. |
-
-Press `t` to start a test run:
-
-![Live test screen](images/generated/ui-live.svg)
-
-Live shows queued and running work. This capture uses a slow sum solution.
-After completion, cpf returns to Problem. Ctrl-C or `x` cancels the run;
-repeat to kill it.
-
-## Compare runs
-
-Press `H` from Workspace or Problem:
-
-![History screen](images/generated/ui-history.svg)
-
-History lists retained jobs. Mark a job with `c`, then compare with `C`:
-
-![Comparison screen](images/generated/ui-comparison.svg)
-
-The comparison groups changed, fixed and still-failing results. Pruned
-captures show `not retained`.
-
-| Key | Action |
-|---|---|
-| Enter in History | Open a historical result, which is read only. |
-| `c` in History | Mark a job. |
-| `C` in History | Compare marked jobs or compare with the previous job. |
-| Enter in Comparison | Open the selected test's historical diff. |
-| Esc | Return to the previous screen. |
-
-## Run a command or fill a form
-
-Press `:` or Ctrl-P to enter a CLI command without the `cpf` prefix:
-
-![Command palette](images/generated/ui-palette.svg)
-
-The palette parses quotes and arguments. It does not run a shell.
-
-| Key | Action |
-|---|---|
-| Tab | Complete from clap's command definitions. |
-| Up / Down | Select a completion. |
-| Ctrl-Up / Ctrl-Down | Recall command history. |
-| Enter | Run or review the command. |
-| Ctrl-F | Open a guided form for the command. |
-
-Type `status` and press Enter:
-
-![Command result screen](images/generated/ui-result.svg)
-
-The result retains command output. PageUp / PageDown scrolls it; Esc returns.
-
-Type `test` in the palette and press Ctrl-F:
-
-![Guided test form](images/generated/ui-form.svg)
-
-Forms use the same value parser as the CLI.
-
-| Key | Action |
-|---|---|
-| Tab, Up / Down | Move between fields. |
-| Space | Toggle a flag. |
-| Left / Right | Select a choice. |
-| Enter | Review the final arguments; press again to run. |
-| Esc | Leave review or close the form. |
-
-On Workspace, press `F`:
-
-![Fetch form](images/generated/ui-fetch.svg)
-
-Enter a problem or contest URL and choose selection flags. For saved HTML,
-use the [CLI's `--from-html` option](fetching.md#sites-that-block-automated-requests).
-The form has no saved-page field.
-
-On Workspace, press `a`:
-
-![Archive form](images/generated/ui-archive.svg)
-
-Review the plan before applying it. Destructive commands require the exact
-confirmation text shown.
-
-Press `D` to inspect the host and configuration:
-
-![Doctor and configuration screen](images/generated/ui-doctor.svg)
-
-Use this screen when a command refuses a local limit or cannot find a tool.
-
-## Inspect stress and interactive failures
-
-On Problem, press `S` after the stress example:
-
-![Stress failures screen](images/generated/ui-stress.svg)
-
-The saved failures can be replayed or promoted to catalog tests.
-
-| Key | Action |
-|---|---|
-| Enter | Replay the selected failure. |
-| `b` | Replay with retained programs. |
-| `o` | Open saved or minimised input. |
-| `p` | Prepare promotion to a test. |
-| `n` | Open a new stress search form. |
-
-Press `n` to configure another search:
-
-![Stress search form](images/generated/ui-stress-form.svg)
-
-Choose a seed and budgets, then press Enter to start. Ctrl-C cancels.
-
-For a failed interactive test, press `I` on Problem:
-
-![Transcript timeline](images/generated/ui-transcript.svg)
-
-The timeline retains both directions of the dialogue. Persistent sessions
-have per-case transcripts and the [playback limits described earlier](interactive.md).
-
-| Key | Action |
-|---|---|
-| `f` | Filter direction. |
-| `g` / `G` | Jump to the start or end. |
-| `n` / `N` | Move between gaps or markers. |
-| `P` | Play back the current solution. |
-| `B` | Play back preserved programs. |
-| `E` | Play back eagerly. |
-| `D` | Jump to a reported divergence. |
-| PageUp / PageDown | Scroll the selected chunk. |
-
-Press `?` on any screen:
+Press `?` on any screen for its keys, including any you rebound:
 
 ![Contextual help overlay](images/generated/ui-help.svg)
 
-Esc closes help. The
-[terminal reference](https://github.com/jcg9129/cpforge/blob/main/docs/commands.md#terminal-interface)
-contains every key and form rule. Next, [organise the workspace](organising.md).
+The [terminal reference](https://github.com/jcg9129/cpforge/blob/main/docs/commands.md#terminal-interface)
+lists every key and form rule. Next, [organise the workspace](organising.md).
