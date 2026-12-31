@@ -181,7 +181,9 @@ impl JobCommand for NamedCommand {
                 output_lines += 1;
             }
             if let Some(ExecutionRecord::Started(root)) = execution.evidence.as_deref() {
+                // A clean exit needs no line: the final verdict already says OK.
                 let termination = match root.status {
+                    crate::supervisor::Termination::Exited { code: 0 } => continue,
                     crate::supervisor::Termination::Exited { code } => {
                         format!("command exited with code {code}")
                     }
@@ -196,7 +198,13 @@ impl JobCommand for NamedCommand {
         if output_lines > 40 {
             lines.push("[further command output truncated]".into());
         }
-        if commands.count() > 20 {
+        let failed = commands.clone().any(|e| {
+            e.result
+                .class
+                .as_ref()
+                .is_some_and(|c| *c != RunClass::ExitedZero)
+        });
+        if commands.count() > 20 && (failed || output_lines > 0) {
             lines.push("[further command executions omitted; see the job report]".into());
         }
         lines.push(crate::report::render_label(&label(

@@ -231,10 +231,18 @@ mod execution {
             let text = String::from_utf8_lossy(&output.stderr);
             assert!(text.lines().any(|l| l == "hi"), "{text}");
             assert!(text.lines().any(|l| l == "err"), "{text}");
-            assert!(
-                text.contains(&format!("command exited with code {code}")),
+            // A clean exit is reported by the final OK line alone.
+            assert_eq!(
+                text.contains("command exited with code"),
+                code != 0,
                 "{text}"
             );
+            if code != 0 {
+                assert!(
+                    text.contains(&format!("command exited with code {code}")),
+                    "{text}"
+                );
+            }
         }
     }
 

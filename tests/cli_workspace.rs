@@ -2381,7 +2381,11 @@ fn cpf_owned_job_and_saved_failure_paths_are_recognized() {
     let output = w.ok(&["status"]);
     let text = String::from_utf8_lossy(&output.stdout);
     assert!(!text.contains("untracked: stress/failures/"), "{text}");
-    assert!(text.contains("untracked: stress/my-notes.txt"), "{text}");
+    let notes = std::path::Path::new("stress").join("my-notes.txt");
+    assert!(
+        text.contains(&format!("untracked: {}", notes.display())),
+        "{text}"
+    );
 }
 
 #[test]
