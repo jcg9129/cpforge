@@ -408,7 +408,8 @@ fn terminal_reference_key_table_matches_the_default_rows() {
         ));
     }
 
-    let docs = include_str!("../../docs/commands.md");
+    // Windows checkouts may convert the docs to CRLF line endings.
+    let docs = include_str!("../../docs/commands.md").replace("\r\n", "\n");
     let start = "<!-- ui-keys:start -->\n";
     let documented = docs
         .split_once(start)
