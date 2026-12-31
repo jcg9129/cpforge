@@ -26,6 +26,28 @@ checks the downloaded bytes; stop if verification fails. Extract only after
 it passes. Add the PATH line to your shell startup file to keep it.
 The archives include licenses and third-party notices.
 
+Any directory on your `PATH` works; `~/.local/bin` is only the example.
+Many Linux distributions add `~/.local/bin` (and `~/bin`) to `PATH` when it
+exists. macOS adds neither: its `PATH` comes from `/etc/paths` and
+`/etc/paths.d`, so either add the line to `~/.zprofile` (zsh is the default
+shell):
+
+```sh
+echo 'export PATH="$HOME/.local/bin:$PATH"' >> ~/.zprofile
+```
+
+or install into `/usr/local/bin`, which is already on `PATH`:
+
+```sh
+sudo mkdir -p /usr/local/bin
+sudo install -m 755 cpf-v0.9.0-aarch64-apple-darwin/cpf /usr/local/bin/cpf
+```
+
+If macOS refuses to open a `cpf` downloaded with a browser ("cannot be
+verified"), remove the quarantine flag after the checksum passed:
+`xattr -d com.apple.quarantine <path-to>/cpf`. Archives downloaded with `curl`
+or `gh release download` are not quarantined.
+
 You also need `g++` for the built-in C++ profile, which uses
 `-std=gnu++23`. See the
 [declared platform floor](https://github.com/jcg9129/cpforge/blob/main/README.md#declared-platform-floor)
