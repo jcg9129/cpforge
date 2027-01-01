@@ -114,10 +114,10 @@ class GuideExampleTests(unittest.TestCase):
         self.assertEqual(items['submit-inline']['setup'], 'submit')
         self.assertEqual(items['submit-inline']['columns'], 120)
         capture = images.screen_text((images.OUTPUT / 'submit-inline.svg').read_text())
-        files = ('/tmp/cpf-demo/demo/.cpforge/submit/sum/'
+        files = ('.cpforge/submit/sum/'
                  'v-20261223T120000000Z-1a2b3c4d/files/')
-        # CI regenerates the SVGs; accept the committed capture before that
-        # regeneration too, while checking exact file sizes when present.
+        self.assertEqual(len(capture), 3)
+        self.assertTrue(capture[0].startswith('Prepared local:sum (submission tool, tested;'))
         inline = examples.PERSONAL_SOURCE.replace('#include "lib.hpp"', examples.PERSONAL_HEADER)
         primary = ''.join(line for line in inline.splitlines(keepends=True)
                           if not line.lstrip().startswith('//'))
@@ -125,8 +125,7 @@ class GuideExampleTests(unittest.TestCase):
                                              ('main.cpp', 'full.cpp'), (primary, inline)):
             path = re.escape(f'{label}: {files}{name}')
             suffix = re.escape(f' ({len(source.encode("utf-8"))} bytes)')
-            self.assertRegex(line, f'^{path}(?:{suffix})?$')
-        self.assertTrue(capture[3].startswith('cpf: warning:'))
+            self.assertRegex(line, f'^{path}{suffix}$')
         with tempfile.TemporaryDirectory(dir=images.ROOT) as temp:
             root = Path(temp)
             with patch.object(images, 'run') as run:

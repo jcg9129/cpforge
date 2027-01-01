@@ -902,20 +902,25 @@ fn notes_never_clobber_and_path_mode_is_a_lock_free_reader() {
     let w = Workspace::new();
     fs::remove_file(w.path(".cpforge/lock")).unwrap();
     let path = w.path("problems/p/notes.md");
-    let mut line =
-        cpforge::report::wire::native_bytes(path.strip_prefix(&w.0.0).unwrap().as_os_str());
+    let mut line = cpforge::report::wire::native_bytes(path.as_os_str());
     line.push(b'\n');
+    let mut human_line =
+        cpforge::report::wire::native_bytes(path.strip_prefix(&w.0.0).unwrap().as_os_str());
+    human_line.push(b'\n');
     let output = w.unchanged(&["notes", "--path", "p"], 0);
     assert_eq!(output.stdout, line);
     assert!(output.stderr.is_empty());
     assert!(!w.path(".cpforge/lock").exists());
     let output = w.run(&["notes", "p"], 0);
-    assert_eq!(output.stdout, [b"created ".as_slice(), &line].concat());
+    assert_eq!(
+        output.stdout,
+        [b"created ".as_slice(), &human_line].concat()
+    );
     assert!(output.stderr.is_empty());
     assert_eq!(fs::read(&path).unwrap(), b"");
     let output = w.unchanged(&["notes", "p"], 0);
     assert!(output.stderr.is_empty());
-    assert_eq!(output.stdout, [b"exists ".as_slice(), &line].concat());
+    assert_eq!(output.stdout, [b"exists ".as_slice(), &human_line].concat());
     fs::write(&path, b"user notes").unwrap();
     w.unchanged(&["notes", "p"], 0);
     w.unchanged(&["notes", "--path", "p"], 0);
@@ -952,7 +957,7 @@ fn notes_never_clobber_and_path_mode_is_a_lock_free_reader() {
     release(&mut child);
     assert_eq!(
         finished(child, 0).stdout,
-        [b"exists ".as_slice(), &line].concat()
+        [b"exists ".as_slice(), &human_line].concat()
     );
     assert_eq!(fs::read(&path).unwrap(), b"x");
     assert_no_temps(&w.path("problems/p"));
@@ -974,8 +979,8 @@ fn notes_never_clobber_and_path_mode_is_a_lock_free_reader() {
     assert_eq!(
         confirmations,
         [
-            [b"created ".as_slice(), &line].concat(),
-            [b"exists ".as_slice(), &line].concat()
+            [b"created ".as_slice(), &human_line].concat(),
+            [b"exists ".as_slice(), &human_line].concat()
         ]
     );
     for (point, published) in [("notes.before_publish", false), ("notes.published", true)] {

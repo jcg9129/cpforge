@@ -186,8 +186,17 @@ fn everyday_human_output_has_no_wire_tokens_or_debug_values() {
         "schema=1\ndefault_language='cpp'\n[languages.cpp.submit]\nargv=['cpf-w8d-missing-tool']\n",
     )
     .unwrap();
-    let text = run(root, &["--problem", "sum", "submit-prep", "--no-test"], 7);
-    assert!(text.contains("not found on PATH"), "{text}");
+    let (exit, expected) = if cfg!(windows) {
+        (10, "submit-prep stage mode is unsupported on Windows")
+    } else {
+        (7, "not found on PATH")
+    };
+    let text = run(
+        root,
+        &["--problem", "sum", "submit-prep", "--no-test"],
+        exit,
+    );
+    assert!(text.contains(expected), "{text}");
     guard(&text);
     let text = run(root, &["--problem", "sum", "doctor"], 0);
     assert_eq!(
@@ -223,12 +232,29 @@ fn everyday_human_output_has_no_wire_tokens_or_debug_values() {
     assert!(text.contains("no test \"typo\"; tests: custom-1"), "{text}");
     guard(&text);
     fs::remove_file(root.join("problems/sum/tests/custom-1.in")).unwrap();
-    let text = run(root, &["--problem", "sum", "test", "--case", "custom-1"], 8);
-    assert!(
-        text.contains("test custom-1: input file problems/sum/tests/custom-1.in is missing"),
-        "{text}"
+    // Windows refuses execution during planning, before opening test/source files.
+    let exit = if cfg!(windows) { 10 } else { 8 };
+    let text = run(
+        root,
+        &["--problem", "sum", "test", "--case", "custom-1"],
+        exit,
     );
-    assert!(text.contains("cpf test disable custom-1"), "{text}");
+    if cfg!(windows) {
+        assert!(text.contains("unsupported platform"), "{text}");
+    } else {
+        assert!(
+            text.contains(&format!(
+                "test custom-1: input file {} is missing",
+                std::path::Path::new("problems")
+                    .join("sum")
+                    .join("tests")
+                    .join("custom-1.in")
+                    .display()
+            )),
+            "{text}"
+        );
+        assert!(text.contains("cpf test disable custom-1"), "{text}");
+    }
     guard(&text);
     fs::write(root.join("problems/sum/tests/custom-1.in"), "1\n").unwrap();
     let text = run(
@@ -267,10 +293,24 @@ fn everyday_human_output_has_no_wire_tokens_or_debug_values() {
     );
     guard(&restored);
     fs::remove_file(root.join("problems/sum/main.cpp")).unwrap();
-    let text = run(root, &["--problem", "sum", "test", "--case", "custom-1"], 8);
-    assert!(
-        text.contains("source file problems/sum/main.cpp is missing; restore it"),
-        "{text}"
+    let text = run(
+        root,
+        &["--problem", "sum", "test", "--case", "custom-1"],
+        exit,
     );
+    if cfg!(windows) {
+        assert!(text.contains("unsupported platform"), "{text}");
+    } else {
+        assert!(
+            text.contains(&format!(
+                "source file {} is missing; restore it",
+                std::path::Path::new("problems")
+                    .join("sum")
+                    .join("main.cpp")
+                    .display()
+            )),
+            "{text}"
+        );
+    }
     guard(&text);
 }

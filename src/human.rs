@@ -101,6 +101,19 @@ pub fn clipboard_message(message: &str) -> String {
     {
         return format!("tool exited with code {code}");
     }
+    if let Some(number) = message
+        .strip_prefix("Signalled { signal: ")
+        .and_then(|s| s.split(',').next())
+        .and_then(|s| s.parse::<i32>().ok())
+    {
+        return format!("clipboard tool: {}", signal(number));
+    }
+    if message.starts_with("NotStarted(") {
+        return "could not start the clipboard tool".into();
+    }
+    if message.starts_with("2 s deadline;") {
+        return "clipboard tool timed out after 2 s".into();
+    }
     if message.contains("{ ") || message.contains("Some(") || message == "Unknown" {
         return "the clipboard tool did not finish cleanly; see the log".into();
     }
@@ -155,6 +168,9 @@ fn diagnostic_text(d: &crate::config::Diagnostic, include_severity: bool) -> Str
         text.push_str(&format!(" (defined in {}", path(&other.file)));
         if let Some(line) = other.line {
             text.push_str(&format!(":{line}"));
+        }
+        if !other.key_path.is_empty() {
+            text.push_str(&format!(" [{}]", other.key_path));
         }
         text.push(')');
     }
@@ -417,20 +433,46 @@ mod tests {
 
     #[test]
     fn paths_are_relative_only_inside_the_workspace_and_source_mapping_is_exact() {
-        let root = Path::new("/work");
+        let root = Path::new(std::path::MAIN_SEPARATOR_STR).join("work");
+        let source = root.join("problems").join("a").join("main.cpp");
+        let relative = Path::new("problems").join("a").join("main.cpp");
         assert_eq!(
-            workspace_path(root, Path::new("/work/problems/a/main.cpp")),
-            "problems/a/main.cpp"
+            workspace_path(&root, &source),
+            relative.display().to_string()
+        );
+        let external = Path::new(std::path::MAIN_SEPARATOR_STR)
+            .join("else")
+            .join("main.cpp");
+        assert_eq!(
+            workspace_path(&root, &external),
+            external.display().to_string()
+        );
+        let captured = root
+            .join(".cpforge")
+            .join("runs")
+            .join("job")
+            .join("inputs")
+            .join("src");
+        let original = source.parent().unwrap();
+        let captured_file = captured.join("main.cpp");
+        let sibling = captured.with_file_name("src-other").join("file.cpp");
+        let embedded = format!("prefix{}", captured_file.display());
+        let input = format!(
+            "{}:2: error\n{}:3\n{}:4",
+            captured_file.display(),
+            sibling.display(),
+            embedded
+        );
+        let expected = format!(
+            "{}:2: error\n{}:3\n{}:4",
+            relative.display(),
+            sibling.display(),
+            embedded
         );
         assert_eq!(
-            workspace_path(root, Path::new("/else/main.cpp")),
-            "/else/main.cpp"
+            source_diagnostic(&input, &captured, original, &root),
+            expected
         );
-        let captured = Path::new("/work/.cpforge/runs/job/inputs/src");
-        let original = Path::new("/work/problems/a");
-        let input = "/work/.cpforge/runs/job/inputs/src/main.cpp:2: error\n/work/.cpforge/runs/job/inputs/src-other/file.cpp:3\n/prefix/work/.cpforge/runs/job/inputs/src/main.cpp:4";
-        let expected = "problems/a/main.cpp:2: error\n/work/.cpforge/runs/job/inputs/src-other/file.cpp:3\n/prefix/work/.cpforge/runs/job/inputs/src/main.cpp:4";
-        assert_eq!(source_diagnostic(input, captured, original, root), expected);
     }
 
     #[test]

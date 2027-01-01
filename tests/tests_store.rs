@@ -205,7 +205,7 @@ mod replay {
             .unwrap();
         let error = store.set_enabled(&guard, "one", false).unwrap_err();
         assert!(
-            error.message.contains("unknown registered test id"),
+            error.message.contains("no test \"one\"; tests: two"),
             "{error}"
         );
         assert_eq!(

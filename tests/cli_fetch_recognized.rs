@@ -194,7 +194,7 @@ fn no_parser_requires_approval_and_uses_the_canonical_url_in_both_layouts() {
 
 #[test]
 fn human_failure_and_prompt_name_the_cause() {
-    let reason = "unsupported: no_parser (cpf cannot read hdu pages yet)";
+    let reason = "unsupported: no parser (cpf cannot read hdu pages yet)";
     let f = Fixture::new();
     let out = f.run(&["fetch", URL], 12);
     assert!(String::from_utf8_lossy(&out.stderr).contains(reason));
@@ -237,7 +237,7 @@ fn contest_refusal_never_prompts_or_writes() {
             .unwrap();
         let out = f.finish(child, 12);
         let stderr = String::from_utf8_lossy(&out.stderr);
-        assert!(stderr.contains("unsupported: contest_no_parser"));
+        assert!(stderr.contains("unsupported: contest no parser"));
         assert!(!stderr.contains("[y/N]"));
         for path in [
             "problems",

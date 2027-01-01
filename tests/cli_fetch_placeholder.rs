@@ -295,7 +295,7 @@ fn prompt_answers_eof_and_json_suppression() {
             .find("the site reported this problem as nonexistent (not_found)")
             .unwrap();
         let prompt = stderr
-            .find("Fetch failed (not_found). Create atcoder:abc400_a without samples? [y/N] ")
+            .find("Fetch failed (not found). Create atcoder:abc400_a without samples? [y/N] ")
             .unwrap();
         assert!(warning < prompt);
         assert_eq!(f.path(FLAT).exists(), approve);

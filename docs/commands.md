@@ -197,7 +197,7 @@ the problem identity’s site; see [per-site settings](contracts/config.md#66-pe
 effective default when available; a source is created only with a template.
 `--contest` also registers contest membership; `--label` requires it and
 otherwise no label is recorded. `current` prints the selected identity,
-or its workspace-relative directory with `--path`. `switch` saves an existing
+or its absolute canonical directory with `--path`. `switch` saves an existing
 problem reference (see the grammar below) and runs configured
 selection hooks. With `[workspace] active` configured, it also creates or
 atomically re-points that relative editing link before hooks, including on a
@@ -271,7 +271,7 @@ values, then `vi` (`notepad` on Windows). Its value is split on whitespace
 into a program and arguments, without a shell. All solution paths are
 appended to one foreground invocation, with inherited stdin/stdout/stderr
 and the current directory unchanged; cpf waits for it to exit. `--path`
-instead prints workspace-relative paths, one per line on stdout, and starts no
+instead prints absolute paths, one per line on stdout, and starts no
 editor, for example `code $(cpf edit --path)`.
 
 `edit` takes no workspace lock, performs no recovery, creates no job and
@@ -2694,9 +2694,9 @@ cpf [--problem <ref>] notes [<problem>] [--path] [--json]
 ```
 
 `cpf notes` creates an empty `notes.md` in the problem directory if there
-is none and prints its state and workspace-relative path. From the workspace root, `$EDITOR "$(cpf notes --path)"` opens the notes file.
-An existing `notes.md` is never changed. `--path` only prints the workspace-relative path and
-creates nothing. Notes are plain text that cpf only reads (for
+is none and prints its state and workspace-relative path.
+`$EDITOR "$(cpf notes --path)"` opens the notes file. An existing `notes.md`
+is never changed. `--path` only prints the absolute path and creates nothing. Notes are plain text that cpf only reads (for
 `cpf search`); they are never listed as untracked. `--json` prints the
 `notes` document (report contract §6.1) instead of the human confirmation. Without `--path`, human output joins the state and path, for example `created problems/local/sum/notes.md`. Human paths within the workspace are relative to its root. A
 problem operand together with `--problem`, or a contest target, is a usage

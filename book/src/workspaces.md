@@ -15,7 +15,7 @@ cpf ls
 The image shows the local sum example in a fresh workspace. `add` creates
 identity `local:sum`. It records C++ as the language. It creates a source
 only when you configure a template. Write `main.cpp` yourself otherwise.
-`edit --path` prints the solution paths. Use `cpf edit` to open them in
+`edit --path` prints the absolute solution paths. Use `cpf edit` to open them in
 `$VISUAL`, then `$EDITOR`, or the system default editor.
 
 New workspaces use the `site` layout:

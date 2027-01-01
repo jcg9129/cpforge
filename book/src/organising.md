@@ -14,9 +14,9 @@ cpf ls --tag practice
 configured workflow vocabulary: `new`, `in-progress`, `solved` and `skipped`
 by default. Use `cpf untag . practice` to remove a tag. `cpf search sum`
 searches metadata and notes. Listings have column headers and compact UTC dates;
-`-` marks an empty field. `cpf notes --path` prints a path relative to the
-workspace root; `cpf notes` creates them when absent. Filters also cover site,
-contest, status and dates.
+`-` marks an empty field. `cpf notes --path` prints an absolute path;
+`cpf notes` creates them when absent. Filters also cover site, contest, status
+and dates.
 
 Use `-q` to combine fuzzy words and field expressions:
 

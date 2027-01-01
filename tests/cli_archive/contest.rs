@@ -143,9 +143,17 @@ fn human_apply_hint_replays_the_contest_plan_with_its_overrides() {
         hint.contains("--cleanup keep --on-existing new --apply --plan "),
         "{text}"
     );
-    // Fixture paths contain no whitespace; execute the displayed arguments,
-    // including --config, rather than reconstructing an independent command.
-    let args = hint.split_whitespace().collect::<Vec<_>>();
+    // Fixture paths contain no whitespace or quotes, but Windows backslashes
+    // cause the hint to quote the whole argument. Remove those shell quotes
+    // before passing arguments directly to Command (which never invokes a shell).
+    let args = hint
+        .split_whitespace()
+        .map(|word| {
+            word.strip_prefix('\'')
+                .and_then(|word| word.strip_suffix('\''))
+                .unwrap_or(word)
+        })
+        .collect::<Vec<_>>();
     let applied = f.trusted_command(&args).output().unwrap();
     assert_eq!(applied.status.code(), Some(0), "{applied:?}");
     assert!(String::from_utf8_lossy(&applied.stdout).contains("Archived contest c"));

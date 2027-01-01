@@ -101,7 +101,7 @@ impl Fixture {
 
     fn diagnostic(&self, output: &Output, key: &str, message: &str) {
         let stderr = String::from_utf8_lossy(&output.stderr);
-        let file = self.path("problems/A/problem.toml");
+        let file = Path::new("problems").join("A").join("problem.toml");
         for expected in [file.to_str().unwrap(), key, message] {
             assert!(stderr.contains(expected), "missing {expected:?}: {stderr}");
         }
@@ -167,7 +167,7 @@ fn valid_declarations_are_inspectable_with_literal_names_and_origins() {
         fixture.run(&["config", "check"], 0);
         let output = fixture.run(&["config", "show", "--origin"], 0);
         let human = String::from_utf8_lossy(&output.stdout);
-        let file = fixture.path("problems/A/problem.toml");
+        let file = Path::new("problems").join("A").join("problem.toml");
         for key in ["input", "output"] {
             let prefix = format!("config.io.{key} = ");
             let line = human.lines().find(|line| line.starts_with(&prefix));
@@ -266,10 +266,7 @@ fn profile_only_shared_cwd_is_checked_when_selected_and_by_config_check() {
                 stderr.contains("languages.cpp.profiles.shared.run.cwd"),
                 "{stderr}"
             );
-            assert!(
-                stderr.contains(fixture.path("cpforge.toml").to_str().unwrap()),
-                "{stderr}"
-            );
+            assert!(stderr.contains("cpforge.toml"), "{stderr}");
         }
         let output = fixture.run(&["config", "show", "--profile", "shared", "--json"], 7);
         let doc: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
@@ -319,7 +316,7 @@ fn interactive_and_stress_file_io_refuse_before_admission() {
         fixture.problem(config);
         let output = fixture.run(&["stress"], 7);
         assert!(
-            String::from_utf8_lossy(&output.stderr).contains("stress.generator"),
+            String::from_utf8_lossy(&output.stderr).contains("stress needs a generator"),
             "{output:?}"
         );
     }
@@ -333,7 +330,14 @@ fn config_check_rejects_file_io_in_workspace_and_user_layers() {
         let output = fixture.run(&["config", "check"], 7);
         let stderr = String::from_utf8_lossy(&output.stderr);
         assert!(
-            stderr.contains(fixture.path(file).to_str().unwrap()),
+            stderr.contains(
+                fixture
+                    .path(file)
+                    .strip_prefix(&fixture.0)
+                    .unwrap()
+                    .to_str()
+                    .unwrap()
+            ),
             "{stderr}"
         );
         assert!(stderr.contains("[io]"), "{stderr}");
@@ -1943,9 +1947,20 @@ impl Fixture {
             }
         }
         let mut child = Child(child);
-        let first_point = receive
-            .recv_timeout(Duration::from_secs(120))
-            .expect("file-I/O barrier not reached");
+        let first_point = match receive.recv_timeout(Duration::from_secs(120)) {
+            Ok(point) => point,
+            Err(error) => {
+                let _ = child.0.kill();
+                let status = child.0.wait();
+                let stderr = errors.join().unwrap();
+                let stdout = reader.join().unwrap();
+                panic!(
+                    "file-I/O barrier not reached: {error}; {status:?}\nstdout: {}\nstderr: {}",
+                    String::from_utf8_lossy(&stdout),
+                    String::from_utf8_lossy(&stderr),
+                );
+            }
+        };
         let jobs: Vec<_> = fs::read_dir(self.path(".cpforge/runs"))
             .unwrap()
             .map(|e| e.unwrap().path())

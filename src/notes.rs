@@ -113,7 +113,7 @@ pub(crate) fn run(
         delivery.document(&bytes)?;
     } else {
         let mut bytes = if path_only {
-            crate::human::path(&path).into_bytes()
+            wire::native_bytes(path.as_os_str())
         } else {
             format!(
                 "{} {}",

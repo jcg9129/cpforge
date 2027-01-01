@@ -132,13 +132,7 @@ impl Fixture {
         assert!(output.stderr.is_empty(), "{output:?}");
         let mut expected = String::new();
         for file in files {
-            expected.push_str(
-                self.joined(file)
-                    .strip_prefix(&self.0.0)
-                    .unwrap()
-                    .to_str()
-                    .unwrap(),
-            );
+            expected.push_str(self.joined(file).to_str().unwrap());
             expected.push('\n');
         }
         assert_eq!(output.stdout, expected.as_bytes());

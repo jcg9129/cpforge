@@ -186,7 +186,10 @@ fn physical_cwd_through_active_overrides_saved_selection_and_current_path_is_rea
     success(&output);
     assert_eq!(
         String::from_utf8(output.stdout).unwrap().trim_end(),
-        Path::new("problems/A").to_str().unwrap()
+        fs::canonicalize(w.path("problems/A"))
+            .unwrap()
+            .to_str()
+            .unwrap()
     );
     let resolved = selection::resolve(&w.0, &w.path("active"), None).unwrap();
     assert_eq!(resolved.source, Source::Cwd);

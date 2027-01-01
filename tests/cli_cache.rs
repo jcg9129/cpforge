@@ -278,7 +278,10 @@ fn doctor_has_exact_missing_enabled_unavailable_and_no_workspace_cache_lines() {
     let output = w.run(&["doctor"], 0);
     let location = format!(
         "build cache location: {}",
-        w.path(&[".cpforge", "cache", "builds"]).display()
+        PathBuf::from(".cpforge")
+            .join("cache")
+            .join("builds")
+            .display()
     );
     assert_eq!(
         lines(&output.stdout),
@@ -287,8 +290,8 @@ fn doctor_has_exact_missing_enabled_unavailable_and_no_workspace_cache_lines() {
             &location,
             "build cache size: 0 bytes",
             "build cache entries: 0",
-            "build cache cap: 1073741824 bytes",
-            "build cache eligibility: ineligible (no_target)"
+            "build cache cap: 1 GiB",
+            "build cache eligibility: ineligible (no target)"
         ]
     );
     assert!(!w.path(&[".cpforge"]).exists());
@@ -298,7 +301,7 @@ fn doctor_has_exact_missing_enabled_unavailable_and_no_workspace_cache_lines() {
     );
     let output = w.run(&["doctor"], 0);
     assert_eq!(lines(&output.stdout)[0], "build cache: opt-in (enabled)");
-    assert_eq!(lines(&output.stdout)[4], "build cache cap: 1234 bytes");
+    assert_eq!(lines(&output.stdout)[4], "build cache cap: 1.2 KiB");
     w.write(&[".cpforge", "cache", "builds"], "not a directory");
     let before = fs::read(w.path(&[".cpforge", "cache", "builds"])).unwrap();
     let output = w.run(&["doctor"], 0);
@@ -333,9 +336,9 @@ fn doctor_has_exact_missing_enabled_unavailable_and_no_workspace_cache_lines() {
     assert_eq!(
         lines(&output.stdout)[1..4],
         [
-            "build cache location: unavailable (no_workspace)",
-            "build cache size: unavailable (no_workspace)",
-            "build cache entries: unavailable (no_workspace)"
+            "build cache location: unavailable (outside a workspace)",
+            "build cache size: unavailable (outside a workspace)",
+            "build cache entries: unavailable (outside a workspace)"
         ]
     );
 }
@@ -356,7 +359,7 @@ fn doctor_reports_selected_target_eligibility_without_populating_cache() {
     for (config, reason) in [
         (
             "[languages.cpp.build.shell]\ninterpreter=['sh','-c']\nscript='true'\n",
-            "shell_stage",
+            "shell stage",
         ),
         ("[build.cwd]\nselector='problem'\n", "cwd"),
     ] {
@@ -376,7 +379,7 @@ fn doctor_reports_selected_target_eligibility_without_populating_cache() {
     let output = w.run(&["--problem", "local:A", "doctor"], 0);
     assert_eq!(
         lines(&output.stdout).last(),
-        Some(&"build cache eligibility: ineligible (build_free)")
+        Some(&"build cache eligibility: ineligible (build free)")
     );
     assert!(!w.path(&[".cpforge", "cache"]).exists());
 }

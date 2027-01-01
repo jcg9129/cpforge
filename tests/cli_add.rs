@@ -134,7 +134,11 @@ fn unconfigured_add_has_exact_metadata_and_is_idempotent() {
     let output = workspace.add(&["two-sum"]);
     success(&output);
     let stdout = String::from_utf8_lossy(&output.stdout);
-    assert!(stdout.contains("created problems/two-sum/"));
+    assert!(stdout.contains(&format!(
+        "created {}{}",
+        Path::new("problems").join("two-sum").display(),
+        std::path::MAIN_SEPARATOR
+    )));
     assert!(stdout.contains("language unresolved"));
     assert!(stdout.contains("without a solution file"));
     let path = workspace.path("problems/two-sum/problem.toml");
@@ -1017,10 +1021,7 @@ fn both_layouts_publish_problems_and_contests_and_keep_identity_keys() {
         success(&current);
         assert_eq!(
             String::from_utf8_lossy(&current.stdout).trim(),
-            problem
-                .strip_prefix(&workspace.0)
-                .unwrap()
-                .to_string_lossy()
+            cpforge::storage::paths::plain(&fs::canonicalize(&problem).unwrap()).to_string_lossy()
         );
         let patterns = workspace.command().arg("gitignore").output().unwrap();
         success(&patterns);

@@ -95,10 +95,15 @@ fn add_locked(
     let directory =
         crate::workspace::layout::problem(guard.root(), &ProblemIdentity::local(name.clone()))?;
     let relative = crate::human::workspace_path(guard.root(), &directory);
+    let separator = std::path::MAIN_SEPARATOR;
     if created {
-        report.lines.insert(0, format!("created {relative}/"));
+        report
+            .lines
+            .insert(0, format!("created {relative}{separator}"));
     } else {
-        report.lines.push(format!("kept existing {relative}/"));
+        report
+            .lines
+            .push(format!("kept existing {relative}{separator}"));
     }
     if let Some(contest) = contest {
         let identity = ProblemIdentity::local(name.clone()).to_string();
@@ -316,8 +321,8 @@ fn materialize_problem(
         let dir =
             crate::workspace::layout::problem(guard.root(), &ProblemIdentity::local(name.clone()))?;
         report.lines.push(format!(
-            "created {}/{destination}",
-            crate::human::workspace_path(guard.root(), &dir)
+            "created {}",
+            crate::human::workspace_path(guard.root(), &dir.join(destination))
         ));
     }
     if created && template.is_none() {
@@ -695,12 +700,8 @@ fn add_membership(
             Ok(published) => {
                 publication_warnings(report, &path, &published);
                 report.lines.push(format!(
-                    "created {}/contest.toml",
-                    crate::workspace::layout::display_relative(
-                        directory
-                            .strip_prefix(guard.root())
-                            .expect("mapped contest")
-                    )
+                    "created {}",
+                    crate::human::workspace_path(guard.root(), &path)
                 ));
                 crash::point("add.contest_created");
             }
@@ -955,11 +956,14 @@ mod tests {
     fn directory_publication_exists_is_reclassified_before_reuse() {
         for (bytes, message) in [
             (METADATA, None),
-            (b"schema = 99\n".as_slice(), Some("too_new")),
+            (
+                b"schema = 99\n".as_slice(),
+                Some("problem.toml was written by a newer cpf"),
+            ),
             (b"schema = [".as_slice(), Some("malformed")),
             (
                 b"[problem]\nid = 'local:other'\n".as_slice(),
-                Some("IdentityMismatch"),
+                Some("the problem identity does not match its folder"),
             ),
         ] {
             let dir = Directory::new();

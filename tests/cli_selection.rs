@@ -702,7 +702,7 @@ fn current_path_is_the_canonical_problem_directory_plus_newline() {
     let workspace = Workspace::new();
     workspace.problem("A");
     let expected = fs::canonicalize(workspace.path("problems/A")).unwrap();
-    let mut expected = path_bytes(expected.strip_prefix(&workspace.0).unwrap());
+    let mut expected = path_bytes(&expected);
     expected.push(b'\n');
     let output = workspace.run("problems/A/nested", &["current", "--path"]);
     assert_eq!(output.status.code(), Some(0), "{output:?}");
@@ -736,13 +736,7 @@ fn current_path_and_selection_from_a_canonicalized_temp_root_are_plain() {
     let output = workspace.run(&cwd, &["current", "--path"]);
     assert_eq!(output.status.code(), Some(0), "{output:?}");
     assert!(output.stderr.is_empty(), "{output:?}");
-    let mut expected = selected
-        .dir
-        .strip_prefix(&selected.root)
-        .unwrap()
-        .display()
-        .to_string()
-        .into_bytes();
+    let mut expected = path_bytes(&selected.dir);
     expected.push(b'\n');
     assert_eq!(output.stdout, expected);
     assert!(!output.stdout.starts_with(br"\\?\"));
@@ -776,7 +770,8 @@ fn current_path_preserves_non_unicode_bytes_and_newlines() {
         .unwrap();
     assert_eq!(output.status.code(), Some(0), "{output:?}");
     assert!(output.stderr.is_empty());
-    let mut expected = path_bytes(Path::new("problems/A"));
+    let expected = fs::canonicalize(root.join("problems").join("A")).unwrap();
+    let mut expected = path_bytes(&expected);
     expected.push(b'\n');
     assert_eq!(output.stdout, expected);
 }
@@ -928,7 +923,8 @@ fn current_path_uses_canonical_structural_directory_spelling_on_windows() {
     let output = workspace.run("", &["current", "--path", "--problem", "A"]);
     assert_eq!(output.status.code(), Some(0), "{output:?}");
     assert!(output.stderr.is_empty());
-    let mut expected = path_bytes(Path::new("PROBLEMS/A"));
+    let expected = fs::canonicalize(workspace.path("PROBLEMS/A")).unwrap();
+    let mut expected = path_bytes(&expected);
     expected.push(b'\n');
     assert_eq!(output.stdout, expected);
     selected(&workspace.run("PROBLEMS/A", &["current"]), "A");
@@ -1018,7 +1014,8 @@ fn remote_problems_and_contest_labels_use_the_shared_selection_in_every_reader()
             identity,
         );
         let path = workspace.run("", &["current", "--path", "--problem", reference]);
-        let mut expected = path_bytes(&Path::new("problems").join(directory));
+        let expected = fs::canonicalize(workspace.path("problems").join(directory)).unwrap();
+        let mut expected = path_bytes(&expected);
         expected.push(b'\n');
         assert_eq!(path.status.code(), Some(0), "{path:?}");
         assert_eq!(path.stdout, expected);

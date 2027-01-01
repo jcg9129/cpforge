@@ -249,7 +249,11 @@ fn unpublished_outputs_do_not_get_also_lines() {
     assert!(
         String::from_utf8_lossy(&output.stderr)
             .lines()
-            .any(|line| line == format!("rejected file: {path}"))
+            .any(|line| line
+                == format!(
+                    "rejected file: {}",
+                    Path::new(path).strip_prefix(&t.f.0.0).unwrap().display()
+                ))
     );
     assert!(!String::from_utf8_lossy(&output.stderr).contains("also:"));
 }

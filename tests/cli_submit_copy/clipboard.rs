@@ -251,6 +251,19 @@ fn helper_exit_signal_and_blocked_reader_leave_publication_successful() {
         let doc = document(&out, 0);
         assert_eq!(doc["submission"]["clipboard"]["kind"], "failed");
         assert_eq!(doc["submission"]["clipboard"]["reason"], reason);
+        if script == "exit 1" {
+            assert_eq!(
+                doc["submission"]["clipboard"]["message"],
+                "Exited { code: 1 }"
+            );
+            assert!(String::from_utf8_lossy(&out.stderr).contains("tool exited with code 1"));
+        }
+        for forbidden in ["Exited {", "Some(", "Signalled {", "Confirmed", "Released"] {
+            assert!(
+                !String::from_utf8_lossy(&out.stderr).contains(forbidden),
+                "{out:?}"
+            );
+        }
         assert!(f.version(id(&doc)).exists());
         #[cfg(feature = "storage-test-hooks")]
         {
@@ -311,8 +324,15 @@ fn publication_failure_and_thread_exhaustion_create_no_helper() {
     let mut cmd = helper(&f, "printf called > called");
     cmd.env("CPF_STORAGE_HELPER_NO_CREDITS", "1")
         .env("CPF_STORAGE_CLIPBOARD_TRACE", f.path("trace"));
-    let doc = document(&Running::start(&mut cmd).finish(Duration::from_secs(5)), 0);
+    let out = Running::start(&mut cmd).finish(Duration::from_secs(5));
+    let doc = document(&out, 0);
     assert_eq!(doc["submission"]["clipboard"]["reason"], "helper");
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        stderr.contains("could not start the clipboard tool"),
+        "{stderr}"
+    );
+    assert!(!stderr.contains("Worker"), "{stderr}");
     assert!(
         doc["submission"]["clipboard"]["message"]
             .as_str()

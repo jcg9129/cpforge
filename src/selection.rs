@@ -888,7 +888,15 @@ pub(crate) fn current(problem_flag: Option<&str>, path: bool) -> Result<(), Erro
     let (root, cwd) = invocation_paths()?;
     let selected = resolve(&root, &cwd, problem_flag)?;
     let mut line = if path {
-        crate::human::workspace_path(&root, &selected.dir).into_bytes()
+        #[cfg(unix)]
+        {
+            use std::os::unix::ffi::OsStrExt;
+            selected.dir.as_os_str().as_bytes().to_vec()
+        }
+        #[cfg(not(unix))]
+        {
+            selected.dir.display().to_string().into_bytes()
+        }
     } else {
         selected.identity.to_string().into_bytes()
     };
