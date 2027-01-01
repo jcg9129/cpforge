@@ -268,6 +268,18 @@ impl Picker {
         self.targets(targets)
     }
     pub fn targets(&mut self, targets: Vec<crate::config::keys::Target>) -> Effect {
+        if let Some(menu) = &self.menu {
+            let index = targets.iter().find_map(|target| {
+                if let crate::config::keys::Target::Action(action) = target {
+                    menu.entries
+                        .iter()
+                        .position(|e| e.descriptor.action == *action)
+                } else {
+                    None
+                }
+            });
+            return index.map_or(Effect::None, |index| self.run_menu(index));
+        }
         for target in targets {
             match target {
                 crate::config::keys::Target::Action(action) => {
@@ -407,10 +419,7 @@ impl Picker {
         Effect::None
     }
     pub fn open_menu(&mut self, help: bool) {
-        use crate::ui::{
-            actions,
-            menu::{Captured, Entry, Menu},
-        };
+        use crate::ui::menu::{Captured, Menu};
         let contest = self
             .tasks
             .as_ref()
@@ -437,31 +446,8 @@ impl Picker {
             failure: None,
             title,
         };
-        let mut entries: Vec<Entry> = Vec::new();
-        let mut descriptors = actions::descriptors().to_vec();
-        descriptors.sort_by_key(|d| d.context_rank(self.context()));
-        for descriptor in descriptors
-            .into_iter()
-            .filter(|d| d.applies(self.context()))
-        {
-            if actions::pure_navigation(descriptor.action)
-                || entries
-                    .iter()
-                    .any(|e| e.descriptor.action == descriptor.action)
-            {
-                continue;
-            }
-            let availability = self.menu_availability(descriptor.action);
-            entries.push(Entry {
-                key: self
-                    .bindings
-                    .hint_for(self.context(), descriptor.action)
-                    .unwrap_or_default(),
-                availability,
-                descriptor,
-            });
-        }
-        entries.sort_by_key(|e| e.descriptor.section);
+        let entries = self.menu_entries();
+        self.bindings.clear_pending();
         self.menu = Some(Box::new(Menu {
             target,
             entries,
@@ -471,9 +457,98 @@ impl Picker {
             filtering: false,
         }));
     }
+    pub fn menu_entries(&self) -> Vec<crate::ui::menu::Entry> {
+        let mut entries: Vec<crate::ui::menu::Entry> = Vec::new();
+        let mut descriptors = crate::ui::actions::descriptors().to_vec();
+        descriptors.sort_by_key(|d| d.context_rank(self.context()));
+        for descriptor in descriptors
+            .into_iter()
+            .filter(|d| d.applies(self.context()))
+        {
+            if crate::ui::actions::pure_navigation(descriptor.action)
+                || entries
+                    .iter()
+                    .any(|e| e.descriptor.action == descriptor.action)
+            {
+                continue;
+            }
+            let availability = self.menu_availability(descriptor.action);
+            entries.push(crate::ui::menu::Entry {
+                key: self
+                    .bindings
+                    .hint_for(self.context(), descriptor.action)
+                    .unwrap_or_default(),
+                availability,
+                descriptor,
+            });
+        }
+        entries.sort_by_key(|e| e.descriptor.section);
+        entries
+    }
+    pub fn refresh_menu(&mut self) {
+        let Some(menu) = &self.menu else { return };
+        let availability: Vec<_> = menu
+            .entries
+            .iter()
+            .map(|entry| self.menu_availability_for(entry.descriptor.action, Some(&menu.target)))
+            .collect();
+        for (entry, availability) in self
+            .menu
+            .as_mut()
+            .unwrap()
+            .entries
+            .iter_mut()
+            .zip(availability)
+        {
+            entry.availability = availability;
+        }
+    }
     fn menu_availability(&self, action: Action) -> Result<(), String> {
+        self.menu_availability_for(action, None)
+    }
+    fn menu_availability_for(
+        &self,
+        action: Action,
+        target: Option<&crate::ui::menu::Captured>,
+    ) -> Result<(), String> {
+        let contests = self.visible();
+        let contest = self.tasks.as_ref().map(|tasks| &tasks.contest).or_else(|| {
+            target
+                .and_then(|target| target.contest.as_ref())
+                .map_or_else(
+                    || contests.get(self.search.selected),
+                    |url| contests.iter().find(|contest| &contest.url == url),
+                )
+        });
+        let needs_contest = matches!(
+            action,
+            Action::Open
+                | Action::OpenUrl
+                | Action::ToggleValue
+                | Action::SelectAll
+                | Action::SelectNone
+        );
+        if needs_contest && let Some(target) = target {
+            if target.context != self.context()
+                || target
+                    .contest
+                    .as_ref()
+                    .is_some_and(|url| contest.is_none_or(|contest| &contest.url != url))
+            {
+                return Err("The captured contest is no longer available".into());
+            }
+            if action == Action::ToggleValue
+                && let Some(tasks) = &self.tasks
+                && !tasks
+                    .rows
+                    .iter()
+                    .any(|row| Some(&row.identity) == target.test.as_ref())
+            {
+                return Err("The captured task is no longer available".into());
+            }
+        }
         let reason = match action {
-            Action::Open if self.busy => Some("Contest data is loading"),
+            Action::Open | Action::Refresh if self.busy => Some("Contest data is loading"),
             Action::Open if self.tasks.is_some() && self.session.workspace.is_none() => {
                 Some("Open a workspace to fetch tasks")
             }
@@ -485,14 +560,17 @@ impl Picker {
             {
                 Some("Select at least one task")
             }
-            Action::Open
-                if self.tasks.is_none()
-                    && self
-                        .visible()
-                        .get(self.search.selected)
-                        .is_some_and(|c| !c.fetchable) =>
-            {
+            Action::Open if self.tasks.is_none() && contest.is_some_and(|c| !c.fetchable) => {
                 Some("Contest has no fetchable tasks")
+            }
+            Action::OpenUrl if contest.is_none() => Some("No contest selected"),
+            Action::ToggleValue
+                if self
+                    .tasks
+                    .as_ref()
+                    .is_none_or(|tasks| tasks.visible().get(tasks.search.selected).is_none()) =>
+            {
+                Some("No task selected")
             }
             Action::Open
             | Action::OpenUrl
@@ -519,7 +597,17 @@ impl Picker {
         };
         let action = entry.descriptor.action;
         let target = menu.target.clone();
-        if let Some(url) = &target.contest {
+        let needs_contest = matches!(
+            action,
+            Action::Open
+                | Action::OpenUrl
+                | Action::ToggleValue
+                | Action::SelectAll
+                | Action::SelectNone
+        );
+        if let Some(url) = &target.contest
+            && needs_contest
+        {
             if let Some(tasks) = &self.tasks {
                 if &tasks.contest.url != url {
                     self.note = "The captured contest is no longer available".into();
@@ -533,6 +621,7 @@ impl Picker {
             }
         }
         if let Some(identity) = &target.test
+            && action == Action::ToggleValue
             && let Some(tasks) = &mut self.tasks
         {
             if let Some(position) = tasks
@@ -579,6 +668,14 @@ impl Picker {
                 _ => {}
             }
             return Effect::None;
+        }
+        if hit.target == Target::BoundFooter
+            && event.kind == MouseEventKind::Down(MouseButton::Left)
+            && let Some(binding) = hit
+                .index
+                .and_then(|index| self.bindings.effective(self.context()).get(index).cloned())
+        {
+            return self.targets(vec![binding.target]);
         }
         if let Target::Footer(action) = hit.target
             && event.kind == MouseEventKind::Down(MouseButton::Left)

@@ -805,7 +805,9 @@ fn parameter_values_are_named_even_when_their_shortcut_is_unbound() {
     let mut state = fixture(Screen::Workspace);
     state.work_tab_count = 3;
     let (keys, diagnostics) = crate::config::key_tests::configured(
-        "[ui.keys.global]\n'alt-2'='none'", crate::config::Platform::Linux);
+        "[ui.keys.global]\n'alt-2'='none'",
+        crate::config::Platform::Linux,
+    );
     assert!(diagnostics.is_empty(), "{diagnostics:?}");
     state.bindings = super::bindings::Bindings::new(keys);
     menu::open(&mut state, false);
@@ -813,6 +815,121 @@ fn parameter_values_are_named_even_when_their_shortcut_is_unbound() {
     let row = &state.menu.as_ref().unwrap().entries[index];
     assert!(row.key.is_empty());
     assert_eq!(row.descriptor.label, "Go to work tab 2");
-    assert!(matches!(menu::run(&mut state, index).as_slice(),
-        [Effect::Tab(Action::TabGo { n: 2 })]));
+    assert!(matches!(
+        menu::run(&mut state, index).as_slice(),
+        [Effect::Tab(Action::TabGo { n: 2 })]
+    ));
+}
+
+#[test]
+fn browser_availability_and_execution_use_the_captured_problem() {
+    let mut state = fixture(Screen::Workspace);
+    state.problems[0].url = Some("https://example.com/a".into());
+    menu::open(&mut state, false);
+    state.selected = 2; // b has no URL; a is still the menu target.
+    menu::refresh(&mut state);
+    let index = entry(&state, Action::OpenUrl);
+    assert!(
+        state.menu.as_ref().unwrap().entries[index]
+            .availability
+            .is_ok()
+    );
+    assert!(
+        matches!(menu::run(&mut state, index).as_slice(), [Effect::OpenUrl(url)] if url == "https://example.com/a")
+    );
+
+    menu::open(&mut state, false);
+    state.problems.remove(0);
+    let index = entry(&state, Action::OpenUrl);
+    assert!(menu::run(&mut state, index).is_empty());
+    assert!(state.menu.is_some());
+    assert!(state.note.contains("No page URL"));
+}
+
+#[test]
+fn submission_close_actions_keep_their_contextual_meaning() {
+    for action in [Action::Quit, Action::Back, Action::CopySource] {
+        let mut state = fixture(Screen::Problem);
+        state.submission = Some("Prepared source".into());
+        menu::open(&mut state, false);
+        let index = entry(&state, action);
+        assert_eq!(
+            state.menu.as_ref().unwrap().entries[index].descriptor.label,
+            "Close submission result"
+        );
+        let effects = menu::run(&mut state, index);
+        assert!(effects.is_empty(), "{action:?}: {effects:?}");
+        assert!(!state.quit);
+        assert!(state.submission.is_none());
+    }
+}
+
+#[test]
+fn stage_result_menu_targets_its_job_and_opens_the_submission_page() {
+    let mut state = fixture(Screen::Guided);
+    state.flows.stage_summary = true;
+    state.live.problem = "local:b".into();
+    state.flows.submit_url = Some("https://example.com/submit".into());
+    menu::open(&mut state, false);
+    assert_eq!(
+        state.menu.as_ref().unwrap().target.problem.as_deref(),
+        Some("local:b")
+    );
+    let index = entry(&state, Action::OpenUrl);
+    assert!(
+        matches!(menu::run(&mut state, index).as_slice(), [Effect::OpenUrl(url)] if url == "https://example.com/submit")
+    );
+}
+
+#[test]
+fn configured_command_footer_is_visible_and_clickable_for_the_viewed_target() {
+    let mut state = fixture(Screen::Problem);
+    let (keys, diagnostics) = crate::config::key_tests::configured(
+        "[commands.check]\nargv=['check']\n[ui.keys.problem]\n'ctrl-x'={command='check'}",
+        crate::config::Platform::Linux,
+    );
+    assert!(diagnostics.is_empty(), "{diagnostics:?}");
+    state.bindings = super::bindings::Bindings::new(keys);
+    let text = draw(&mut state, 120, 30);
+    assert!(
+        text.lines()
+            .last()
+            .unwrap()
+            .contains("ctrl-x command check")
+    );
+    let hit = state
+        .mouse
+        .hits
+        .snapshot()
+        .into_iter()
+        .find(|hit| hit.target == Target::BoundFooter)
+        .unwrap();
+    let effects = click(
+        &mut state,
+        Target::BoundFooter,
+        hit.index,
+        MouseButton::Left,
+    );
+    let work = effects
+        .iter()
+        .find_map(|effect| match effect {
+            Effect::Palette(work) => Some(work),
+            _ => None,
+        })
+        .unwrap();
+    assert_eq!(work.argv, ["--problem", "local:a", "cmd", "check"]);
+    assert_eq!(state.workspace_selection.as_deref(), Some("local:b"));
+}
+
+#[test]
+fn form_menus_can_quit_during_edit_and_review() {
+    for reviewing in [false, true] {
+        let mut state = fixture(Screen::Workspace);
+        super::flows::open(&mut state, "fetch");
+        state.flows.form.as_mut().unwrap().reviewing = reviewing;
+        menu::open(&mut state, false);
+        let quit = entry(&state, Action::Quit);
+        menu::run(&mut state, quit);
+        assert!(state.quit);
+    }
 }

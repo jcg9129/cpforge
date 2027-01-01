@@ -474,3 +474,81 @@ fn unavailable_contest_actions_show_a_reason_and_cannot_run() {
     assert!(picker.menu.is_some());
     assert!(picker.tasks.is_none());
 }
+
+#[test]
+fn closing_the_picker_does_not_require_its_captured_contest_to_survive() {
+    let mut picker = picker(&[]);
+    picker.open_menu(false);
+    picker.session.index.entries.clear();
+    let menu = picker.menu.as_mut().unwrap();
+    let index = menu
+        .entries
+        .iter()
+        .position(|e| e.descriptor.action == Action::Quit)
+        .unwrap();
+    menu.selected = menu.visible().iter().position(|i| *i == index).unwrap();
+    assert_eq!(key(&mut picker, "enter"), Effect::Quit);
+}
+
+#[test]
+fn delayed_menu_binding_uses_the_captured_contest_after_refresh() {
+    use crate::ui::{actions::Context, bindings::Bindings};
+    use std::time::{Duration, Instant};
+    let mut picker = picker(&[]);
+    let (keys, diagnostics) =
+        crate::config::key_tests::configured("[ui.keys.global]\n'v v'='open'", Platform::Linux);
+    assert!(diagnostics.is_empty(), "{diagnostics:?}");
+    picker.bindings = Bindings::new(keys);
+    picker.open_menu(false);
+    let url = picker
+        .menu
+        .as_ref()
+        .unwrap()
+        .target
+        .contest
+        .clone()
+        .unwrap();
+    key(&mut picker, "v");
+    picker.search.selected = 1;
+    let targets = picker
+        .bindings
+        .timeout(Context::Contests, Instant::now() + Duration::from_secs(2));
+    assert_eq!(picker.targets(targets), Effect::OpenUrl(url));
+}
+
+#[test]
+fn menu_availability_refreshes_for_its_captured_contest() {
+    let mut picker = picker(&[]);
+    picker.request(Effect::Refresh);
+    picker.open_menu(false);
+    let open = picker
+        .menu
+        .as_ref()
+        .unwrap()
+        .entries
+        .iter()
+        .position(|e| e.descriptor.action == Action::Open)
+        .unwrap();
+    assert_eq!(
+        picker.menu.as_ref().unwrap().entries[open].availability,
+        Err("Contest data is loading".into())
+    );
+    picker.search.selected = 1; // The current row is an unfetchable upcoming contest.
+    picker.response(Response::Index(picker.session.index.clone()));
+    picker.refresh_menu();
+    assert!(
+        picker.menu.as_ref().unwrap().entries[open]
+            .availability
+            .is_ok()
+    );
+    let mut index = picker.session.index.clone();
+    index
+        .entries
+        .retain(|entry| entry.identity != "atcoder:live");
+    picker.response(Response::Index(index));
+    picker.refresh_menu();
+    assert_eq!(
+        picker.menu.as_ref().unwrap().entries[open].availability,
+        Err("The captured contest is no longer available".into())
+    );
+}

@@ -16,8 +16,10 @@ line drawing.
 
 Start with **Actions**: press Space on a selected item, right-click its row,
 or click **Actions** at the start of the footer. Shortcuts remain optional.
-In forms and contest task lists, Space still edits text or toggles a checkbox;
-use the footer button or right-click for the menu.
+In query fields, forms and contest task lists, Space still edits text or toggles
+a checkbox; use the footer button or right-click for the menu. The standalone
+`cpf switch` picker also has Actions and runnable Help. Workspace-only actions
+are dimmed there and in the standalone contest picker.
 
 These shortcuts are also available:
 

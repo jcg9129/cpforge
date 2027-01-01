@@ -2223,7 +2223,7 @@ mod tests {
     #[test]
     fn footer_buttons_fit_and_always_start_with_actions() {
         for screen in [Screen::Workspace, Screen::Problem, Screen::Live] {
-            for width in [20, 40, 80, 120] {
+            for width in [1, 6, 7, 20, 40, 80, 120] {
                 let mut state = fixture(screen, false);
                 let mut terminal = Terminal::new(TestBackend::new(width, 24)).unwrap();
                 terminal.draw(|f| view(&mut state, f)).unwrap();

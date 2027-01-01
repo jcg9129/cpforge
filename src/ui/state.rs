@@ -808,7 +808,10 @@ pub(super) fn binding_context(state: &State) -> Context {
     }
     Context::Screen(state.screen)
 }
-fn apply_targets(state: &mut State, targets: Vec<crate::config::keys::Target>) -> Vec<Effect> {
+pub(super) fn apply_targets(
+    state: &mut State,
+    targets: Vec<crate::config::keys::Target>,
+) -> Vec<Effect> {
     let mut effects = Vec::new();
     for target in targets {
         state.dirty = true;
@@ -1041,6 +1044,11 @@ pub(super) fn apply(state: &mut State, action: Action) -> Vec<Effect> {
         }
         return Vec::new();
     }
+    if action == Action::Quit {
+        state.quit = true;
+        state.dirty = true;
+        return Vec::new();
+    }
     if let Some(effects) = super::flows::apply(state, action) {
         return effects;
     }
@@ -1207,9 +1215,6 @@ pub(super) fn apply(state: &mut State, action: Action) -> Vec<Effect> {
         Action::Help => {
             state.help = true;
             state.mouse.help_scroll = 0;
-        }
-        Action::Quit => {
-            state.quit = true;
         }
         Action::Interrupt => {
             state.quit = true;

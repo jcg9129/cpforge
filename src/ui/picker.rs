@@ -34,6 +34,8 @@ struct Picker {
     filter: String,
     accepted_filter: String,
     selected: usize,
+    menu: Option<Box<super::menu::Menu>>,
+    hits: super::mouse::Hits,
 }
 #[derive(Debug, PartialEq, Eq)]
 enum Action {
@@ -110,6 +112,16 @@ impl Picker {
         if key.kind == KeyEventKind::Release {
             return Action::Continue;
         }
+        if let Some(menu) = &mut self.menu {
+            return match super::menu::input(menu, &mut self.bindings, key) {
+                super::menu::Input::Run(index) => self.run_menu(index),
+                super::menu::Input::Close => {
+                    self.menu = None;
+                    Action::Continue
+                }
+                super::menu::Input::None => Action::Continue,
+            };
+        }
         let action = KeyMap::defaults().resolve_context(Context::Picker, key.into());
         let configured = !self.bindings.user.bindings.is_empty();
         if key.code == KeyCode::Esc && self.bindings.mode.is_some() {
@@ -155,6 +167,18 @@ impl Picker {
         Action::Continue
     }
     fn targets(&mut self, targets: Vec<crate::config::keys::Target>) -> Action {
+        if let Some(menu) = &self.menu {
+            let index = targets.iter().find_map(|target| {
+                if let crate::config::keys::Target::Action(action) = target {
+                    menu.entries
+                        .iter()
+                        .position(|e| e.descriptor.action == *action)
+                } else {
+                    None
+                }
+            });
+            return index.map_or(Action::Continue, |index| self.run_menu(index));
+        }
         for target in targets {
             match target {
                 crate::config::keys::Target::Action(action) => {
@@ -199,6 +223,7 @@ impl Picker {
     fn apply(&mut self, action: UiAction) -> Action {
         let count = self.visible().len();
         match action {
+            UiAction::Actions | UiAction::Help => self.open_menu(action == UiAction::Help),
             UiAction::Back | UiAction::Quit | UiAction::Interrupt => return Action::Cancel,
             UiAction::Open => {
                 if let Some(row) = self.visible().get(self.selected) {
@@ -213,12 +238,175 @@ impl Picker {
         }
         Action::Continue
     }
+    fn menu_entries(&self) -> Vec<super::menu::Entry> {
+        let mut descriptors = super::actions::descriptors().to_vec();
+        descriptors.sort_by_key(|d| d.context_rank(Context::Picker));
+        let mut entries: Vec<super::menu::Entry> = Vec::new();
+        for descriptor in descriptors
+            .into_iter()
+            .filter(|d| d.applies(Context::Picker))
+        {
+            if super::actions::pure_navigation(descriptor.action)
+                || entries
+                    .iter()
+                    .any(|e| e.descriptor.action == descriptor.action)
+            {
+                continue;
+            }
+            let availability = self.menu_availability(descriptor.action);
+            entries.push(super::menu::Entry {
+                descriptor,
+                key: self
+                    .bindings
+                    .hint_for(Context::Picker, descriptor.action)
+                    .unwrap_or_default(),
+                availability,
+            });
+        }
+        entries.sort_by_key(|e| e.descriptor.section);
+        entries
+    }
+    fn menu_availability(&self, action: UiAction) -> Result<(), String> {
+        match action {
+            UiAction::Open if self.visible().get(self.selected).is_none() => {
+                Err("No problem selected".into())
+            }
+            UiAction::Open
+            | UiAction::Back
+            | UiAction::Quit
+            | UiAction::Interrupt
+            | UiAction::Actions
+            | UiAction::Help => Ok(()),
+            _ => Err("Available in the workspace UI".into()),
+        }
+    }
+    fn open_menu(&mut self, help: bool) {
+        let problem = self
+            .visible()
+            .get(self.selected)
+            .map(|r| r.identity.clone());
+        let title = problem.as_ref().map_or_else(
+            || "Problems".into(),
+            |p| format!("Problem {}", super::format::name(p)),
+        );
+        self.bindings.clear_pending();
+        self.menu = Some(Box::new(super::menu::Menu {
+            target: super::menu::Captured {
+                context: Context::Picker,
+                problem,
+                contest: None,
+                test: None,
+                job: None,
+                started: None,
+                running: false,
+                failure: None,
+                title,
+            },
+            entries: self.menu_entries(),
+            query: String::new(),
+            selected: 0,
+            help,
+            filtering: false,
+        }));
+    }
+    fn run_menu(&mut self, index: usize) -> Action {
+        let Some(menu) = &self.menu else {
+            return Action::Continue;
+        };
+        let Some(entry) = menu.entries.get(index) else {
+            return Action::Continue;
+        };
+        let action = entry.descriptor.action;
+        if action == UiAction::Open {
+            if menu.target.problem.is_none() {
+                self.note = "No problem selected".into();
+                return Action::Continue;
+            }
+            let Some(position) = self
+                .visible()
+                .iter()
+                .position(|r| Some(&r.identity) == menu.target.problem.as_ref())
+            else {
+                self.note = "The captured problem is no longer available".into();
+                return Action::Continue;
+            };
+            self.selected = position;
+        }
+        if let Err(reason) = self.menu_availability(action) {
+            self.note = reason;
+            return Action::Continue;
+        }
+        self.menu = None;
+        self.apply(action)
+    }
+    fn mouse(&mut self, event: ratatui::crossterm::event::MouseEvent) -> Action {
+        use super::mouse::Target;
+        use ratatui::crossterm::event::{MouseButton, MouseEventKind};
+        let Some(hit) = self.hits.at(event.column, event.row) else {
+            return Action::Continue;
+        };
+        if let Some(menu) = &mut self.menu {
+            if hit.target != Target::Menu {
+                return Action::Continue;
+            }
+            match event.kind {
+                MouseEventKind::ScrollDown => menu.move_selection(true),
+                MouseEventKind::ScrollUp => menu.move_selection(false),
+                MouseEventKind::Moved | MouseEventKind::Down(MouseButton::Left) => {
+                    if let Some(index) = hit.index {
+                        menu.selected = index;
+                        if event.kind == MouseEventKind::Down(MouseButton::Left)
+                            && let Some(index) = menu.visible().get(index).copied()
+                        {
+                            return self.run_menu(index);
+                        }
+                    }
+                }
+                _ => {}
+            }
+            return Action::Continue;
+        }
+        if hit.target == Target::BoundFooter
+            && event.kind == MouseEventKind::Down(MouseButton::Left)
+            && let Some(binding) = hit
+                .index
+                .and_then(|index| self.bindings.effective(Context::Picker).get(index).cloned())
+        {
+            return self.targets(vec![binding.target]);
+        }
+        if let Target::Footer(action) = hit.target
+            && event.kind == MouseEventKind::Down(MouseButton::Left)
+        {
+            if let Err(reason) = self.menu_availability(action) {
+                self.note = reason;
+                return Action::Continue;
+            }
+            return self.apply(action);
+        }
+        if hit.target == Target::Workspace {
+            match event.kind {
+                MouseEventKind::ScrollDown => return self.apply(UiAction::Move { down: true }),
+                MouseEventKind::ScrollUp => return self.apply(UiAction::Move { down: false }),
+                MouseEventKind::Down(MouseButton::Left | MouseButton::Right) => {
+                    if let Some(index) = hit.index {
+                        self.selected = index;
+                    }
+                    if event.kind == MouseEventKind::Down(MouseButton::Right) {
+                        self.open_menu(false);
+                    }
+                }
+                _ => {}
+            }
+        }
+        Action::Continue
+    }
     fn draw(&self, frame: &mut Frame<'_>, theme: Theme) {
+        self.hits.clear();
         frame.render_widget(Block::default().style(theme.text()), frame.area());
         let areas = Layout::vertical([
             Constraint::Length(3),
             Constraint::Min(1),
-            Constraint::Length(1),
+            Constraint::Length(2),
         ])
         .split(frame.area());
         frame.render_widget(
@@ -258,7 +446,28 @@ impl Picker {
             areas[1],
             &mut state,
         );
+        let row_area = super::mouse::inner(areas[1]);
+        self.hits.rows(
+            row_area,
+            super::mouse::Target::Workspace,
+            state.offset()..self.visible().len(),
+        );
         frame.render_widget(Paragraph::new(self.footer()).style(theme.dim()), areas[2]);
+        super::menu::footer_entries(
+            &self.menu_entries(),
+            &self.bindings,
+            (
+                Context::Picker,
+                Context::Screen(super::state::Screen::Workspace),
+            ),
+            &self.hits,
+            frame,
+            ratatui::layout::Rect::new(areas[2].x, areas[2].y + 1, areas[2].width, 1),
+            theme,
+        );
+        if let Some(menu) = &self.menu {
+            super::menu::draw_menu(menu, &self.hits, frame, frame.area(), theme);
+        }
     }
 }
 
@@ -284,7 +493,8 @@ pub(super) fn run(
     let _signals = SignalHandlers::install().map_err(ui_error)?;
     let _restore = Restore;
     enable_raw_mode().map_err(ui_error)?;
-    crossterm::execute!(io::stderr(), EnterAlternateScreen, Hide).map_err(ui_error)?;
+    crossterm::execute!(io::stderr(), EnterAlternateScreen, EnableMouseCapture, Hide)
+        .map_err(ui_error)?;
     let mut terminal = Terminal::new(CrosstermBackend::new(io::stderr())).map_err(ui_error)?;
     // Draw only after an event: an idle picker writes nothing to the terminal.
     let mut dirty = true;
@@ -326,8 +536,12 @@ pub(super) fn run(
                 Err(error) => return Err(ui_error(error)),
             };
             dirty = true;
-            if let Event::Key(key) = event {
-                let action = picker.key(key);
+            let action = match event {
+                Event::Key(key) => picker.key(key),
+                Event::Mouse(mouse) => picker.mouse(mouse),
+                _ => Action::Continue,
+            };
+            {
                 match handle_action(&mut picker, &runner, &mut workers, &completed, action) {
                     Action::Select(identity) => return Ok(Some(identity)),
                     Action::Cancel => return Ok(None),
@@ -394,6 +608,93 @@ fn command_loaded(picker: &mut Picker, name: &str, loaded: super::palette::Loade
 mod tests {
     use super::*;
     use ratatui::{Terminal, backend::TestBackend};
+
+    #[test]
+    fn actions_footer_and_row_menu_capture_identity_and_keep_query_text() {
+        use super::super::mouse::Target;
+        use ratatui::crossterm::event::{MouseButton, MouseEvent, MouseEventKind};
+        let mut picker = picker();
+        assert_eq!(picker.key(key(KeyCode::Char(' '))), Action::Continue);
+        assert_eq!(picker.filter, " ");
+        assert!(picker.menu.is_none());
+        let mut terminal = Terminal::new(TestBackend::new(100, 24)).unwrap();
+        terminal.draw(|f| picker.draw(f, Theme::new(true))).unwrap();
+        for action in [UiAction::Actions, UiAction::Palette, UiAction::Help] {
+            assert!(
+                picker
+                    .hits
+                    .snapshot()
+                    .iter()
+                    .any(|h| h.target == Target::Footer(action))
+            );
+        }
+        let row = picker
+            .hits
+            .snapshot()
+            .into_iter()
+            .find(|h| h.target == Target::Workspace && h.index == Some(1))
+            .unwrap();
+        picker.mouse(MouseEvent {
+            kind: MouseEventKind::Down(MouseButton::Right),
+            column: row.area.x,
+            row: row.area.y,
+            modifiers: KeyModifiers::NONE,
+        });
+        assert_eq!(
+            picker.menu.as_ref().unwrap().target.problem.as_deref(),
+            Some("cses:1068")
+        );
+        picker.rows.swap(0, 1);
+        picker.selected = 1;
+        let index = picker
+            .menu
+            .as_ref()
+            .unwrap()
+            .entries
+            .iter()
+            .position(|e| e.descriptor.action == UiAction::Open)
+            .unwrap();
+        assert_eq!(picker.run_menu(index), Action::Select("cses:1068".into()));
+
+        terminal.draw(|f| picker.draw(f, Theme::new(true))).unwrap();
+        let button = picker
+            .hits
+            .snapshot()
+            .into_iter()
+            .find(|h| h.target == Target::Footer(UiAction::Help))
+            .unwrap();
+        picker.mouse(MouseEvent {
+            kind: MouseEventKind::Down(MouseButton::Left),
+            column: button.area.x,
+            row: button.area.y,
+            modifiers: KeyModifiers::NONE,
+        });
+        assert!(picker.menu.as_ref().unwrap().help);
+        picker.rows.clear();
+        assert_eq!(picker.run_menu(index), Action::Continue);
+        assert!(picker.note.contains("captured problem"));
+        assert!(picker.menu.is_some());
+        let cancel = picker
+            .menu
+            .as_ref()
+            .unwrap()
+            .entries
+            .iter()
+            .position(|e| e.descriptor.action == UiAction::Back)
+            .unwrap();
+        assert_eq!(picker.run_menu(cancel), Action::Cancel);
+        picker.open_menu(false);
+        let open = picker
+            .menu
+            .as_ref()
+            .unwrap()
+            .entries
+            .iter()
+            .position(|e| e.descriptor.action == UiAction::Open)
+            .unwrap();
+        assert_eq!(picker.run_menu(open), Action::Continue);
+        assert_eq!(picker.note, "No problem selected");
+    }
 
     #[test]
     fn completed_command_note_renders_a_plain_exit_status() {

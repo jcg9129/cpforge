@@ -24,6 +24,7 @@ use std::collections::VecDeque;
 impl Picker {
     fn draw(&mut self, frame: &mut Frame<'_>, output: Option<&VecDeque<String>>, theme: Theme) {
         self.hits.clear();
+        self.refresh_menu();
         frame.render_widget(Block::default().style(theme.text()), frame.area());
         let areas = Layout::vertical([
             Constraint::Length(4),
@@ -168,57 +169,18 @@ impl Picker {
             footer = format!("mode {mode} (Esc leaves) · {footer}");
         }
         frame.render_widget(Paragraph::new(clean(&footer)).style(theme.dim()), areas[2]);
-        let context = self.context();
-        let mut descriptors = super::actions::descriptors().to_vec();
-        descriptors.sort_by_key(|d| match d.action {
-            super::actions::Action::Actions => 0,
-            super::actions::Action::Palette => 1,
-            super::actions::Action::Help => 2,
-            _ => 3,
-        });
-        let mut x = areas[2].x;
-        let mut shown = Vec::new();
-        for descriptor in descriptors.into_iter().filter(|d| d.applies(context)) {
-            if shown.contains(&descriptor.action)
-                || super::actions::pure_navigation(descriptor.action)
-            {
-                continue;
-            }
-            shown.push(descriptor.action);
-            let key = self
-                .bindings
-                .hint_for(context, descriptor.action)
-                .or_else(|| {
-                    matches!(
-                        descriptor.action,
-                        super::actions::Action::Palette | super::actions::Action::Help
-                    )
-                    .then(|| {
-                        self.bindings.hint_for(
-                            super::actions::Context::Screen(super::state::Screen::Workspace),
-                            descriptor.action,
-                        )
-                    })
-                    .flatten()
-                })
-                .unwrap_or_default();
-            let label = match descriptor.action {
-                super::actions::Action::Actions => "Actions",
-                super::actions::Action::Palette => "Commands",
-                super::actions::Action::Help => "Help",
-                _ => descriptor.label,
-            };
-            let text = format!(" {key} {label} ");
-            let width = Line::from(text.clone()).width() as u16;
-            if width > areas[2].right().saturating_sub(x) {
-                continue;
-            }
-            let rect = ratatui::layout::Rect::new(x, areas[2].y + 1, width, 1);
-            frame.render_widget(Paragraph::new(text).style(theme.accent()), rect);
-            self.hits
-                .add(rect, super::mouse::Target::Footer(descriptor.action), None);
-            x += width;
-        }
+        super::menu::footer_entries(
+            &self.menu_entries(),
+            &self.bindings,
+            (
+                self.context(),
+                super::actions::Context::Screen(super::state::Screen::Workspace),
+            ),
+            &self.hits,
+            frame,
+            ratatui::layout::Rect::new(areas[2].x, areas[2].y + 1, areas[2].width, 1),
+            theme,
+        );
         if let Some(menu) = &self.menu {
             super::menu::draw_menu(menu, &self.hits, frame, frame.area(), theme);
         }

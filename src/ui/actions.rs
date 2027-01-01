@@ -388,6 +388,14 @@ fn build_descriptors() -> Vec<Descriptor> {
                 {
                     TargetKind::Test
                 }
+                Action::OpenUrl
+                    if matches!(
+                        row.scope,
+                        Scope::Context(Context::Contests | Context::Tasks)
+                    ) =>
+                {
+                    TargetKind::Contest
+                }
                 Action::Archive | Action::Open => TargetKind::Problem,
                 Action::Accept if row.scope == Scope::Context(Context::StressConfirm) => {
                     TargetKind::StressFailure
@@ -433,9 +441,15 @@ fn build_descriptors() -> Vec<Descriptor> {
             };
             let label = match (row.scope, action) {
                 (_, Action::TabGo { n }) => [
-                    "Go to work tab 1", "Go to work tab 2", "Go to work tab 3",
-                    "Go to work tab 4", "Go to work tab 5", "Go to work tab 6",
-                    "Go to work tab 7", "Go to work tab 8", "Go to work tab 9",
+                    "Go to work tab 1",
+                    "Go to work tab 2",
+                    "Go to work tab 3",
+                    "Go to work tab 4",
+                    "Go to work tab 5",
+                    "Go to work tab 6",
+                    "Go to work tab 7",
+                    "Go to work tab 8",
+                    "Go to work tab 9",
                 ][usize::from(*n).saturating_sub(1).min(8)],
                 (_, Action::Recall { previous: true }) => "Previous command in history",
                 (_, Action::Recall { previous: false }) => "Next command in history",

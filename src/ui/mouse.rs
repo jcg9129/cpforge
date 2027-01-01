@@ -14,6 +14,7 @@ pub enum Target {
     Menu,
     ContestRow,
     Footer(super::actions::Action),
+    BoundFooter,
     Workspace,
     Tests,
     Live,
@@ -185,6 +186,19 @@ pub fn update(state: &mut State, event: MouseEvent) -> Vec<Effect> {
         && event.kind == MouseEventKind::Down(MouseButton::Left)
     {
         return super::menu::dispatch(state, action);
+    }
+    if let Some(hit) = state.mouse.hits.at(event.column, event.row)
+        && hit.target == Target::BoundFooter
+        && event.kind == MouseEventKind::Down(MouseButton::Left)
+        && let Some(binding) = hit.index.and_then(|index| {
+            state
+                .bindings
+                .effective(super::state::binding_context(state))
+                .get(index)
+                .cloned()
+        })
+    {
+        return super::state::apply_targets(state, vec![binding.target]);
     }
     if state.help || state.palette.open || state.submission.is_some() || state.logs {
         state.mouse.dragging = None;

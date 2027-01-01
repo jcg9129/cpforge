@@ -38,7 +38,7 @@ impl Captured {
         };
         let problem = if state.screen == Screen::Workspace {
             state.selected_problem().map(|p| p.id.clone())
-        } else if state.screen == Screen::Live {
+        } else if state.screen == Screen::Live || super::browser::stage_result(state) {
             Some(state.live.problem.clone()).filter(|p| !p.is_empty())
         } else if state.screen == Screen::Comparison {
             state
@@ -516,7 +516,19 @@ pub fn availability(state: &State, target: &Captured, action: Action) -> Result<
             .submission
             .as_ref()
             .and_then(|s| s.url.as_deref())
-            .or_else(|| super::browser::problem(state).and_then(|p| p.url.as_deref()))
+            .filter(|_| target.context == Context::Submission)
+            .or_else(|| {
+                super::browser::stage_result(state)
+                    .then_some(state.flows.submit_url.as_deref())
+                    .flatten()
+            })
+            .or_else(|| {
+                state
+                    .problems
+                    .iter()
+                    .find(|p| Some(&p.id) == target.problem.as_ref())
+                    .and_then(|p| p.url.as_deref())
+            })
             .map(|_| ())
             .ok_or_else(|| "No page URL for this target".into()),
         _ => Ok(()),
@@ -640,7 +652,10 @@ pub fn dispatch(state: &mut State, action: Action) -> Vec<Effect> {
     if !matches!(action, Action::Actions | Action::Help) {
         state.filtering = false;
     }
-    if workspace_action(action) && !matches!(action, Action::Help | Action::Palette) {
+    if workspace_action(action)
+        && !matches!(action, Action::Help | Action::Palette)
+        && !(action == Action::Quit && state.submission.is_some())
+    {
         state.palette.open = false;
         state.submission = None;
         state.logs = false;
@@ -872,7 +887,29 @@ pub fn draw_menu(
 
 pub fn footer(state: &State, frame: &mut Frame<'_>, area: Rect, theme: super::theme::Theme) {
     let target = Captured::new(state);
-    let entries = entries(state, &target);
+    footer_entries(
+        &entries(state, &target),
+        &state.bindings,
+        (target.context, Context::Screen(state.screen)),
+        &state.mouse.hits,
+        frame,
+        area,
+        theme,
+    );
+}
+
+/// Every terminal frontend uses the same descriptor labels and button layout.
+/// The fallback context supplies the advertised Commands/Help shortcut while a
+/// text field owns printable input; clicking remains available in that field.
+pub(super) fn footer_entries(
+    entries: &[Entry],
+    bindings: &super::bindings::Bindings,
+    (context, fallback): (Context, Context),
+    hits: &super::mouse::Hits,
+    frame: &mut Frame<'_>,
+    area: Rect,
+    theme: super::theme::Theme,
+) {
     let mut actions = vec![Action::Actions, Action::Palette, Action::Help];
     actions.extend(
         entries
@@ -882,27 +919,21 @@ pub fn footer(state: &State, frame: &mut Frame<'_>, area: Rect, theme: super::th
     );
     let mut x = area.x;
     for action in actions {
-        let Some(descriptor) = actions::descriptors()
-            .iter()
-            .copied()
-            .find(|d| d.action == action)
-        else {
+        let Some(entry) = entries.iter().find(|e| e.descriptor.action == action) else {
             continue;
         };
         let label = match action {
             Action::Actions => "Actions",
             Action::Palette => "Commands",
             Action::Help => "Help",
-            _ => descriptor.label,
+            _ => entry.descriptor.label,
         };
-        let key = key_for(state, target.context, action)
+        let key = (!entry.key.is_empty())
+            .then(|| entry.key.clone())
+            .or_else(|| bindings.hint_for(context, action))
             .or_else(|| {
                 matches!(action, Action::Palette | Action::Help)
-                    .then(|| {
-                        state
-                            .bindings
-                            .hint_for(Context::Screen(state.screen), action)
-                    })
+                    .then(|| bindings.hint_for(fallback, action))
                     .flatten()
             })
             .unwrap_or_default();
@@ -916,28 +947,51 @@ pub fn footer(state: &State, frame: &mut Frame<'_>, area: Rect, theme: super::th
                 let width = area.width.min(7);
                 let rect = Rect::new(x, area.y, width, 1);
                 frame.render_widget(Paragraph::new("Actions").style(theme.accent()), rect);
-                state
-                    .mouse
-                    .hits
-                    .add(rect, super::mouse::Target::Footer(action), None);
+                hits.add(rect, super::mouse::Target::Footer(action), None);
+                x += width;
             }
             continue;
         }
         let rect = Rect::new(x, area.y, width, 1);
-        frame.render_widget(Paragraph::new(text).style(theme.accent()), rect);
-        state
-            .mouse
-            .hits
-            .add(rect, super::mouse::Target::Footer(action), None);
+        let style = if entry.availability.is_err() {
+            theme.dim()
+        } else {
+            theme.accent()
+        };
+        frame.render_widget(Paragraph::new(text).style(style), rect);
+        hits.add(rect, super::mouse::Target::Footer(action), None);
         x += width;
         if action == Action::Help
-            && let Some(hint) = state.bindings.hint()
+            && let Some(hint) = bindings.hint()
         {
             frame.render_widget(
                 Paragraph::new(hint).style(theme.dim()),
                 Rect::new(x, area.y, area.right().saturating_sub(x), 1),
             );
             break;
+        }
+        if action == Action::Help {
+            for (index, binding) in bindings.effective(context).into_iter().enumerate() {
+                if !matches!(
+                    binding.target,
+                    crate::config::keys::Target::Command(_) | crate::config::keys::Target::Mode(_)
+                ) {
+                    continue;
+                }
+                let text = format!(
+                    " {} {} ",
+                    binding.text(),
+                    super::documents::clean(&binding.target.label())
+                );
+                let width = Line::from(text.clone()).width() as u16;
+                if width > area.right().saturating_sub(x) {
+                    continue;
+                }
+                let rect = Rect::new(x, area.y, width, 1);
+                frame.render_widget(Paragraph::new(text).style(theme.accent()), rect);
+                hits.add(rect, super::mouse::Target::BoundFooter, Some(index));
+                x += width;
+            }
         }
     }
 }
