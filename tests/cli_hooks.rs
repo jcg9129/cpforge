@@ -751,7 +751,8 @@ fn ui_restores_and_navigates_without_hooks_then_switches_viewed_problem_once() {
     assert_eq!(w.run(&["tabs", "go", "2"]).status.code(), Some(0));
     let mut master = -1;
     let mut slave = -1;
-    let size = libc::winsize {
+    // macOS declares the window size as `*mut`; Linux as `*const`.
+    let mut size = libc::winsize {
         ws_row: 30,
         ws_col: 120,
         ws_xpixel: 0,
@@ -764,7 +765,7 @@ fn ui_restores_and_navigates_without_hooks_then_switches_viewed_problem_once() {
                 &mut slave,
                 std::ptr::null_mut(),
                 std::ptr::null_mut(),
-                &size,
+                &raw mut size,
             )
         },
         0
