@@ -6,7 +6,7 @@ use super::{
     state::{Effect, Screen, State},
     theme::Theme,
 };
-use clap::{Command as ClapCommand, CommandFactory};
+use clap::{Command as ClapCommand, CommandFactory, Parser};
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::{
     Frame,
@@ -104,10 +104,10 @@ pub fn complete(input: &str) -> Vec<Completion> {
     } else {
         words.pop().unwrap_or_default()
     };
-    let local = Completion {
-        word: "open_url".into(),
-        help: Action::OpenUrl.description().into(),
-    };
+    let local = [Action::OpenUrl, Action::Switch].map(|action| Completion {
+        word: action.name().into(),
+        help: action.description().into(),
+    });
     let tree = tree();
     let mut command = &tree;
     let mut skip = false;
@@ -134,8 +134,12 @@ pub fn complete(input: &str) -> Vec<Completion> {
         return Vec::new();
     }
     let mut out = Vec::new();
-    if words.is_empty() && local.word.starts_with(&prefix) {
-        out.push(local);
+    if words.is_empty() {
+        out.extend(
+            local
+                .into_iter()
+                .filter(|choice| choice.word.starts_with(&prefix)),
+        );
     }
     for sub in command.get_subcommands().filter(|sub| !sub.is_hide_set()) {
         let help = sub.get_about().map(ToString::to_string).unwrap_or_default();
@@ -262,6 +266,141 @@ pub fn prepare(input: &str) -> Result<Prepared> {
     })
 }
 
+/// Semantic target slots, using the same typed command grammar as dispatch.
+/// None means this invocation has no single problem target; Some(None) uses
+/// the workspace selection, as does an explicit `.` in a problem slot.
+fn target(argv: &[String]) -> Result<Option<Option<String>>> {
+    use crate::cli::Command;
+    let cli = crate::cli::Cli::try_parse_from(
+        std::iter::once("cpf").chain(argv.iter().map(String::as_str)),
+    )
+    .map_err(|error| error.to_string())?;
+    cli.validate_surfaces().map_err(|error| error.to_string())?;
+    let reference = match cli.command {
+        Some(
+            Command::Build { .. }
+            | Command::Run { .. }
+            | Command::Test { .. }
+            | Command::Cmd { .. }
+            | Command::InteractorTest { .. }
+            | Command::Stress(_)
+            | Command::SubmitPrep(_)
+            | Command::Adopt { .. }
+            | Command::Ignore { .. }
+            | Command::Current { .. },
+        ) => cli.problem,
+        Some(Command::Edit { reference, .. } | Command::Notes { reference, .. }) => {
+            reference.or(cli.problem)
+        }
+        Some(Command::Status {
+            reference,
+            all,
+            filters,
+            ..
+        }) if !all && (reference.is_some() || cli.problem.is_some() || filters.is_empty()) => {
+            reference.or(cli.problem)
+        }
+        Some(Command::Mark { target, .. }) => Some(target),
+        Some(Command::Tag(args) | Command::Untag(args)) => Some(args.target),
+        Some(Command::Archive(args)) if args.target.is_some() => args.target,
+        Some(Command::Fetch(args)) if !args.history => args.reference,
+        Some(Command::Tabs(args)) => match args.command {
+            Some(crate::cli::TabsCommand::Add {
+                references,
+                contest: false,
+            }) if references.len() <= 1 => references.into_iter().next(),
+            _ => return Ok(None),
+        },
+        Some(Command::Switch {
+            reference: Some(reference),
+        }) => Some(reference),
+        _ => return Ok(None),
+    };
+    Ok(Some(reference))
+}
+
+fn uses_selection(reference: &Option<Option<String>>) -> bool {
+    matches!(reference, Some(None)) || matches!(reference, Some(Some(value)) if value == ".")
+}
+
+/// Freeze only problem selectors. Parsing each candidate replacement keeps
+/// literal dots in filenames, notes, flags and trailing command arguments intact.
+fn freeze_argv(argv: &mut Vec<String>, selection: &str) -> Result<()> {
+    let reference = target(argv)?;
+    if !uses_selection(&reference) {
+        return Ok(());
+    }
+    if reference == Some(None) {
+        let cli = crate::cli::Cli::try_parse_from(
+            std::iter::once("cpf").chain(argv.iter().map(String::as_str)),
+        )
+        .map_err(|error| error.to_string())?;
+        if matches!(cli.command, Some(crate::cli::Command::Tabs(_))) {
+            argv.push(selection.into());
+        } else {
+            argv.splice(0..0, ["--problem".into(), selection.into()]);
+        }
+        return Ok(());
+    }
+    for index in 0..argv.len() {
+        let replacement = if argv[index] == "." {
+            selection.to_owned()
+        } else if argv[index] == "--problem=." {
+            format!("--problem={selection}")
+        } else {
+            continue;
+        };
+        let mut candidate = argv.clone();
+        candidate[index] = replacement;
+        if target(&candidate).ok() == Some(Some(Some(selection.into()))) {
+            *argv = candidate;
+            return Ok(());
+        }
+    }
+    Err("Could not freeze the selection target".into())
+}
+
+fn prepare_for(state: &State) -> Result<Prepared> {
+    let mut prepared = prepare(&state.palette.input)?;
+    if (prepared.job || prepared.console) && (state.active || state.busy) {
+        return Err("A job or operation is already running".into());
+    }
+    if uses_selection(&target(&prepared.argv)?) {
+        let selection = state
+            .workspace_selection
+            .as_deref()
+            .ok_or("No workspace selection; use Switch or an explicit problem")?;
+        freeze_argv(&mut prepared.argv, selection)?;
+        if let Some(plan) = &mut prepared.plan {
+            freeze_argv(plan, selection)?;
+        }
+    }
+    Ok(prepared)
+}
+
+pub(super) fn target_hint(state: &State) -> Option<String> {
+    let argv = split(&state.palette.input).ok()?;
+    if !uses_selection(&target(&argv).ok()?) {
+        return None;
+    }
+    let selection = state.workspace_selection.as_deref();
+    let mut hint = selection.map_or_else(
+        || "Target: no selection".into(),
+        |id| format!("Target: selection {}", super::format::name(id)),
+    );
+    if let Some(viewed) = &state.problem
+        && Some(viewed.as_str()) != selection
+        && state.screen != Screen::Workspace
+    {
+        hint.push_str(&format!(
+            "{}Viewing {}",
+            if state.ascii { " | " } else { " · " },
+            super::format::name(viewed)
+        ));
+    }
+    Some(hint)
+}
+
 #[derive(Debug, Default)]
 pub struct Palette {
     pub open: bool,
@@ -327,6 +466,14 @@ pub fn open(state: &mut State) {
 pub(super) fn execute(state: &mut State, prepared: Prepared) -> Vec<Effect> {
     state.palette.open = false;
     state.palette.pending = None;
+    if let Ok(cli) = crate::cli::Cli::try_parse_from(
+        std::iter::once("cpf").chain(prepared.argv.iter().map(String::as_str)),
+    ) && let Some(crate::cli::Command::Switch {
+        reference: Some(reference),
+    }) = cli.command
+    {
+        return vec![Effect::Switch(reference)];
+    }
     state.submission = None;
     state.logs = false;
     if prepared.job || prepared.console {
@@ -344,7 +491,15 @@ pub(super) fn execute(state: &mut State, prepared: Prepared) -> Vec<Effect> {
                 &prepared.argv,
             )))];
         }
-        return state.start_tests(request(&prepared.argv), &[]);
+        let problem = crate::cli::Cli::try_parse_from(
+            std::iter::once("cpf").chain(prepared.argv.iter().map(String::as_str)),
+        )
+        .ok()
+        .and_then(|cli| cli.problem);
+        let effects = state.start_tests(request(&prepared.argv), &[]);
+        state.problem.clone_from(&problem);
+        state.live.problem = problem.unwrap_or_default();
+        return effects;
     }
     if state.screen != Screen::PaletteResult {
         state.palette.previous = state.screen;
@@ -606,9 +761,12 @@ pub fn apply(state: &mut State, action: Action) -> Option<Vec<Effect>> {
             }
         }
         Action::Accept => {
-            if state.palette.input.trim() == "open_url" {
+            if let Some(action) = [Action::OpenUrl, Action::Switch]
+                .into_iter()
+                .find(|action| state.palette.input.trim() == action.name())
+            {
                 state.palette.open = false;
-                return Some(super::state::apply(state, Action::OpenUrl));
+                return Some(super::state::apply(state, action));
             }
             if !state.palette.input.trim().is_empty() {
                 state.palette.history.push_back(state.palette.input.clone());
@@ -616,7 +774,7 @@ pub fn apply(state: &mut State, action: Action) -> Option<Vec<Effect>> {
                     state.palette.history.pop_front();
                 }
             }
-            match prepare(&state.palette.input) {
+            match prepare_for(state) {
                 Err(error) => {
                     state.note = error;
                     state.palette.open = false;
@@ -762,16 +920,18 @@ pub fn result_view(
     );
 }
 pub fn overlay(
-    palette: &Palette,
+    state: &State,
     frame: &mut Frame<'_>,
     area: Rect,
     theme: Theme,
     hits: &super::mouse::Hits,
     bindings: Option<&super::bindings::Bindings>,
 ) {
+    let palette = &state.palette;
     if !palette.open {
         return;
     }
+    let target = target_hint(state);
     let height = if palette.pending.is_some() {
         area.height.saturating_sub(2)
     } else {
@@ -817,12 +977,21 @@ pub fn overlay(
         );
     } else {
         title = " Command palette | Tab complete | Ctrl-F form | Ctrl-Up/Down history ";
+        if let Some(target) = &target {
+            lines.push(Line::from(Span::styled(
+                doc::clean(target),
+                theme.warning(),
+            )));
+        }
         let start = palette.selected.saturating_sub(2);
         let rows = Rect::new(
             popup.x + 1,
-            popup.y + 2,
+            popup.y + 2 + u16::from(target.is_some()),
             popup.width.saturating_sub(2),
-            popup.height.saturating_sub(3).min(5),
+            popup
+                .height
+                .saturating_sub(3 + u16::from(target.is_some()))
+                .min(5),
         );
         hits.rows(
             rows,
@@ -835,7 +1004,7 @@ pub fn overlay(
                 .iter()
                 .enumerate()
                 .skip(start)
-                .take(5)
+                .take(usize::from(rows.height))
                 .map(|(i, c)| {
                     Line::from(vec![
                         Span::styled(
@@ -936,6 +1105,122 @@ mod tests {
                 .any(|c| c.word == "--case")
         );
     }
+    #[test]
+    fn selection_targets_are_visible_and_frozen_at_submission() {
+        let mut state = State::new(true);
+        state.screen = Screen::Problem;
+        state.problem = Some("local:2-a".into());
+        state.workspace_selection = Some("local:1-c".into());
+        open(&mut state);
+        state.palette.input = "test --case sample-1".into();
+        assert_eq!(
+            target_hint(&state).as_deref(),
+            Some("Target: selection 1-c · Viewing 2-a")
+        );
+        state.ascii = true;
+        assert_eq!(
+            target_hint(&state).as_deref(),
+            Some("Target: selection 1-c | Viewing 2-a")
+        );
+        let effects = press(&mut state, KeyCode::Enter);
+        state.workspace_selection = Some("local:other".into());
+        let [Effect::Start(request)] = effects.as_slice() else {
+            panic!("{effects:?}")
+        };
+        let args: Vec<_> = request
+            .args
+            .iter()
+            .map(|arg| arg.to_str().unwrap().to_owned())
+            .collect();
+        assert_eq!(target(&args).unwrap(), Some(Some("local:1-c".into())));
+        assert_eq!(state.live.problem, "local:1-c");
+    }
+
+    #[test]
+    fn freeze_changes_only_semantic_problem_slots_and_keeps_plans_bound() {
+        for input in [
+            "test",
+            "--problem . test",
+            "test --problem=.",
+            "notes . --path",
+            "edit . --path",
+            "status .",
+            "tag . dp",
+            "mark . solved",
+            "archive .",
+            "fetch . --offline",
+            "tabs add",
+            "tabs add .",
+            "test add --input .",
+            "cmd check -- .",
+        ] {
+            let mut args = split(input).unwrap();
+            freeze_argv(&mut args, "local:chosen").unwrap();
+            assert_eq!(
+                target(&args).unwrap(),
+                Some(Some("local:chosen".into())),
+                "{input}: {args:?}"
+            );
+            if input.ends_with("--input .") || input.ends_with("-- .") {
+                assert_eq!(args.last().unwrap(), ".");
+            }
+        }
+        for input in [
+            "ls",
+            "status --all",
+            "status --tag dp",
+            "fetch local:explicit --from-html .",
+            "--problem local:explicit test",
+        ] {
+            let mut args = split(input).unwrap();
+            let before = args.clone();
+            freeze_argv(&mut args, "local:chosen").unwrap();
+            assert_eq!(args, before);
+        }
+        let mut state = State::new(true);
+        state.workspace_selection = Some("local:first".into());
+        open(&mut state);
+        state.palette.input = "archive . --apply".into();
+        press(&mut state, KeyCode::Enter);
+        state.workspace_selection = Some("local:later".into());
+        let pending = state.palette.pending.as_ref().unwrap();
+        assert_eq!(
+            target(&pending.argv).unwrap(),
+            Some(Some("local:first".into()))
+        );
+        assert_eq!(
+            target(pending.plan.as_ref().unwrap()).unwrap(),
+            Some(Some("local:first".into()))
+        );
+    }
+
+    #[test]
+    fn no_selection_is_reported_and_ui_switch_is_reachable_without_its_key() {
+        let mut state = State::new(true);
+        open(&mut state);
+        state.palette.input = "test".into();
+        assert_eq!(target_hint(&state).as_deref(), Some("Target: no selection"));
+        assert!(press(&mut state, KeyCode::Enter).is_empty());
+        assert!(state.note.contains("No workspace selection"));
+        state.screen = Screen::Problem;
+        state.problem = Some("local:viewed".into());
+        open(&mut state);
+        state.palette.input = "switch".into();
+        assert!(
+            complete("swi").iter().any(
+                |choice| choice.word == "switch" && choice.help == Action::Switch.description()
+            )
+        );
+        assert!(
+            matches!(press(&mut state, KeyCode::Enter).as_slice(), [Effect::Switch(id)] if id == "local:viewed")
+        );
+        open(&mut state);
+        state.palette.input = "switch local:explicit".into();
+        assert!(
+            matches!(press(&mut state, KeyCode::Enter).as_slice(), [Effect::Switch(id)] if id == "local:explicit")
+        );
+    }
+
     #[test]
     fn literal_splitting() {
         assert_eq!(
@@ -1089,6 +1374,7 @@ mod tests {
     #[test]
     fn failed_plan_cannot_be_confirmed_and_confirmation_is_exact() {
         let mut state = State::new(true);
+        state.workspace_selection = Some("local:p".into());
         open(&mut state);
         state.palette.input = "archive . --apply".into();
         press(&mut state, KeyCode::Enter);
@@ -1254,7 +1540,7 @@ mod tests {
                         &Default::default(),
                     );
                     overlay(
-                        &state.palette,
+                        &state,
                         frame,
                         frame.area(),
                         Theme::new(true),

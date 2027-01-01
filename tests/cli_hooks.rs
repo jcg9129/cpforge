@@ -564,38 +564,33 @@ fn panicking_switch_hook_job_exits_seventy_after_committing_selection() {
 }
 
 #[test]
-fn tabs_go_runs_switch_hooks_after_selection_and_active_link_publication() {
-    let w = Workspace::new(
-        "grep -q \"$1\" \"$2/.cpforge/state.toml\" || exit 22\ncat \"$2/active/problem.toml\" | grep -q \"$1\" || exit 23\necho \"$1\" >> \"$2/tab-hooks\"\nexit 3\n",
-    );
+fn tabs_go_preserves_selection_active_link_and_switch_hook_marker() {
+    let w = Workspace::new("echo \"$1\" >> \"$2/tab-hooks\"\nexit 3\n");
     w.trust(true);
     let mut config = fs::read_to_string(w.path("cpforge.toml")).unwrap();
     config.push_str("\n[workspace]\nactive='active'\n");
     w.write("cpforge.toml", &config);
-    let output = w.run(&["tabs", "add", "A", "B"]);
-    assert_eq!(output.status.code(), Some(0), "{output:?}");
+    assert_eq!(w.run(&["switch", "A"]).status.code(), Some(0));
+    assert_eq!(w.run(&["tabs", "add", "A", "B"]).status.code(), Some(0));
+    let state = fs::read(w.path(".cpforge/state.toml")).unwrap();
+    let marker = fs::read(w.path("tab-hooks")).unwrap();
+    let reports = w.reports().len();
     for _ in 0..2 {
         let output = w.run(&["tabs", "go", "2"]);
         assert_eq!(output.status.code(), Some(0), "{output:?}");
         assert_eq!(output.stdout, b"local:B\n");
-        assert!(String::from_utf8_lossy(&output.stderr).contains("hook h: failed"));
+        assert!(output.stderr.is_empty(), "{output:?}");
         assert_eq!(
             fs::read_link(w.path("active")).unwrap(),
-            PathBuf::from("problems/B")
+            PathBuf::from("problems/A")
         );
+        assert_eq!(fs::read(w.path(".cpforge/state.toml")).unwrap(), state);
+        assert_eq!(fs::read(w.path("tab-hooks")).unwrap(), marker);
+        assert_eq!(w.reports().len(), reports);
         assert_eq!(
             cpforge::storage::tabs::load(&w.0).unwrap().current(),
             Some(2)
         );
-    }
-    assert_eq!(
-        fs::read_to_string(w.path("tab-hooks")).unwrap(),
-        "local:B\nlocal:B\n"
-    );
-    for report in w.reports() {
-        assert_eq!(report["command"], "hook");
-        assert_eq!(report["hooks"][0]["trigger"], "on_switch");
-        assert_eq!(report["result"]["verdict"], "nonzero_exit");
     }
 }
 
@@ -624,4 +619,226 @@ fn human_job_output_explains_internal_failure_and_names_report() {
     assert!(lines[0].contains("; report: "), "{stderr}");
     assert!(lines[0].ends_with("/report.json"), "{stderr}");
     assert_eq!(w.reports()[0]["result"]["verdict"], "internal_error");
+}
+
+#[cfg(feature = "ui")]
+#[test]
+fn ui_restores_and_navigates_without_hooks_then_switches_viewed_problem_once() {
+    use std::{
+        io::Write,
+        os::{
+            fd::{AsRawFd, FromRawFd},
+            unix::process::CommandExt,
+        },
+    };
+    struct TerminalChild(Child);
+    impl Drop for TerminalChild {
+        fn drop(&mut self) {
+            let _ = self.0.kill();
+            let _ = self.0.wait();
+        }
+    }
+    // The UI sends differential frames: retain cursor-addressed ASCII cells
+    // instead of assuming every update repeats a whole header or note line.
+    struct Screen {
+        cells: Vec<Vec<u8>>,
+        row: usize,
+        column: usize,
+        escape: Vec<u8>,
+    }
+    impl Screen {
+        fn new() -> Self {
+            Self {
+                cells: vec![vec![b' '; 120]; 30],
+                row: 0,
+                column: 0,
+                escape: Vec::new(),
+            }
+        }
+        fn feed(&mut self, bytes: &[u8]) {
+            for &byte in bytes {
+                if !self.escape.is_empty() {
+                    self.escape.push(byte);
+                    if self.escape.len() > 2 && (0x40..=0x7e).contains(&byte) {
+                        let args: Vec<usize> =
+                            String::from_utf8_lossy(&self.escape[2..self.escape.len() - 1])
+                                .split(';')
+                                .map(|value| value.parse().unwrap_or(0))
+                                .collect();
+                        let first = args[0];
+                        match byte {
+                            b'H' | b'f' => {
+                                self.row = first.max(1).saturating_sub(1).min(29);
+                                self.column = args
+                                    .get(1)
+                                    .copied()
+                                    .unwrap_or(1)
+                                    .max(1)
+                                    .saturating_sub(1)
+                                    .min(119);
+                            }
+                            b'G' => self.column = first.max(1).saturating_sub(1).min(119),
+                            b'C' => self.column = (self.column + first.max(1)).min(119),
+                            b'D' => self.column = self.column.saturating_sub(first.max(1)),
+                            b'A' => self.row = self.row.saturating_sub(first.max(1)),
+                            b'B' => self.row = (self.row + first.max(1)).min(29),
+                            b'J' if first == 2 => {
+                                self.cells.iter_mut().for_each(|row| row.fill(b' '))
+                            }
+                            b'K' => self.cells[self.row][self.column..].fill(b' '),
+                            _ => {}
+                        }
+                        self.escape.clear();
+                    }
+                } else {
+                    match byte {
+                        0x1b => self.escape.push(byte),
+                        b'\r' => self.column = 0,
+                        b'\n' => self.row = (self.row + 1).min(29),
+                        b' '..=b'~' => {
+                            self.cells[self.row][self.column] = byte;
+                            self.column = (self.column + 1).min(119);
+                        }
+                        _ => {}
+                    }
+                }
+            }
+        }
+        fn text(&self) -> String {
+            self.cells
+                .iter()
+                .map(|row| String::from_utf8_lossy(row).into_owned())
+                .collect::<Vec<_>>()
+                .join("\n")
+        }
+    }
+    fn read_until(master: &mut fs::File, child: &mut Child, screen: &mut Screen, needle: &str) {
+        let deadline = Instant::now() + Duration::from_secs(15);
+        loop {
+            let mut bytes = [0; 16384];
+            match master.read(&mut bytes) {
+                Ok(n) => screen.feed(&bytes[..n]),
+                Err(error)
+                    if matches!(
+                        error.kind(),
+                        std::io::ErrorKind::WouldBlock | std::io::ErrorKind::Interrupted
+                    ) => {}
+                Err(error) => panic!("PTY read: {error}"),
+            }
+            if screen.text().contains(needle) {
+                return;
+            }
+            assert!(
+                child.try_wait().unwrap().is_none(),
+                "UI exited: {}",
+                screen.text()
+            );
+            assert!(
+                Instant::now() < deadline,
+                "waiting for {needle:?}: {}",
+                screen.text()
+            );
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+    let w = Workspace::new("echo \"$1\" >> \"$2/tab-hooks\"\n[ \"$1\" != local:B ]\n");
+    w.trust(true);
+    let mut config = fs::read_to_string(w.path("cpforge.toml")).unwrap();
+    config.push_str("\n[workspace]\nactive='active'\n");
+    w.write("cpforge.toml", &config);
+    assert_eq!(w.run(&["switch", "A"]).status.code(), Some(0));
+    assert_eq!(w.run(&["tabs", "add", "A", "B"]).status.code(), Some(0));
+    assert_eq!(w.run(&["tabs", "go", "2"]).status.code(), Some(0));
+    let mut master = -1;
+    let mut slave = -1;
+    let size = libc::winsize {
+        ws_row: 30,
+        ws_col: 120,
+        ws_xpixel: 0,
+        ws_ypixel: 0,
+    };
+    assert_eq!(
+        unsafe {
+            libc::openpty(
+                &mut master,
+                &mut slave,
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                &size,
+            )
+        },
+        0
+    );
+    let mut master = unsafe { fs::File::from_raw_fd(master) };
+    let slave = unsafe { fs::File::from_raw_fd(slave) };
+    let flags = unsafe { libc::fcntl(master.as_raw_fd(), libc::F_GETFL) };
+    assert!(flags >= 0);
+    assert_eq!(
+        unsafe { libc::fcntl(master.as_raw_fd(), libc::F_SETFL, flags | libc::O_NONBLOCK) },
+        0
+    );
+    let mut command = w.command(&["ui", "--ascii"]);
+    command
+        .env("TERM", "xterm-256color")
+        .stdin(Stdio::from(slave.try_clone().unwrap()))
+        .stderr(Stdio::from(slave));
+    unsafe {
+        command.pre_exec(|| {
+            #[cfg(target_os = "macos")]
+            const REQUEST: libc::c_ulong = libc::TIOCSCTTY as libc::c_ulong;
+            #[cfg(not(target_os = "macos"))]
+            const REQUEST: libc::c_ulong = libc::TIOCSCTTY;
+            if libc::setsid() == -1 || libc::ioctl(libc::STDIN_FILENO, REQUEST, 0) == -1 {
+                return Err(std::io::Error::last_os_error());
+            }
+            Ok(())
+        });
+    }
+    let mut child = TerminalChild(command.spawn().unwrap());
+    let mut screen = Screen::new();
+    read_until(&mut master, &mut child.0, &mut screen, "Selection A");
+    assert_eq!(
+        fs::read_to_string(w.path("tab-hooks")).unwrap(),
+        "local:A\n"
+    );
+    assert_eq!(
+        fs::read_link(w.path("active")).unwrap(),
+        PathBuf::from("problems/A")
+    );
+    master.write_all(b"s").unwrap();
+    read_until(
+        &mut master,
+        &mut child.0,
+        &mut screen,
+        "Switched to B; on_switch hook failed:",
+    );
+    assert_eq!(
+        fs::read_to_string(w.path("tab-hooks")).unwrap(),
+        "local:A\nlocal:B\n"
+    );
+    assert_eq!(
+        fs::read_link(w.path("active")).unwrap(),
+        PathBuf::from("problems/B")
+    );
+    master.write_all(b"\x1b1").unwrap();
+    read_until(&mut master, &mut child.0, &mut screen, "Selection B");
+    assert_eq!(
+        fs::read_to_string(w.path("tab-hooks")).unwrap(),
+        "local:A\nlocal:B\n"
+    );
+    master.write_all(b"s").unwrap();
+    read_until(&mut master, &mut child.0, &mut screen, "Switched to A");
+    assert_eq!(
+        fs::read_to_string(w.path("tab-hooks")).unwrap(),
+        "local:A\nlocal:B\nlocal:A\n"
+    );
+    master.write_all(b"q").unwrap();
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while child.0.try_wait().unwrap().is_none() {
+        let mut bytes = [0; 8192];
+        let _ = master.read(&mut bytes);
+        assert!(Instant::now() < deadline, "UI did not exit");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert_eq!(w.run(&["current"]).stdout, b"local:A\n");
 }

@@ -153,6 +153,25 @@ fn header(state: &State, frame: &mut Frame<'_>, area: Rect, theme: Theme) {
             .map(|p| fmt::name(&p.name))
             .unwrap_or_else(|| fmt::name(state.problem.as_deref().unwrap_or(&state.live.problem)))
     };
+    let separator = if state.ascii { " | " } else { " · " };
+    let selection = state.workspace_selection.as_deref().map(fmt::name);
+    let subject = if state.screen == Screen::Problem {
+        if state.workspace_selection == state.problem && selection.is_some() {
+            format!("{subject} {}", if state.ascii { "[*]" } else { "◆" })
+        } else {
+            format!(
+                "Viewing {subject}{separator}Selection {}",
+                selection.as_deref().unwrap_or("none")
+            )
+        }
+    } else if state.screen == Screen::Workspace {
+        format!(
+            "{subject}{separator}Selection {}",
+            selection.as_deref().unwrap_or("none")
+        )
+    } else {
+        subject
+    };
     let context = if state.screen == Screen::Workspace {
         "workspace"
     } else if state.screen == Screen::Live {
@@ -591,7 +610,7 @@ pub(super) fn view_in(state: &mut State, frame: &mut Frame<'_>, area: Rect) {
         help(state, frame, area, theme);
     }
     super::palette::overlay(
-        &state.palette,
+        state,
         frame,
         area,
         theme,
@@ -687,7 +706,16 @@ fn workspace(state: &State, frame: &mut Frame<'_>, area: Rect, theme: Theme) {
                 } else {
                     p.name.clone()
                 };
-                let name = clipped_line(Line::from(fmt::name(&label)), 0, name_width, theme);
+                let label = if state.workspace_selection.as_deref() == Some(&p.id) {
+                    format!(
+                        "{} {}",
+                        if state.ascii { "*" } else { "◆" },
+                        fmt::name(&label)
+                    )
+                } else {
+                    format!("  {}", fmt::name(&label))
+                };
+                let name = clipped_line(Line::from(label), 0, name_width, theme);
                 let padding = name_width.saturating_sub(name.width());
                 let mut spans = vec![chip(&p.verdict, theme), Span::raw(" ")];
                 spans.extend(name.spans);
@@ -905,7 +933,7 @@ fn problem(state: &mut State, frame: &mut Frame<'_>, area: Rect, theme: Theme) {
             frame,
             right,
             " Detail ",
-            vec![safe_line("e edit solution | s prepare source copy")],
+            vec![safe_line("e edit solution | y prepare source copy")],
             theme,
         );
         return;
@@ -1594,7 +1622,7 @@ mod tests {
         problems[0].finished = "2026-12-16T12:00:00Z".into();
         update(
             &mut s,
-            Msg::DocumentLoaded(Box::new(Loaded::Workspace(Ok(problems)))),
+            Msg::DocumentLoaded(Box::new(Loaded::Workspace(Ok(problems.into())))),
         );
         let value = crate::report::wire::read::read_json(include_bytes!(
             "../report/wire/fixtures/batch_scored_report.json"
@@ -2001,6 +2029,58 @@ mod tests {
             }
         }
         text
+    }
+
+    #[test]
+    fn workspace_selection_marker_and_viewing_header_are_independent() {
+        for ascii in [false, true] {
+            let mut state = fixture(Screen::Workspace, false);
+            state.ascii = ascii;
+            state.problems = vec![
+                documents::Problem {
+                    id: "local:1-c".into(),
+                    name: "1-c".into(),
+                    ..Default::default()
+                },
+                documents::Problem {
+                    id: "local:2-a".into(),
+                    name: "2-a".into(),
+                    ..Default::default()
+                },
+            ];
+            state.selected = 1;
+            state.problem = Some("local:2-a".into());
+            state.workspace_selection = Some("local:1-c".into());
+            let mut terminal = Terminal::new(TestBackend::new(100, 30)).unwrap();
+            terminal.draw(|frame| view(&mut state, frame)).unwrap();
+            let text = super::super::test_support::buffer_text(terminal.backend().buffer());
+            assert!(
+                text.contains(if ascii { "* 1-c" } else { "◆ 1-c" }),
+                "{text}"
+            );
+            state.screen = Screen::Problem;
+            terminal.draw(|frame| view(&mut state, frame)).unwrap();
+            let text = super::super::test_support::buffer_text(terminal.backend().buffer());
+            assert!(
+                text.contains(if ascii {
+                    "Viewing 2-a | Selection 1-c"
+                } else {
+                    "Viewing 2-a · Selection 1-c"
+                }),
+                "{text}"
+            );
+            state.workspace_selection = state.problem.clone();
+            terminal.draw(|frame| view(&mut state, frame)).unwrap();
+            let text = super::super::test_support::buffer_text(terminal.backend().buffer());
+            assert!(
+                text.contains(if ascii { "2-a [*]" } else { "2-a ◆" }),
+                "{text}"
+            );
+            state.workspace_selection = None;
+            terminal.draw(|frame| view(&mut state, frame)).unwrap();
+            let text = super::super::test_support::buffer_text(terminal.backend().buffer());
+            assert!(text.contains("Selection none"), "{text}");
+        }
     }
 
     /// R-P03: the workspace marker comes from an ls schema-2 result.

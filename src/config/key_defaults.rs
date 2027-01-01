@@ -105,6 +105,28 @@ pub fn rows() -> &'static [Row] {
 }
 const DEFAULTS: &[Row] = &[
     Row {
+        scope: Scope::Context(Context::Screen(Screen::Workspace)),
+        screen: Some(Screen::Workspace),
+        text_hint: "",
+        prefix: "",
+        suffix: "",
+        compact: false,
+        label: "switch",
+        description: Some("Switch workspace selection"),
+        bindings: &[("s", Action::Switch)],
+    },
+    Row {
+        scope: Scope::Context(Context::Screen(Screen::Problem)),
+        screen: Some(Screen::Problem),
+        text_hint: "",
+        prefix: "",
+        suffix: "",
+        compact: false,
+        label: "switch",
+        description: Some("Switch workspace selection"),
+        bindings: &[("s", Action::Switch)],
+    },
+    Row {
         scope: Scope::Context(Context::Screen(Screen::Guided)),
         screen: Some(Screen::Guided),
         text_hint: "",
@@ -454,7 +476,7 @@ const DEFAULTS: &[Row] = &[
         compact: false,
         label: "edit/copy",
         description: Some("Edit / prepare source copy"),
-        bindings: &[("e", Action::Edit), ("s", Action::CopySource)],
+        bindings: &[("e", Action::Edit), ("y", Action::CopySource)],
     },
     Row {
         scope: Scope::Context(Context::Screen(Screen::Problem)),
@@ -1429,7 +1451,7 @@ const DEFAULTS: &[Row] = &[
         label: "close",
         description: None,
         bindings: &[
-            ("s", Action::CopySource),
+            ("y", Action::CopySource),
             ("q", Action::Quit),
             ("esc", Action::Back),
         ],

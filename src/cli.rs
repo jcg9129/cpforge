@@ -1095,7 +1095,7 @@ pub enum TabsCommand {
         /// New position (1-9)
         m: usize,
     },
-    /// Select a tab and switch to its problem or show its contest
+    /// Select a tab without changing the workspace selection; show contest members
     Go {
         /// Tab number (1-9)
         n: usize,

@@ -286,6 +286,9 @@ impl Shell {
         state.size = source.size;
         state.palette.config.clone_from(&source.palette.config);
         state.problems.clone_from(&source.problems);
+        state
+            .workspace_selection
+            .clone_from(&source.workspace_selection);
         #[cfg(any(test, feature = "http-test-hooks"))]
         {
             state.capture_live = source.capture_live;
@@ -353,7 +356,7 @@ impl Shell {
                     job: None,
                 },
             ));
-            self.publish(true);
+            self.publish();
         } else if self.tabs.len() < tabs::LIMIT {
             let resolved = self.root.as_ref().map(|root| tabs::resolve(root, &entry));
             let id = self.insert(entry, resolved);
@@ -373,12 +376,9 @@ impl Shell {
                     job: None,
                 },
             ));
-            self.publish(true);
+            self.publish();
             self.notice = Some("Tab limit is 9; opened problem in the current tab".into());
         }
-    }
-    pub fn activate_current(&mut self) {
-        self.publish(true);
     }
     pub fn implicit_target(&mut self, entry: Entry) {
         self.tabs[0].target = Some(entry);
@@ -397,7 +397,7 @@ impl Shell {
         }
         Ok(record)
     }
-    fn publish(&mut self, switch: bool) {
+    fn publish(&mut self) {
         let record = if self.recorded {
             match self.record() {
                 Ok(record) => Some(record),
@@ -409,18 +409,17 @@ impl Shell {
         } else {
             None
         };
-        let tab = &self.tabs[self.current_index()];
-        let problem = if switch {
-            tab.shown_target()
-                .filter(|entry| entry.kind == Kind::Problem)
-                .map(|entry| entry.reference.clone())
-        } else {
-            None
-        };
         self.publications.push_back(Publication {
             id: self.current,
             record,
-            problem,
+            problem: None,
+        });
+    }
+    pub fn switch(&mut self, id: TabId, problem: String) {
+        self.publications.push_back(Publication {
+            id,
+            record: None,
+            problem: Some(problem),
         });
     }
     fn select(&mut self, id: TabId) {
@@ -435,7 +434,7 @@ impl Shell {
         self.current = id;
         self.current_state().dirty = true;
         self.hits.clear();
-        self.publish(true);
+        self.publish();
     }
     pub fn action(&mut self, action: Action) {
         let index = self.current_index();
@@ -458,7 +457,7 @@ impl Shell {
                 self.tabs.swap(index, other);
                 self.hits.clear();
                 self.current_state().dirty = true;
-                self.publish(false);
+                self.publish();
             }
             Action::TabAdd => {
                 let state = &self.tabs[index].state;
@@ -508,14 +507,14 @@ impl Shell {
                         self.open_target(self.current, entry, resolved);
                     }
                     self.recorded = true;
-                    self.publish(true);
+                    self.publish();
                 } else if self
                     .tabs
                     .iter()
                     .any(|tab| tab.target.as_ref() == Some(&entry))
                 {
                     self.recorded = true;
-                    self.publish(true);
+                    self.publish();
                 } else if self.tabs.len() < tabs::LIMIT {
                     self.recorded = true;
                     let id = self.insert(entry, resolved);
@@ -689,17 +688,32 @@ impl Shell {
         }
     }
     pub fn deliver(&mut self, owner: Option<TabId>, msg: Msg) {
+        let (owner, msg) = if let Msg::SwitchFinished(note) = msg {
+            self.effects
+                .push_back((self.current, Effect::LoadWorkspace));
+            (
+                Some(
+                    owner
+                        .filter(|id| self.tabs.iter().any(|tab| tab.id == *id))
+                        .unwrap_or(self.current),
+                ),
+                Msg::TabNotice(note),
+            )
+        } else {
+            (owner, msg)
+        };
         let Some(id) = owner else {
             if let Msg::DocumentLoaded(loaded) = msg
                 && let Loaded::Workspace(result) = *loaded
             {
                 self.workspace_loading = false;
-                if let Ok(problems) = &result {
+                if let Ok(workspace) = &result {
                     for tab in &mut self.tabs {
                         if let Some(entry) = &tab.target {
                             match entry.kind {
                                 Kind::Problem => {
-                                    tab.missing = !problems
+                                    tab.missing = !workspace
+                                        .problems
                                         .iter()
                                         .any(|problem| problem.id == entry.reference)
                                 }
@@ -1120,6 +1134,39 @@ impl Shell {
     }
 }
 
+/// The CLI deliberately exits zero for ordinary hook failures. Its identity
+/// output acknowledges publication; the hook verdict is reported separately.
+fn switch_note(problem: &str, captured: &super::runner::Captured) -> String {
+    let identity = std::str::from_utf8(&captured.stdout)
+        .ok()
+        .map(str::trim)
+        .filter(|identity| crate::names::ProblemIdentity::parse(identity).is_ok());
+    let name = super::format::name(identity.unwrap_or(problem));
+    let stderr = String::from_utf8_lossy(&captured.stderr);
+    let published = identity.is_some();
+    let hook_error = stderr.lines().find_map(|line| {
+        line.strip_prefix("cpf: switch hooks: ")
+            .filter(|verdict| *verdict != "passed")
+            .or_else(|| line.strip_prefix("cpf: warning: switch hook job: "))
+    });
+    let failure = hook_error.or(captured.error.as_deref()).or_else(|| {
+        (captured.code != Some(0))
+            .then(|| stderr.trim())
+            .filter(|error| !error.is_empty())
+    });
+    if published {
+        match failure {
+            Some(error) => format!("Switched to {name}; on_switch hook failed: {error}"),
+            None => format!("Switched to {name}"),
+        }
+    } else {
+        format!(
+            "Switch to {name} failed: {}",
+            failure.unwrap_or("selection was not published")
+        )
+    }
+}
+
 /// Separate from per-tab workers so closing the source tab cannot undo an
 /// already requested selection. The serial queue preserves the latest switch.
 #[derive(Debug)]
@@ -1165,6 +1212,7 @@ impl Publisher {
                     }
                     Err(mpsc::RecvTimeoutError::Disconnected) => break,
                 };
+                let switching = publication.problem.is_some();
                 let result = (|| {
                     if let Some(record) = &publication.record {
                         let root = root
@@ -1178,30 +1226,30 @@ impl Publisher {
                     if let Some(problem) = publication.problem
                         && !stop.load(std::sync::atomic::Ordering::Acquire)
                     {
-                        // `switch` and W5a's `tabs go` both use switch_locked,
-                        // including active-link publication and on_switch hooks.
+                        // Explicit switches alone publish selection and run hooks.
                         let captured = super::runner::capture_until(
                             &runner,
                             Request {
                                 problem: None,
-                                args: vec!["switch".into(), problem.into()],
+                                args: vec!["switch".into(), problem.clone().into()],
                             },
                             &stop,
                         )?;
-                        if let Some(error) = captured.error {
-                            return Err(error);
-                        }
-                        if captured.code != Some(0) {
-                            return Err(format!(
-                                "Switch hook failed: {}",
-                                String::from_utf8_lossy(&captured.stderr).trim()
-                            ));
-                        }
+                        return Ok(Some(switch_note(&problem, &captured)));
                     }
-                    Ok::<_, String>(())
+                    Ok::<_, String>(None)
                 })();
-                if let Err(error) = result {
-                    let _ = messages.send((Some(publication.id), Msg::TabNotice(error)));
+                let note = match result {
+                    Ok(note) => note,
+                    Err(error) => Some(error),
+                };
+                if let Some(note) = note {
+                    let msg = if switching {
+                        Msg::SwitchFinished(note)
+                    } else {
+                        Msg::TabNotice(note)
+                    };
+                    let _ = messages.send((Some(publication.id), msg));
                 }
             }
         });

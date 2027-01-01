@@ -194,7 +194,7 @@ fn one_workspace_load_broadcasts_even_when_initiating_tab_closes() {
     }];
     shell.deliver(
         None,
-        Msg::DocumentLoaded(Box::new(Loaded::Workspace(Ok(problems)))),
+        Msg::DocumentLoaded(Box::new(Loaded::Workspace(Ok(problems.into())))),
     );
     assert!(!shell.workspace_loading);
     assert_eq!(shell.current_state().problems[0].id, "local:new");
@@ -461,7 +461,7 @@ fn missing_startup_targets_are_dropped_with_a_notice_and_contests_keep_member_sc
     let mut shell = Shell::new(State::new(true), Some(workspace.0.clone()), record, true);
     assert_eq!(shell.tabs.len(), 1);
     assert!(shell.notice.as_ref().unwrap().contains("removed"));
-    let problems = ["a", "b", "c"]
+    let problems: Vec<_> = ["a", "b", "c"]
         .into_iter()
         .map(|name| documents::Problem {
             id: format!("local:{name}"),
@@ -471,7 +471,7 @@ fn missing_startup_targets_are_dropped_with_a_notice_and_contests_keep_member_sc
         .collect();
     shell.deliver(
         None,
-        Msg::DocumentLoaded(Box::new(Loaded::Workspace(Ok(problems)))),
+        Msg::DocumentLoaded(Box::new(Loaded::Workspace(Ok(problems.into())))),
     );
     let state = shell.current_state();
     assert_eq!(
@@ -707,7 +707,7 @@ fn contest_shell() -> (Workspace, Shell) {
         .unwrap();
     record.set_current(2).unwrap();
     let mut shell = Shell::new(State::new(true), Some(workspace.0.clone()), record, true);
-    let problems = ["a", "b", "c", "d", "e", "f", "g", "outside"]
+    let problems: Vec<_> = ["a", "b", "c", "d", "e", "f", "g", "outside"]
         .into_iter()
         .map(|name| documents::Problem {
             id: format!("local:{name}"),
@@ -724,7 +724,7 @@ fn contest_shell() -> (Workspace, Shell) {
         .collect();
     shell.deliver(
         None,
-        Msg::DocumentLoaded(Box::new(Loaded::Workspace(Ok(problems)))),
+        Msg::DocumentLoaded(Box::new(Loaded::Workspace(Ok(problems.into())))),
     );
     shell.effects.clear();
     (workspace, shell)
@@ -873,4 +873,134 @@ fn restored_and_added_work_tabs_keep_the_resolved_theme() {
     assert_eq!(cell.fg, Color::Black);
     assert_eq!(cell.bg, Color::Rgb(171, 205, 239));
     assert_eq!(cell.modifier, Modifier::ITALIC);
+}
+
+#[test]
+fn navigation_and_restore_never_enqueue_a_switch() {
+    let mut shell = shell(&["a", "b"]);
+    assert!(shell.publications.is_empty());
+    shell.open_initial(entry("b"));
+    shell.action(Action::TabPrev);
+    shell.action(Action::TabNext);
+    shell.open_initial(entry("c"));
+    assert!(
+        shell
+            .publications
+            .iter()
+            .all(|publication| publication.problem.is_none())
+    );
+
+    let (_workspace, mut shell) = contest_shell();
+    press(&mut shell, KeyCode::Enter);
+    assert_eq!(shell.current_state().screen, Screen::Problem);
+    assert!(
+        shell
+            .publications
+            .iter()
+            .all(|publication| publication.problem.is_none())
+    );
+    assert!(
+        !shell
+            .effects
+            .iter()
+            .any(|(_, effect)| matches!(effect, Effect::Switch(_)))
+    );
+}
+
+#[test]
+fn explicit_switch_keys_capture_highlighted_or_viewed_identity_once() {
+    let (_workspace, mut shell) = contest_shell();
+    let highlighted = shell.current_state().selected_problem().unwrap().id.clone();
+    shell.current_state().workspace_selection = Some("local:c".into());
+    press(&mut shell, KeyCode::Char('s'));
+    let (_, effect) = shell.effects.pop_front().unwrap();
+    assert!(matches!(effect, Effect::Switch(ref id) if id == &highlighted));
+    assert!(shell.effects.is_empty());
+    if let Effect::Switch(problem) = effect {
+        shell.switch(shell.current, problem);
+    }
+    assert_eq!(shell.publications.len(), 1);
+    assert_eq!(
+        shell.publications[0].problem.as_deref(),
+        Some(highlighted.as_str())
+    );
+
+    shell.current_state().screen = Screen::Problem;
+    shell.current_state().problem = Some("local:b".into());
+    press(&mut shell, KeyCode::Char('s'));
+    assert!(matches!(shell.effects.pop_front(), Some((_, Effect::Switch(id))) if id == "local:b"));
+    assert!(shell.effects.is_empty());
+    // Even on a problem differing from the selection, y retains source-copy.
+    press(&mut shell, KeyCode::Char('y'));
+    assert!(matches!(shell.effects.pop_front(), Some((_, Effect::Submit(id))) if id == "local:b"));
+}
+
+#[test]
+fn contest_header_has_no_switch_and_completion_reloads_all_tabs() {
+    let (_workspace, mut shell) = contest_shell();
+    shell.current_state().selected = 0;
+    assert!(matches!(
+        shell.current_state().rows()[0],
+        state::WorkspaceRow::Contest(_)
+    ));
+    press(&mut shell, KeyCode::Char('s'));
+    assert!(shell.effects.is_empty());
+    let owner = shell.current;
+    shell.close(owner);
+    shell.effects.clear();
+    shell.deliver(Some(owner), Msg::SwitchFinished("Switched to b".into()));
+    assert_eq!(shell.notice.as_deref(), Some("Switched to b"));
+    assert_eq!(shell.current_state().note, "Switched to b");
+    assert!(matches!(
+        shell.effects.pop_front(),
+        Some((_, Effect::LoadWorkspace))
+    ));
+    assert!(shell.effects.is_empty());
+    shell.deliver(
+        None,
+        Msg::DocumentLoaded(Box::new(Loaded::Workspace(Ok(documents::Workspace {
+            problems: vec![documents::Problem {
+                id: "local:b".into(),
+                name: "b".into(),
+                ..Default::default()
+            }],
+            selection: Some("local:b".into()),
+        })))),
+    );
+    assert!(
+        shell
+            .tabs
+            .iter()
+            .all(|tab| tab.state.workspace_selection.as_deref() == Some("local:b"))
+    );
+    assert_eq!(shell.current_state().note, "Switched to b");
+}
+
+#[test]
+fn switch_notice_distinguishes_publication_hook_failure_and_refusal() {
+    use crate::ui::runner::Captured;
+    let mut captured = Captured {
+        stdout: b"local:b\n".to_vec(),
+        code: Some(0),
+        ..Default::default()
+    };
+    assert_eq!(switch_note("local:b", &captured), "Switched to b");
+    assert_eq!(switch_note("b", &captured), "Switched to b");
+    captured.stderr = b"cpf: warning: hook h: failed\ncpf: switch hooks: nonzero exit\n".to_vec();
+    assert_eq!(
+        switch_note("local:b", &captured),
+        "Switched to b; on_switch hook failed: nonzero exit"
+    );
+    captured.stderr = b"cpf: warning: switch hook job: invalid command\n".to_vec();
+    assert_eq!(
+        switch_note("local:b", &captured),
+        "Switched to b; on_switch hook failed: invalid command"
+    );
+    captured.stdout.clear();
+    captured.code = Some(8);
+    captured.stderr = b"missing problem".to_vec();
+    assert_eq!(
+        switch_note("local:b", &captured),
+        "Switch to b failed: missing problem"
+    );
 }

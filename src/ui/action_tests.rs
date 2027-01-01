@@ -332,6 +332,7 @@ fn every_action_and_parameter_is_reachable_in_its_original_contexts() {
         (RunSelectedTest, &[On(Screen::Problem)]),
         (Rerun, &[On(Screen::Problem)]),
         (CopySource, &[On(Screen::Problem)]),
+        (Switch, &[On(Screen::Workspace), On(Screen::Problem)]),
         (Focus, &[On(Screen::Problem), On(Screen::Stress)]),
         (DetailTab { next: true }, &[On(Screen::Problem)]),
         (DetailTab { next: false }, &[On(Screen::Problem)]),

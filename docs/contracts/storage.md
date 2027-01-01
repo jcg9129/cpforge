@@ -1282,7 +1282,12 @@ there is no `current --active`. Jobs (watch, test, build, stress and submit-prep
 use the real directory; the link is never captured, fingerprinted or watched.
 Workspace scans and ignore handling never traverse or classify the configured
 link as a problem or stray entry. `cpf gitignore` includes the configured path
-in its suggestions and managed block. UI does not switch implicitly.
+in its suggestions and managed block. UI does not switch implicitly. Opening a problem or contest member, selecting
+or restoring work tabs, and `cpf tabs go` change only the view/current tab.
+The rebindable UI `switch` action and `cpf switch` explicitly publish selection
+and run hooks; UI switches are serialized FIFO. Workspace selection, the
+highlighted row and viewed problem are separate. Palette implicit problem
+targets are captured at submission, before queueing.
 
 Archive cleanup that retires/removes a problem (including quarantine cleanup)
 removes a symbolic link pointing at that problem in the same locked retirement

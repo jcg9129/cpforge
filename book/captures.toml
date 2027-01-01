@@ -268,8 +268,8 @@ command = "cpf ui"
 wait = "Problems"
 absent = ["Loading"]
 [[capture.steps]]
-keys = ":"
-wait = "Command palette"
+keys = ":test --case small"
+wait = "Target: selection sum"
 
 [[capture]]
 id = "ui-form"

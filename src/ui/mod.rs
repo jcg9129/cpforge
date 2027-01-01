@@ -289,7 +289,6 @@ fn app(
     let mut shell = work_tabs::Shell::new(state, root.clone(), record, recorded);
     shell.max_running = settings.max_running;
     shell.bell = settings.bell;
-    let explicit_initial = initial.is_some();
     if let Some(reference) = initial {
         let entry = root
             .as_ref()
@@ -311,10 +310,6 @@ fn app(
             reference: selected.identity.to_string(),
         });
     }
-    if recorded && !explicit_initial && shell.tabs.iter().any(|tab| tab.target.is_some()) {
-        // Restoring a saved current problem also restores its active selection.
-        shell.activate_current();
-    }
     let polling = watch::Polling::start(runner.clone(), shell.messages.clone())?;
     let publisher = work_tabs::Publisher::start(runner.clone(), root, shell.messages.clone());
     let mut workspace_workers = Workers::new();
@@ -335,6 +330,7 @@ fn app(
                 continue;
             }
             match effect {
+                Effect::Switch(problem) => shell.switch(id, problem),
                 Effect::Tab(action) => {
                     let before: Vec<_> = shell.tabs.iter().map(|tab| tab.id).collect();
                     shell.action(action);
@@ -541,7 +537,7 @@ fn document(
 fn load_workspace(
     runner: &ProcessRunner,
     stop: &AtomicBool,
-) -> documents::Result<Vec<documents::Problem>> {
+) -> documents::Result<documents::Workspace> {
     let mut problems = documents::listing(&document(runner, Request::document("ls", None), stop)?)?;
     let mut request = Request::document("status", None);
     request.args.push("--all".into());
@@ -567,7 +563,13 @@ fn load_workspace(
             p.finished.clone_from(&status.finished);
         }
     }
-    Ok(problems)
+    let selection = crate::selection::resolve(&root, &root, None)
+        .ok()
+        .map(|selected| selected.identity.to_string());
+    Ok(documents::Workspace {
+        problems,
+        selection,
+    })
 }
 
 fn load_report(

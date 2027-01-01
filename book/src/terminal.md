@@ -48,8 +48,11 @@ the solution in your editor (`$VISUAL`, `$EDITOR` or the configured one).
 The UI steps aside while the editor runs and comes back when you close it.
 
 Opening a problem in the UI does not change the workspace selection or the
-`active` link; use a [work tab](#keep-several-problems-open) or `cpf switch`
-for that.
+`active` link. Press `s` to switch explicitly to the highlighted or viewed
+problem, or use `cpf switch`. The Workspace list marks the selection with `◆`
+(`*` in ASCII). When viewing a different problem, the header names both:
+`Viewing 2-a · Selection 1-c`. A matching selection has a compact marker; no
+selection is shown as `Selection none`.
 
 **3. Test.** Press `t` to run every enabled test.
 
@@ -93,7 +96,7 @@ with `[` and `]`, and the focused pane with Tab.
 submission tool (for example one that inlines your library), tests the file
 it produced, and records it as a new version. The result shows the version,
 the artifact test and whether the file was copied to the clipboard
-(`[submit] clipboard = true`). Without a submission tool, `s` prepares a
+(`[submit] clipboard = true`). Without a submission tool, `y` prepares a
 plain copy of your source instead. See [Submit an inlined solution](submitting.md).
 
 Press `v` on the result to open the judge's submit page; with the clipboard
@@ -207,9 +210,14 @@ search running in one tab while you test another problem.
 | Alt-Left / Alt-Right, `z T` / `z t` | Previous / next tab. |
 | Alt-Shift-Left / Alt-Shift-Right | Move the current tab. |
 
-Going to a problem tab selects that problem for the whole workspace: it
-re-points the `active` link and runs your `on_switch` hooks, like
-`cpf switch`. A contest tab lists its members with the number solved
+Going to a tab only changes the view. Restoring tabs at startup and opening a
+contest member also leave the workspace selection and `on_switch` hooks alone.
+Press `s` on Workspace or Problem to switch explicitly; the palette also lists
+`switch` as a UI action. A contest header has no Switch target. A successful
+switch names the new selection in the note line. If a hook fails, the note
+reports both the changed selection and the hook failure.
+
+A contest tab lists its members with the number solved
 (`3/7 ✓`); Enter opens a member inside the tab and Esc returns to the list.
 
 Tabs are saved in the workspace and restored next time; jobs stop when you
@@ -220,7 +228,7 @@ tabs are available from the shell:
 cpf tabs                      # list
 cpf tabs add cses:1068        # add a problem
 cpf tabs add --contest abc086 # add a saved contest
-cpf tabs go 2                 # select tab 2
+cpf tabs go 2                 # view tab 2; selection is unchanged
 ```
 
 By default two tabs run jobs at once and the rest wait as `queued`; change
@@ -296,8 +304,11 @@ Press `:` or Ctrl-P and type a command without the `cpf` prefix, for example
 | Ctrl-F | Open a form for the command instead. |
 
 Commands from the palette run as if typed in the workspace, so `.` and a
-missing problem mean the problem selected with `cpf switch` (or a work tab),
-not necessarily the one open in the UI. Name the problem to be sure:
+missing problem mean the workspace selection set with `cpf switch` or `s`,
+which may differ from the viewed problem. The palette shows
+`Target: selection 1-c` and `Viewing 2-a` when different, or says there is no
+selection. It freezes the target when you submit, so later switches cannot
+redirect a queued command. An explicit target also works:
 `--problem 1-c test --case sample-1`.
 
 The palette parses quotes like a shell but never runs one. Output stays on a

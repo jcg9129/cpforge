@@ -173,9 +173,12 @@ pub(crate) fn run(args: TabsArgs, config: Option<PathBuf>) -> Result<ExitCode, E
                     )));
                 }
                 Target::Problem(_) => {
-                    // The shared switch publishes selection and current tab under
-                    // this same guard, then releases it before on_switch hooks.
-                    return selection::switch_locked(guard, &cwd, &entry.reference, config, true);
+                    record.set_current(n)?;
+                    if record != before {
+                        publish(&guard, &record)?;
+                    }
+                    write_output(&format!("{}\n", entry.reference))?;
+                    return Ok(ExitCode::Success);
                 }
                 Target::Contest { .. } => {
                     record.set_current(n)?;

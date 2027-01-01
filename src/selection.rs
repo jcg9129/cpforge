@@ -959,18 +959,6 @@ pub(crate) fn switch_with_cancellation(
     switch_locked_with_cancellation(guard, &cwd, reference, config_path, print_identity, cancel)
 }
 
-/// Shared switch operation; callers retain one lock through tab and selection
-/// publication. Hooks run after the guard is released.
-pub(crate) fn switch_locked(
-    guard: WorkspaceGuard<'_>,
-    cwd: &Path,
-    reference: &str,
-    config_path: Option<PathBuf>,
-    print_identity: bool,
-) -> Result<crate::exit::ExitCode, Error> {
-    switch_locked_with_cancellation(guard, cwd, reference, config_path, print_identity, None)
-}
-
 fn switch_locked_with_cancellation(
     guard: WorkspaceGuard<'_>,
     cwd: &Path,

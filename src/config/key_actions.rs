@@ -17,6 +17,10 @@ impl Spec {
 
 pub const ACTIONS: &[Spec] = &[
     Spec {
+        action: Action::Switch,
+        parameter: None,
+    },
+    Spec {
         action: Action::TabNext,
         parameter: None,
     },

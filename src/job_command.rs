@@ -2606,7 +2606,7 @@ pub(crate) fn switch_hooks(
             let _ = writeln!(
                 stderr,
                 "cpf: switch hooks: {}",
-                report.data().result.verdict.wire_token()
+                crate::human::human(report.data().result.verdict.wire_token())
             );
             exit_status(&ExitInputs {
                 failure: report

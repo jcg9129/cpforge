@@ -137,7 +137,7 @@ fn switch_on_fetch_runs_the_usual_trusted_hook_with_its_own_signal_listener() {
             assert_eq!(output.stdout, format!("{ID}\n").as_bytes());
         }
         let stderr = String::from_utf8_lossy(&output.stderr);
-        for text in ["hook-out", "hook-err", "cpf: switch hooks: succeeded"] {
+        for text in ["hook-out", "hook-err", "cpf: switch hooks: passed"] {
             assert!(stderr.contains(text), "{args:?}: {stderr}");
         }
         assert_eq!(

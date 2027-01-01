@@ -82,7 +82,8 @@ fn every_subcommand_preserves_order_current_and_numeric_problem_names() {
         "already tab 2\n"
     );
     assert_eq!(f.record().current(), Some(1));
-    f.run(&["tabs", "go", "2"], 0);
+    assert_eq!(text(&f.run(&["tabs", "go", "2"], 0)), "local:B\n");
+    assert_eq!(text(&f.run(&["current"], 0)), "local:A\n");
     assert_eq!(f.record().current(), Some(2));
     f.run(&["tabs", "move", "2", "3"], 0);
     assert_eq!(f.record().current(), Some(3));

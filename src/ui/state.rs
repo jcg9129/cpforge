@@ -62,9 +62,11 @@ pub struct State {
     pub notes: BTreeMap<String, String>,
     pub pending: BTreeSet<String>,
     pub collapsed: BTreeSet<String>,
+    /// Highlighted workspace row; independent of viewing and workspace selection.
     pub selected: usize,
     pub test_selected: usize,
     pub problem: Option<String>,
+    pub workspace_selection: Option<String>,
     pub filter: String,
     pub filtering: bool,
     accepted_filter: String,
@@ -139,6 +141,7 @@ impl State {
             selected: 0,
             test_selected: 0,
             problem: None,
+            workspace_selection: None,
             filter: String::new(),
             filtering: false,
             accepted_filter: String::new(),
@@ -413,7 +416,7 @@ pub enum Loaded {
         detail: Box<Detail>,
     },
     Submission(doc::Result<doc::Submission>),
-    Workspace(doc::Result<Vec<Problem>>),
+    Workspace(doc::Result<doc::Workspace>),
     Report {
         problem: String,
         report: doc::Result<Option<Box<Report>>>,
@@ -423,6 +426,7 @@ pub enum Loaded {
 #[derive(Debug)]
 pub enum Msg {
     TabNotice(String),
+    SwitchFinished(String),
     Watch(super::watch::Notice),
     Key(KeyEvent),
     Mouse(MouseEvent),
@@ -438,6 +442,7 @@ pub enum Msg {
 #[derive(Debug)]
 pub enum Effect {
     OpenUrl(String),
+    Switch(String),
     Tab(Action),
     Watch(super::watch::Control),
     History(super::history::Work),
@@ -487,7 +492,7 @@ pub fn update(state: &mut State, msg: Msg) -> Vec<Effect> {
 }
 fn update_inner(state: &mut State, msg: Msg) -> Vec<Effect> {
     match msg {
-        Msg::TabNotice(note) => {
+        Msg::TabNotice(note) | Msg::SwitchFinished(note) => {
             state.note = note;
             state.dirty = true;
             Vec::new()
@@ -574,9 +579,10 @@ fn update_inner(state: &mut State, msg: Msg) -> Vec<Effect> {
                         Some(result.unwrap_or_else(|e| format!("Refused: {e}").into()));
                     Vec::new()
                 }
-                Loaded::Workspace(Ok(problems)) => {
+                Loaded::Workspace(Ok(workspace)) => {
                     let selected = state.selected_problem().map(|p| p.id.clone());
-                    state.problems = problems;
+                    state.problems = workspace.problems;
+                    state.workspace_selection = workspace.selection;
                     let rows = state.rows();
                     state.selected = selected
                         .and_then(|id| {
@@ -1014,6 +1020,16 @@ pub(super) fn apply(state: &mut State, action: Action) -> Vec<Effect> {
         return effects;
     }
     match action {
+        Action::Switch if matches!(state.screen, Screen::Workspace | Screen::Problem) => {
+            let problem = if state.screen == Screen::Workspace {
+                state.selected_problem().map(|problem| problem.id.clone())
+            } else {
+                state.problem.clone()
+            };
+            if let Some(problem) = problem {
+                return vec![Effect::Switch(problem)];
+            }
+        }
         Action::Watch if matches!(state.screen, Screen::Workspace | Screen::Problem) => {
             return super::watch::toggle(state);
         }
@@ -1293,7 +1309,7 @@ mod tests {
         let problems = doc::listing(include_bytes!("../report/wire/fixtures/ls.json")).unwrap();
         update(
             &mut state,
-            Msg::DocumentLoaded(Box::new(Loaded::Workspace(Ok(problems)))),
+            Msg::DocumentLoaded(Box::new(Loaded::Workspace(Ok(problems.into())))),
         );
         state
     }
@@ -1567,7 +1583,7 @@ mod tests {
                 .any(|e| matches!(e, Effect::LoadReport { .. }))
         );
         assert!(
-            key(&mut state, KeyCode::Char('s'))
+            key(&mut state, KeyCode::Char('y'))
                 .iter()
                 .any(|e| matches!(e, Effect::Submit(id) if id == "local:p"))
         );

@@ -315,11 +315,12 @@ other entries and keeps the current tab attached to its target. A numeric
 `rm` operand means a tab position; use a canonical identity to remove a
 problem whose name is numeric.
 
-`go` on a problem tab calls the normal switch operation, updating the saved
-selection and `active` link and running `on_switch` with the same output and
-exit codes. A contest tab becomes current and prints its members through the
-workspace member listing (`cpf ls --contest <name>`); it leaves the selected
-problem alone.
+`go` changes only the current tab. A problem tab prints its identity; a contest
+tab prints its members through `cpf ls --contest <name>`. Neither changes the
+workspace selection or `active` link, and neither runs `on_switch` hooks.
+This replaces the former implicit switch for problem tabs. Exit codes remain
+unchanged (0 on success, 2 for invalid positions, 8 for missing targets or a
+workspace error). Use `cpf switch <ref>` to change the workspace selection.
 `cpf switch <ref>` also makes a matching problem tab current, and continues
 to treat numeric references as problem names.
 
@@ -959,9 +960,24 @@ shows a notice, preserving the saved targets.
 Each tab remembers its screen, selection, filter, scroll, detail tab and logs
 for this session. A contest tab shows only its members; Enter opens a member
 inside the tab, and Back returns to that member list. Adding, closing,
-reordering and selecting tabs saves the record. Selecting a problem tab also
-updates the active link and runs `on_switch`, through the same switch path as
-`cpf tabs go`; hook errors appear as notices.
+reordering and selecting tabs saves the record. Navigation, including startup
+tab restoration, opening problems and contest members, and `cpf tabs go`,
+never changes the workspace selection or runs `on_switch` hooks.
+
+The highlighted row, viewed problem and workspace selection are independent.
+Workspace rows mark the selection with `◆` (`*` with `--ascii`). The header
+names the selection, or says `Selection none`. On Problem, a matching selection
+has a compact `◆` (`[*]` in ASCII); otherwise the header shows
+`Viewing 2-a · Selection 1-c` (ASCII uses ` | `).
+
+Press `s` on Workspace to switch to the highlighted problem, or on Problem to
+switch to the viewed problem. Contest headers have no Switch target. The
+rebindable `switch` action also appears in palette completions: enter `switch`
+without arguments to run this UI action. `switch <ref>` retains CLI meaning.
+Explicit switches run FIFO through `cpf switch`, updating the selection and
+link and running hooks exactly once. The note says `Switched to 1-c`; a hook
+failure says `Switched to 1-c; on_switch hook failed: …`. The selection stays
+changed when a hook fails, and the workspace list reloads.
 
 Two or more tabs show a top bar with running/stress, queued, passed, failed,
 counterexample and missing badges. The current tab stays visible when space is
@@ -996,6 +1012,12 @@ These actions are rebindable in `[ui.keys]` and listed in help. Ctrl-N avoids
 the existing stress-control Ctrl-T test action. The `z` sequences avoid the
 transcript's `g` first-event action. Text editors retain printable characters,
 including sequence prefixes and Alt-number characters.
+
+Palette commands retain CLI target semantics: `.` and a missing problem use the
+workspace selection. Before submission, problem commands show
+`Target: selection 1-c` and `Viewing 2-a` when different; no selection is
+reported explicitly. The target is frozen when Enter submits the command, so
+a later switch cannot redirect queued jobs or a reviewed destructive command.
 
 ## Screens and controls
 
@@ -1040,6 +1062,8 @@ when the current screen has more keys than fit in the terminal.
 <!-- ui-keys:start -->
 | Screen | Keys | Action |
 |---|---|---|
+| Workspace | `s` | Switch workspace selection |
+| Problem | `s` | Switch workspace selection |
 | Guided form | `v (submission result)` | Open page in browser |
 | Workspace | `v` | Open page in browser |
 | Problem | `v` | Open page in browser |
@@ -1067,7 +1091,7 @@ when the current screen has more keys than fit in the terminal.
 | Problem | `t / T / D` | Run all / failed / debug tests |
 | Problem | `Enter` | Run selected test |
 | Problem | `R` | Rerun failed sessions |
-| Problem | `e / s` | Edit / prepare source copy |
+| Problem | `e / y` | Edit / prepare source copy |
 | Problem | `Tab / Shift-Tab` | Switch pane focus |
 | Problem | `[ / ]` | Previous / next detail tab |
 | Problem | `h/l / Left/Right` | Scroll detail horizontally |
@@ -1145,7 +1169,7 @@ when the current screen has more keys than fit in the terminal.
 | Stress | `Ctrl-Shift-T` | Run failed tests |
 | Stress | `Ctrl-Esc` | Back to workspace |
 | Stress | `Ctrl-J / Ctrl-Down / Ctrl-K / Ctrl-Up` | Move test selection |
-| Submission result | `s / q / Esc (copy)` | Prepare source copy |
+| Submission result | `y / q / Esc (copy)` | Prepare source copy |
 | Guided form | `PgUp / PgDn (result)` | Scroll detail by a page |
 | Guided form | `Up/Down (result)` | Move selection / scroll detail |
 | Form review | `Enter / Esc (review)` | Review argv / run / back to form |
@@ -1187,6 +1211,7 @@ The table is checked against the Rust catalogue by unit tests and
 <!-- ui-actions:start -->
 | Action | Parameters | String shorthand | Description |
 |---|---|---|---|
+| `switch` | — | `"switch"` | Switch workspace selection |
 | `tab_next` | — | `"tab_next"` | Next work tab |
 | `tab_prev` | — | `"tab_prev"` | Previous work tab |
 | `tab_go` | n: 1..9 | `{ action = "tab_go", n = 1 }` | Select work tab (1-9) |
@@ -1297,7 +1322,7 @@ without a shell, and the file path is appended as one argument. The editor
 inherits the foreground terminal. On return the UI re-enters, redraws and
 reloads status, including the edited-since-run marker.
 
-`s` runs `submit-prep --source-copy --json`, without `--copy` or `--no-copy`,
+`y` runs `submit-prep --source-copy --json`, without `--copy` or `--no-copy`,
 so configuration controls clipboard copying. The result screen displays the
 version id, files and clipboard outcome, or the refusal; Esc closes it.
 This action prepares source files as described under [Submission](#submission).
@@ -1428,7 +1453,7 @@ result shows the published version (if any), artifact test result, publication
 and clipboard outcome. The UI also reads the retained job report after exit;
 missing reports and child refusals, including Windows exit 10, appear inline.
 Configuration must select stage mode; otherwise the child's refusal of
-`--events` is shown. `s` continues to request source copy explicitly.
+`--events` is shown. `y` continues to request source copy explicitly.
 
 On Workspace, `F` opens the fetch form. Its reference accepts the command's
 site URL or existing problem/contest reference, with the documented selection

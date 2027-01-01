@@ -55,6 +55,20 @@ pub fn clean(s: &str) -> String {
 }
 
 #[derive(Clone, Debug, Default)]
+pub struct Workspace {
+    pub problems: Vec<Problem>,
+    pub selection: Option<String>,
+}
+impl From<Vec<Problem>> for Workspace {
+    fn from(problems: Vec<Problem>) -> Self {
+        Self {
+            problems,
+            selection: None,
+        }
+    }
+}
+
+#[derive(Clone, Debug, Default)]
 pub struct Problem {
     pub id: String,
     pub name: String,

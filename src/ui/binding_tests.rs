@@ -364,3 +364,19 @@ fn browser_default_rebinding_help_and_palette() {
         Some(Action::Whitespace)
     );
 }
+
+#[test]
+fn switch_is_rebindable_and_copy_y_does_not_overlap() {
+    let mut state = State::new(true);
+    state.screen = Screen::Problem;
+    state.problem = Some("local:viewed".into());
+    state.workspace_selection = Some("local:selection".into());
+    state.bindings = bindings("[ui.keys.problem]\ns='none'\ng='switch'\n");
+    assert!(press(&mut state, "s").is_empty());
+    assert!(
+        matches!(press(&mut state, "g").as_slice(), [Effect::Switch(id)] if id == "local:viewed")
+    );
+    assert!(
+        matches!(press(&mut state, "y").as_slice(), [Effect::Submit(id)] if id == "local:viewed")
+    );
+}
