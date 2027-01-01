@@ -1847,8 +1847,8 @@ fn cli_cases(f: &Fixture, group: &Path) {
         fs::read_to_string(node.join("cgroup.subtree_control")).unwrap()
     );
     for (fault, reason) in [
-        ("probe_missing_memory", "not_delegated"),
-        ("probe_missing_events", "interface_unavailable"),
+        ("probe_missing_memory", "not available to this process"),
+        ("probe_missing_events", "interface unavailable"),
     ] {
         let mut command = cli(&root, &["doctor"]);
         command.env("CPF_STORAGE_CGROUP_FAULT", fault);
