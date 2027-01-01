@@ -271,7 +271,11 @@ impl Shell {
     }
     pub fn current_state(&mut self) -> &mut State {
         let index = self.current_index();
-        &mut self.tabs[index].state
+        let count = self.tabs.len();
+        let state = &mut self.tabs[index].state;
+        state.work_tab_count = count;
+        state.work_tab_index = index;
+        state
     }
     pub fn tab(&mut self, id: TabId) -> Option<&mut Tab> {
         self.tabs.iter_mut().find(|tab| tab.id == id)
@@ -662,7 +666,10 @@ impl Shell {
             return;
         }
         if let Msg::Mouse(event) = &msg
-            && event.kind == MouseEventKind::Down(MouseButton::Left)
+            && matches!(
+                event.kind,
+                MouseEventKind::Down(MouseButton::Left | MouseButton::Right)
+            )
             && let Some((_, id)) = self.hits.iter().find(|(area, _)| {
                 area.contains(ratatui::layout::Position {
                     x: event.column,
@@ -671,6 +678,9 @@ impl Shell {
             })
         {
             self.select(*id);
+            if event.kind == MouseEventKind::Down(MouseButton::Right) {
+                super::menu::open(self.current_state(), false);
+            }
             return;
         }
         match msg {
@@ -1001,6 +1011,12 @@ impl Shell {
         }
     }
     pub fn draw(&mut self, frame: &mut Frame<'_>) {
+        let count = self.tabs.len();
+        for (index, tab) in self.tabs.iter_mut().enumerate() {
+            tab.state.work_tab_count = count;
+            tab.state.work_tab_index = index;
+            super::menu::refresh(&mut tab.state);
+        }
         let area = frame.area();
         let bar_height = u16::from(self.tabs.len() > 1).min(area.height);
         let body = Rect::new(

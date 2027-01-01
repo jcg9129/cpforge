@@ -8,6 +8,13 @@ pub enum Playback {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Action {
+    Actions,
+    Unfold,
+    Add,
+    Contests,
+    SetStatus,
+    Tags,
+    Notes,
     TabNext,
     TabPrev,
     TabGo { n: u8 },
@@ -90,6 +97,13 @@ impl Action {
 
     pub const fn name(self) -> &'static str {
         match self {
+            Self::Actions => "actions",
+            Self::Unfold => "unfold",
+            Self::Add => "add",
+            Self::Contests => "contests",
+            Self::SetStatus => "set_status",
+            Self::Tags => "tags",
+            Self::Notes => "notes",
             Self::TabNext => "tab_next",
             Self::TabPrev => "tab_prev",
             Self::TabGo { .. } => "tab_go",
@@ -160,6 +174,13 @@ impl Action {
     #[cfg(any(feature = "ui", test))]
     pub const fn description(self) -> &'static str {
         match self {
+            Self::Actions => "Actions",
+            Self::Unfold => "Unfold contest",
+            Self::Add => "Add local problem…",
+            Self::Contests => "Browse contests",
+            Self::SetStatus => "Set problem status…",
+            Self::Tags => "Edit problem tags…",
+            Self::Notes => "Locate problem notes…",
             Self::TabNext => "Next work tab",
             Self::TabPrev => "Previous work tab",
             Self::TabGo { .. } => "Select work tab (1-9)",
@@ -173,7 +194,7 @@ impl Action {
             Self::SelectTest { .. } => "Move test selection",
             Self::Workspace => "Back to workspace",
             Self::LastStderr => "Show last job stderr",
-            Self::Help => "Close help",
+            Self::Help => "Help",
             Self::Quit => "Quit",
             Self::Interrupt => "Cancel active job or quit",
             Self::Complete => "Complete selected command",
@@ -203,7 +224,8 @@ impl Action {
             Self::Rerun => "Rerun failed sessions",
             Self::CopySource => "Prepare source copy",
             Self::Focus => "Switch pane focus",
-            Self::DetailTab { .. } => "Previous / next detail tab",
+            Self::DetailTab { next: false } => "Previous detail tab",
+            Self::DetailTab { next: true } => "Next detail tab",
             Self::Horizontal { .. } => "Scroll detail horizontally",
             Self::LeftEdge => "Reset horizontal scroll",
             Self::Diff => "Diff mode",
@@ -213,18 +235,31 @@ impl Action {
             Self::Mark => "Mark / unmark job",
             Self::Compare => "Compare marked / previous job",
             Self::NewSearch => "New stress search",
-            Self::Replay { .. } => "Replay / use retained programs",
+            Self::Replay { preserved: false } => "Replay with current programs",
+            Self::Replay { preserved: true } => "Replay with retained programs",
             Self::Promote => "Confirm promotion to test",
             Self::OpenInput => "Open saved / minimized input",
-            Self::Field { .. } => "Choose form field",
+            Self::Field { previous: false } => "Next form field",
+            Self::Field { previous: true } => "Previous form field",
             Self::ToggleValue => "Toggle flag / choose value",
             Self::SelectAll => "Select all tasks",
             Self::SelectNone => "Select no tasks",
-            Self::ChooseValue { .. } => "Choose value",
+            Self::ChooseValue { next: false } => "Previous value",
+            Self::ChooseValue { next: true } => "Next value",
             Self::Direction => "Cycle all / S to I / I to S",
-            Self::Boundary { .. } => "First / last event",
-            Self::Marker { .. } => "Next / previous gap or marker",
-            Self::Playback { .. } => "Play back transcript",
+            Self::Boundary { last: false } => "First event",
+            Self::Boundary { last: true } => "Last event",
+            Self::Marker { previous: false } => "Next gap or marker",
+            Self::Marker { previous: true } => "Previous gap or marker",
+            Self::Playback {
+                mode: Playback::Current,
+            } => "Play back with current programs",
+            Self::Playback {
+                mode: Playback::Preserved,
+            } => "Play back with retained programs",
+            Self::Playback {
+                mode: Playback::Eager,
+            } => "Play back eagerly",
             Self::Divergence => "Jump to report divergence offset",
         }
     }

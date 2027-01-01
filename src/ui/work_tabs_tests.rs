@@ -1004,3 +1004,34 @@ fn switch_notice_distinguishes_publication_hook_failure_and_refusal() {
         "Switch to b failed: missing problem"
     );
 }
+
+#[test]
+fn right_click_tab_opens_its_actions_without_switching_selection() {
+    let mut shell = shell(&["a", "b"]);
+    let mut terminal = Terminal::new(TestBackend::new(120, 35)).unwrap();
+    terminal.draw(|f| shell.draw(f)).unwrap();
+    let (rect, id) = shell.hits[1];
+    shell.input(Msg::Mouse(MouseEvent {
+        kind: MouseEventKind::Down(MouseButton::Right),
+        column: rect.x,
+        row: rect.y,
+        modifiers: KeyModifiers::NONE,
+    }));
+    assert_eq!(shell.current, id);
+    let state = &shell.tab(id).unwrap().state;
+    assert!(
+        state
+            .menu
+            .as_ref()
+            .unwrap()
+            .entries
+            .iter()
+            .any(|e| e.descriptor.action == Action::TabClose)
+    );
+    assert!(
+        !shell
+            .effects
+            .iter()
+            .any(|(_, e)| matches!(e, Effect::Switch(_)))
+    );
+}

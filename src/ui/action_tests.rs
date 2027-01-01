@@ -1,7 +1,7 @@
 //! Compatibility checks for the pre-configuration defaults and input precedence.
 use super::{
     actions::{Action, Context, Key, KeyMap, Playback},
-    default_keys::{self, Scope},
+    default_keys::{self},
     forms::Kind,
     state::{self, Effect, Msg, Screen, State},
 };
@@ -138,6 +138,15 @@ fn every_action_and_parameter_is_reachable_in_its_original_contexts() {
     // This manifest records the old handlers' domains independently of the
     // default binding groups. In particular forms and results differ.
     let expected: &[(Action, &[Context])] = &[
+        (
+            Actions,
+            &[
+                On(Screen::Workspace),
+                On(Screen::Problem),
+                Context::Contests,
+            ],
+        ),
+        (Unfold, &[On(Screen::Workspace)]),
         (
             Palette,
             &[
@@ -474,12 +483,10 @@ fn every_action_and_parameter_is_reachable_in_its_original_contexts() {
 #[test]
 fn default_aliases_and_modifiers_keep_their_meanings() {
     for (screen, aliases, action) in [
-        (
-            Screen::Workspace,
-            &["enter", "l", "right"][..],
-            Action::Open,
-        ),
-        (Screen::Workspace, &["h", "left", "space"][..], Action::Fold),
+        (Screen::Workspace, &["right"][..], Action::Unfold),
+        (Screen::Workspace, &["space"][..], Action::Actions),
+        (Screen::Workspace, &["enter", "l"][..], Action::Open),
+        (Screen::Workspace, &["h", "left"][..], Action::Fold),
         (
             Screen::Workspace,
             &["t", "ctrl-t"][..],
@@ -583,40 +590,27 @@ fn default_aliases_and_modifiers_keep_their_meanings() {
 }
 
 #[test]
-fn help_overlay_renders_every_binding_group_on_every_screen() {
+fn help_overlay_lists_runnable_descriptors_on_every_screen() {
     for screen in SCREENS {
         let mut state = State::new(true);
         state.screen = *screen;
-        state.help = true;
-        let mut terminal = Terminal::new(TestBackend::new(240, 100)).unwrap();
+        super::menu::open(&mut state, true);
+        let menu = state.menu.as_ref().unwrap();
+        assert!(menu.help);
+        assert!(
+            menu.entries
+                .iter()
+                .any(|e| e.descriptor.action == Action::Help)
+        );
+        assert!(menu.entries.iter().all(|e| !e.descriptor.label.is_empty()));
+        let mut terminal = Terminal::new(TestBackend::new(160, 100)).unwrap();
         terminal
             .draw(|frame| super::view::view(&mut state, frame))
             .unwrap();
         let rendered = super::test_support::buffer_text(terminal.backend().buffer());
-        for row in default_keys::rows().iter().filter(|row| {
-            row.screen.is_none_or(|local| local == *screen)
-                && !matches!(row.scope, Scope::Screens(screens) if !screens.contains(screen))
-                && !matches!(
-                    row.scope,
-                    Scope::Context(Context::Picker | Context::Contests | Context::Tasks)
-                )
-        }) {
-            assert!(
-                rendered.contains(&row.key_text()),
-                "{screen:?}: missing {}",
-                row.key_text()
-            );
-            assert!(
-                rendered.contains(row.description()),
-                "{screen:?}: missing {}",
-                row.description()
-            );
-        }
+        assert!(rendered.contains("Help —"));
+        assert!(rendered.contains("Workspace"));
     }
-    assert_eq!(
-        super::keys::help_title(),
-        " Keys | ? / Esc Close help | wheel scroll "
-    );
     assert_eq!(
         super::keys::picker_footer(),
         "Type query (tag:dp, OR, -word) · Up/Down move · Enter select · Esc/q cancel"
@@ -688,7 +682,7 @@ fn cancellation_and_overlays_keep_input_precedence() {
     state.palette.open = false;
     state.filtering = false;
     state.help = true;
-    press(&mut state, KeyCode::Char('q'));
+    press(&mut state, KeyCode::Esc);
     assert!(!state.help && !state.quit);
     assert!(matches!(
         press(&mut state, KeyCode::Char('x')).as_slice(),

@@ -23,6 +23,7 @@ use std::collections::VecDeque;
 
 impl Picker {
     fn draw(&mut self, frame: &mut Frame<'_>, output: Option<&VecDeque<String>>, theme: Theme) {
+        self.hits.clear();
         frame.render_widget(Block::default().style(theme.text()), frame.area());
         let areas = Layout::vertical([
             Constraint::Length(4),
@@ -146,54 +147,12 @@ impl Picker {
             areas[1],
             &mut selection,
         );
-        let hints = self
-            .bindings
-            .effective(self.context())
-            .into_iter()
-            .filter(|binding| {
-                matches!(
-                    binding.target,
-                    crate::config::keys::Target::Action(
-                        super::actions::Action::Open
-                            | super::actions::Action::OpenUrl
-                            | super::actions::Action::Back
-                            | super::actions::Action::ToggleValue
-                            | super::actions::Action::SelectAll
-                            | super::actions::Action::SelectNone
-                            | super::actions::Action::Refresh
-                    )
-                )
-            })
-            .fold(
-                Vec::<(String, Vec<String>)>::new(),
-                |mut groups, binding| {
-                    // Short words for the footer; several keys for one action share
-                    // one entry (`r / ctrl-r refresh`).
-                    let label = match &binding.target {
-                        crate::config::keys::Target::Action(action) => match action {
-                            super::actions::Action::Open => "open",
-                            super::actions::Action::OpenUrl => "web",
-                            super::actions::Action::Back => "back",
-                            super::actions::Action::ToggleValue => "toggle",
-                            super::actions::Action::SelectAll => "select all",
-                            super::actions::Action::SelectNone => "select none",
-                            super::actions::Action::Refresh => "refresh",
-                            _ => "",
-                        },
-                        _ => "",
-                    }
-                    .to_owned();
-                    match groups.iter_mut().find(|(known, _)| *known == label) {
-                        Some((_, keys)) => keys.push(binding.text()),
-                        None => groups.push((label, vec![binding.text()])),
-                    }
-                    groups
-                },
-            )
-            .into_iter()
-            .map(|(label, keys)| format!("{} {label}", keys.join(" / ")))
-            .collect::<Vec<_>>()
-            .join(" · ");
+        let row_area = super::mouse::inner(areas[1]);
+        self.hits.rows(
+            row_area,
+            super::mouse::Target::ContestRow,
+            selection.offset()..selection.offset() + usize::from(row_area.height),
+        );
         let mut footer = self.bindings.hint().unwrap_or_else(|| {
             if !self.note.is_empty() {
                 return self.note.clone();
@@ -208,10 +167,61 @@ impl Picker {
         if let Some(mode) = &self.bindings.mode {
             footer = format!("mode {mode} (Esc leaves) · {footer}");
         }
-        frame.render_widget(
-            Paragraph::new(format!("{}\n{}", clean(&footer), clean(&hints))).style(theme.dim()),
-            areas[2],
-        );
+        frame.render_widget(Paragraph::new(clean(&footer)).style(theme.dim()), areas[2]);
+        let context = self.context();
+        let mut descriptors = super::actions::descriptors().to_vec();
+        descriptors.sort_by_key(|d| match d.action {
+            super::actions::Action::Actions => 0,
+            super::actions::Action::Palette => 1,
+            super::actions::Action::Help => 2,
+            _ => 3,
+        });
+        let mut x = areas[2].x;
+        let mut shown = Vec::new();
+        for descriptor in descriptors.into_iter().filter(|d| d.applies(context)) {
+            if shown.contains(&descriptor.action)
+                || super::actions::pure_navigation(descriptor.action)
+            {
+                continue;
+            }
+            shown.push(descriptor.action);
+            let key = self
+                .bindings
+                .hint_for(context, descriptor.action)
+                .or_else(|| {
+                    matches!(
+                        descriptor.action,
+                        super::actions::Action::Palette | super::actions::Action::Help
+                    )
+                    .then(|| {
+                        self.bindings.hint_for(
+                            super::actions::Context::Screen(super::state::Screen::Workspace),
+                            descriptor.action,
+                        )
+                    })
+                    .flatten()
+                })
+                .unwrap_or_default();
+            let label = match descriptor.action {
+                super::actions::Action::Actions => "Actions",
+                super::actions::Action::Palette => "Commands",
+                super::actions::Action::Help => "Help",
+                _ => descriptor.label,
+            };
+            let text = format!(" {key} {label} ");
+            let width = Line::from(text.clone()).width() as u16;
+            if width > areas[2].right().saturating_sub(x) {
+                continue;
+            }
+            let rect = ratatui::layout::Rect::new(x, areas[2].y + 1, width, 1);
+            frame.render_widget(Paragraph::new(text).style(theme.accent()), rect);
+            self.hits
+                .add(rect, super::mouse::Target::Footer(descriptor.action), None);
+            x += width;
+        }
+        if let Some(menu) = &self.menu {
+            super::menu::draw_menu(menu, &self.hits, frame, frame.area(), theme);
+        }
         let url = self
             .tasks
             .as_ref()
@@ -259,7 +269,13 @@ pub(crate) fn run(session: Session) -> Result<ExitCode, Error> {
     let _signals = SignalHandlers::install().map_err(ui_error)?;
     let _restore = Restore;
     enable_raw_mode().map_err(ui_error)?;
-    crossterm::execute!(io::stderr(), EnterAlternateScreen, Hide).map_err(ui_error)?;
+    crossterm::execute!(
+        io::stderr(),
+        EnterAlternateScreen,
+        event::EnableMouseCapture,
+        Hide
+    )
+    .map_err(ui_error)?;
     let mut terminal = Terminal::new(CrosstermBackend::new(io::stderr())).map_err(ui_error)?;
     let (events, incoming) = mpsc::channel();
     let mut job: Option<runner::RunningJob> = None;
@@ -375,7 +391,11 @@ pub(crate) fn run(session: Session) -> Result<ExitCode, Error> {
                 Err(error) => return Err(ui_error(error)),
             };
             dirty = true;
-            if let Event::Key(key) = event {
+            if let Event::Mouse(mouse) = event {
+                if output.is_none() {
+                    effect = picker.mouse(mouse);
+                }
+            } else if let Event::Key(key) = event {
                 if key.kind == ratatui::crossterm::event::KeyEventKind::Release {
                     continue;
                 }

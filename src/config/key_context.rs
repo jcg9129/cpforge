@@ -20,6 +20,7 @@ pub enum Context {
     Form,
     FormReview,
     StressForm,
+    StressConfirm,
     StressControl,
     Picker,
     Contests,
@@ -51,7 +52,7 @@ impl Context {
             Self::Contests => "contests",
             Self::Tasks => "tasks",
             Self::Form | Self::FormReview => "guided",
-            Self::StressForm | Self::StressControl => "stress",
+            Self::StressForm | Self::StressConfirm | Self::StressControl => "stress",
             _ => "",
         }
     }

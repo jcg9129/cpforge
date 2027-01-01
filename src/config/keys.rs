@@ -38,13 +38,6 @@ impl Target {
             Self::None => "none".into(),
         }
     }
-    #[cfg(feature = "ui")]
-    pub fn description(&self) -> String {
-        match self {
-            Self::Action(action) => action.description().into(),
-            _ => self.label(),
-        }
-    }
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Binding {
@@ -510,7 +503,7 @@ impl UserKeys {
         let mut result = Vec::new();
         let global = matches!(
             context,
-            Context::Screen(_) | Context::StressControl | Context::Help
+            Context::Screen(_) | Context::StressControl | Context::StressConfirm | Context::Help
         );
         for row in key_defaults::rows() {
             let applies = match row.scope {

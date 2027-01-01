@@ -132,6 +132,8 @@ pub(super) enum Effect {
 }
 #[derive(Debug)]
 pub(super) struct Picker {
+    pub menu: Option<Box<crate::ui::menu::Menu>>,
+    pub hits: crate::ui::mouse::Hits,
     pub session: Session,
     pub links: crate::ui::hyperlinks::Links,
     pub search: Search,
@@ -153,6 +155,8 @@ impl Picker {
             String::new()
         };
         Self {
+            menu: None,
+            hits: Default::default(),
             session,
             links: Default::default(),
             search: Search {
@@ -219,6 +223,16 @@ impl Picker {
         if key.kind == KeyEventKind::Release {
             return Effect::None;
         }
+        if let Some(menu) = &mut self.menu {
+            return match crate::ui::menu::input(menu, &mut self.bindings, key) {
+                crate::ui::menu::Input::Run(index) => self.run_menu(index),
+                crate::ui::menu::Input::Close => {
+                    self.menu = None;
+                    Effect::None
+                }
+                crate::ui::menu::Input::None => Effect::None,
+            };
+        }
         let fields = if self.tasks.is_some() {
             TASK_FIELDS
         } else {
@@ -274,6 +288,9 @@ impl Picker {
     pub fn apply(&mut self, action: Action) -> Effect {
         self.note.clear();
         match action {
+            Action::Actions | Action::Help => {
+                self.open_menu(action == Action::Help);
+            }
             Action::Back => {
                 if self.tasks.take().is_none() {
                     return Effect::Quit;
@@ -386,6 +403,207 @@ impl Picker {
                 }
             }
             _ => {}
+        }
+        Effect::None
+    }
+    pub fn open_menu(&mut self, help: bool) {
+        use crate::ui::{
+            actions,
+            menu::{Captured, Entry, Menu},
+        };
+        let contest = self
+            .tasks
+            .as_ref()
+            .map(|t| &t.contest)
+            .cloned()
+            .or_else(|| self.visible().get(self.search.selected).cloned());
+        let test = self.tasks.as_ref().and_then(|tasks| {
+            tasks
+                .visible()
+                .get(tasks.search.selected)
+                .map(|i| tasks.rows[*i].identity.clone())
+        });
+        let title = contest
+            .as_ref()
+            .map_or_else(|| "Contests".into(), |c| format!("Contest {}", c.identity));
+        let target = Captured {
+            context: self.context(),
+            problem: None,
+            contest: contest.map(|c| c.url),
+            test,
+            job: None,
+            started: None,
+            running: false,
+            failure: None,
+            title,
+        };
+        let mut entries: Vec<Entry> = Vec::new();
+        let mut descriptors = actions::descriptors().to_vec();
+        descriptors.sort_by_key(|d| d.context_rank(self.context()));
+        for descriptor in descriptors
+            .into_iter()
+            .filter(|d| d.applies(self.context()))
+        {
+            if actions::pure_navigation(descriptor.action)
+                || entries
+                    .iter()
+                    .any(|e| e.descriptor.action == descriptor.action)
+            {
+                continue;
+            }
+            let availability = self.menu_availability(descriptor.action);
+            entries.push(Entry {
+                key: self
+                    .bindings
+                    .hint_for(self.context(), descriptor.action)
+                    .unwrap_or_default(),
+                availability,
+                descriptor,
+            });
+        }
+        entries.sort_by_key(|e| e.descriptor.section);
+        self.menu = Some(Box::new(Menu {
+            target,
+            entries,
+            query: String::new(),
+            selected: 0,
+            help,
+            filtering: false,
+        }));
+    }
+    fn menu_availability(&self, action: Action) -> Result<(), String> {
+        let reason = match action {
+            Action::Open if self.busy => Some("Contest data is loading"),
+            Action::Open if self.tasks.is_some() && self.session.workspace.is_none() => {
+                Some("Open a workspace to fetch tasks")
+            }
+            Action::Open
+                if self
+                    .tasks
+                    .as_ref()
+                    .is_some_and(|t| !t.rows.iter().any(|r| r.selected)) =>
+            {
+                Some("Select at least one task")
+            }
+            Action::Open
+                if self.tasks.is_none()
+                    && self
+                        .visible()
+                        .get(self.search.selected)
+                        .is_some_and(|c| !c.fetchable) =>
+            {
+                Some("Contest has no fetchable tasks")
+            }
+            Action::Open
+            | Action::OpenUrl
+            | Action::Refresh
+            | Action::Back
+            | Action::Quit
+            | Action::Interrupt
+            | Action::Focus
+            | Action::ToggleValue
+            | Action::SelectAll
+            | Action::SelectNone
+            | Action::Actions
+            | Action::Help => None,
+            _ => Some("Available in the workspace UI"),
+        };
+        reason.map_or(Ok(()), |reason| Err(reason.into()))
+    }
+    fn run_menu(&mut self, index: usize) -> Effect {
+        let Some(menu) = &self.menu else {
+            return Effect::None;
+        };
+        let Some(entry) = menu.entries.get(index) else {
+            return Effect::None;
+        };
+        let action = entry.descriptor.action;
+        let target = menu.target.clone();
+        if let Some(url) = &target.contest {
+            if let Some(tasks) = &self.tasks {
+                if &tasks.contest.url != url {
+                    self.note = "The captured contest is no longer available".into();
+                    return Effect::None;
+                }
+            } else if let Some(position) = self.visible().iter().position(|c| &c.url == url) {
+                self.search.selected = position;
+            } else {
+                self.note = "The captured contest is no longer available".into();
+                return Effect::None;
+            }
+        }
+        if let Some(identity) = &target.test
+            && let Some(tasks) = &mut self.tasks
+        {
+            if let Some(position) = tasks
+                .visible()
+                .iter()
+                .position(|i| &tasks.rows[*i].identity == identity)
+            {
+                tasks.search.selected = position;
+            } else {
+                self.note = "The captured task is no longer available".into();
+                return Effect::None;
+            }
+        }
+        if let Err(reason) = self.menu_availability(action) {
+            self.note = reason;
+            return Effect::None;
+        }
+        self.menu = None;
+        self.apply(action)
+    }
+    pub fn mouse(&mut self, event: ratatui::crossterm::event::MouseEvent) -> Effect {
+        use crate::ui::mouse::Target;
+        use ratatui::crossterm::event::{MouseButton, MouseEventKind};
+        let Some(hit) = self.hits.at(event.column, event.row) else {
+            return Effect::None;
+        };
+        if let Some(menu) = &mut self.menu {
+            if hit.target != Target::Menu {
+                return Effect::None;
+            }
+            match event.kind {
+                MouseEventKind::ScrollDown => menu.move_selection(true),
+                MouseEventKind::ScrollUp => menu.move_selection(false),
+                MouseEventKind::Moved | MouseEventKind::Down(MouseButton::Left) => {
+                    if let Some(index) = hit.index {
+                        menu.selected = index;
+                        if event.kind == MouseEventKind::Down(MouseButton::Left)
+                            && let Some(entry) = menu.visible().get(index).copied()
+                        {
+                            return self.run_menu(entry);
+                        }
+                    }
+                }
+                _ => {}
+            }
+            return Effect::None;
+        }
+        if let Target::Footer(action) = hit.target
+            && event.kind == MouseEventKind::Down(MouseButton::Left)
+        {
+            if let Err(reason) = self.menu_availability(action) {
+                self.note = reason;
+                return Effect::None;
+            }
+            return self.apply(action);
+        }
+        if hit.target == Target::ContestRow
+            && matches!(
+                event.kind,
+                MouseEventKind::Down(MouseButton::Left | MouseButton::Right)
+            )
+        {
+            let search = self
+                .tasks
+                .as_mut()
+                .map_or(&mut self.search, |t| &mut t.search);
+            search.selected = hit.index.unwrap_or(search.selected);
+            search.list_focus = true;
+            if event.kind == MouseEventKind::Down(MouseButton::Right) {
+                self.open_menu(false);
+            }
         }
         Effect::None
     }

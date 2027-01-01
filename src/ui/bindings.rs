@@ -85,7 +85,9 @@ impl Bindings {
             .collect()
     }
     pub fn hint_for(&self, context: Context, action: Action) -> Option<String> {
-        self.effective(context)
+        let mut effective = self.effective(context);
+        effective.sort_by_key(|binding| binding.origin.is_none());
+        effective
             .into_iter()
             .find(|binding| binding.target == Target::Action(action))
             .map(|binding| binding.text())

@@ -20,6 +20,7 @@ pub const COMMANDS: &[&str] = &[
     "add",
     "tag",
     "mark",
+    "contests",
 ];
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -96,6 +97,7 @@ fn order(name: &str) -> &[&str] {
         "add" => &["name", "contest", "label", "language"],
         "tag" => &["target", "tags"],
         "mark" => &["target", "status"],
+        "contests" => &["site", "upcoming", "running", "past", "gym", "offline"],
         _ => &[],
     }
 }
@@ -103,7 +105,8 @@ fn excluded(name: &str, id: &str) -> bool {
     matches!(
         id,
         "help" | "version" | "color" | "config" | "json" | "events"
-    ) || (matches!(name, "fetch" | "archive" | "tag" | "mark") && id == "problem")
+    ) || (name == "contests" && matches!(id, "switch" | "no_switch"))
+        || (matches!(name, "fetch" | "archive" | "tag" | "mark" | "contests") && id == "problem")
         || (name == "test" && id == "watch")
         || (name == "archive" && matches!(id, "apply" | "plan" | "resume" | "close"))
 }
@@ -129,7 +132,9 @@ impl Form {
                     .map(|value| value.get_name().to_owned())
                     .collect::<Vec<_>>()
             });
-            let kind = if matches!(arg.get_action(), ArgAction::SetTrue | ArgAction::SetFalse) {
+            let kind = if name == "contests" && id == "site" {
+                Kind::Choice(vec!["codeforces".into(), "atcoder".into()])
+            } else if matches!(arg.get_action(), ArgAction::SetTrue | ArgAction::SetFalse) {
                 Kind::Flag
             } else if let Some(choices) = choices {
                 Kind::Choice(choices)
@@ -168,8 +173,12 @@ impl Form {
             fields.push(Field {
                 arg: arg.clone(),
                 kind,
-                value: String::new(),
-                present: false,
+                value: if name == "contests" && id == "site" {
+                    "codeforces".into()
+                } else {
+                    String::new()
+                },
+                present: name == "contests" && id == "site",
                 help: arg.get_help().map(ToString::to_string).unwrap_or_default(),
                 constraints: constraints.join(" | "),
                 error: None,

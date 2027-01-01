@@ -11,6 +11,9 @@ use super::state::{Effect, Screen, State};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Target {
+    Menu,
+    ContestRow,
+    Footer(super::actions::Action),
     Workspace,
     Tests,
     Live,
@@ -84,7 +87,7 @@ impl Hits {
             );
         }
     }
-    fn at(&self, x: u16, y: u16) -> Option<Hit> {
+    pub(super) fn at(&self, x: u16, y: u16) -> Option<Hit> {
         self.0
             .borrow()
             .iter()
@@ -153,6 +156,36 @@ pub fn update(state: &mut State, event: MouseEvent) -> Vec<Effect> {
     if state.mouse.screen != Some(state.screen) {
         return Vec::new();
     }
+    if state.menu.is_some() {
+        if let Some(hit) = state.mouse.hits.at(event.column, event.row)
+            && hit.target == Target::Menu
+        {
+            let menu = state.menu.as_mut().unwrap();
+            match event.kind {
+                MouseEventKind::ScrollDown => menu.move_selection(true),
+                MouseEventKind::ScrollUp => menu.move_selection(false),
+                MouseEventKind::Moved | MouseEventKind::Down(MouseButton::Left) => {
+                    if let Some(index) = hit.index {
+                        menu.selected = index;
+                        if event.kind == MouseEventKind::Down(MouseButton::Left)
+                            && let Some(entry) = menu.visible().get(index).copied()
+                        {
+                            return super::menu::run(state, entry);
+                        }
+                    }
+                }
+                _ => {}
+            }
+            state.dirty = true;
+        }
+        return Vec::new();
+    }
+    if let Some(hit) = state.mouse.hits.at(event.column, event.row)
+        && let Target::Footer(action) = hit.target
+        && event.kind == MouseEventKind::Down(MouseButton::Left)
+    {
+        return super::menu::dispatch(state, action);
+    }
     if state.help || state.palette.open || state.submission.is_some() || state.logs {
         state.mouse.dragging = None;
     }
@@ -160,6 +193,9 @@ pub fn update(state: &mut State, event: MouseEvent) -> Vec<Effect> {
     // about; pointer input must not move that selection underneath it.
     if state.stress.confirm.is_some() || state.flows.archive.is_some() {
         state.mouse.dragging = None;
+        if event.kind == MouseEventKind::Down(MouseButton::Right) {
+            super::menu::open(state, false);
+        }
         return Vec::new();
     }
     if matches!(event.kind, MouseEventKind::Drag(MouseButton::Left)) {
@@ -225,7 +261,8 @@ pub fn update(state: &mut State, event: MouseEvent) -> Vec<Effect> {
         focus(state, hit.target);
         return wheel(state, hit, down);
     }
-    if event.kind != MouseEventKind::Down(MouseButton::Left) {
+    let right_click = event.kind == MouseEventKind::Down(MouseButton::Right);
+    if event.kind != MouseEventKind::Down(MouseButton::Left) && !right_click {
         return Vec::new();
     }
     focus(state, hit.target);
@@ -273,8 +310,18 @@ pub fn update(state: &mut State, event: MouseEvent) -> Vec<Effect> {
         }
     }
     state.dirty = true;
-    if hit.target == Target::Workspace {
-        state.preview()
+    if right_click {
+        super::menu::open(state, false);
+        Vec::new()
+    } else if hit.target == Target::Workspace {
+        if matches!(
+            state.rows().get(state.selected),
+            Some(super::state::WorkspaceRow::Contest(_))
+        ) {
+            super::state::apply(state, super::actions::Action::Open)
+        } else {
+            state.preview()
+        }
     } else {
         Vec::new()
     }

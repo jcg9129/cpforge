@@ -4,7 +4,7 @@ mod action_tests;
 pub(crate) mod actions;
 #[cfg(test)]
 mod binding_tests;
-mod bindings;
+pub(crate) mod bindings;
 mod browser;
 mod compare;
 pub(crate) mod contests;
@@ -19,6 +19,9 @@ mod forms;
 mod history;
 mod hyperlinks;
 mod keys;
+mod menu;
+#[cfg(test)]
+mod menu_tests;
 mod mouse;
 mod palette;
 mod picker;

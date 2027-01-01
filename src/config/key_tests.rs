@@ -75,7 +75,7 @@ leader = "ctrl-a"
         let keys = valid(&format!("[ui.keys.global]\nx = {name:?}"));
         assert_eq!(keys.bindings[0].target, Target::Action(*action));
     }
-    assert_eq!(key_actions::ACTIONS.len(), 65);
+    assert_eq!(key_actions::ACTIONS.len(), 72);
     for spec in key_actions::ACTIONS {
         let value = key_actions::text(spec.action);
         let keys = valid(&format!("[ui.keys.global]\nx = {value}"));
@@ -358,7 +358,7 @@ fn work_tab_settings_and_tab_number_ranges() {
 #[test]
 fn terminal_reference_key_table_matches_the_default_rows() {
     use super::key_context::{Context, Screen};
-    use super::key_defaults::{Scope, rows};
+    use super::key_defaults::Scope;
 
     fn screen(screen: Screen) -> &'static str {
         match screen {
@@ -388,6 +388,7 @@ fn terminal_reference_key_table_matches_the_default_rows() {
                 Context::Form => "Form".into(),
                 Context::FormReview => "Form review".into(),
                 Context::StressForm => "Stress form".into(),
+                Context::StressConfirm => "Stress promotion review".into(),
                 Context::StressControl => "Stress".into(),
                 Context::Picker => "Picker".into(),
                 Context::Contests => "Contest picker".into(),
@@ -399,12 +400,28 @@ fn terminal_reference_key_table_matches_the_default_rows() {
     }
 
     let mut table = String::from("| Screen | Keys | Action |\n|---|---|---|\n");
-    for row in rows() {
-        let keys = row.key_text().replace('|', "\\|");
+    for descriptor in crate::ui::actions::descriptors() {
+        let context = match descriptor.scope {
+            Scope::Context(context) => context,
+            Scope::Screens(screens) => Context::Screen(screens[0]),
+            Scope::Global => Context::Screen(Screen::Workspace),
+        };
+        let mut bindings = crate::ui::bindings::Bindings::default();
+        if let Context::Screen(screen) = context {
+            bindings.screen = screen;
+        }
+        let keys = bindings
+            .effective(context)
+            .into_iter()
+            .filter(|b| b.target == super::keys::Target::Action(descriptor.action))
+            .map(|b| b.text())
+            .collect::<Vec<_>>()
+            .join(" / ")
+            .replace('|', "\\|");
         table.push_str(&format!(
             "| {} | `{keys}` | {} |\n",
-            scope(&row.scope),
-            row.description()
+            scope(&descriptor.scope),
+            descriptor.label
         ));
     }
 

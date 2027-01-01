@@ -197,7 +197,7 @@ pub fn prepare(input: &str) -> Result<Prepared> {
     if name == "ui" {
         return Err("The palette cannot start ui recursively".into());
     }
-    let console = name == "run";
+    let console = name == "run" || (name == "contests" && !command.get_flag("json"));
     let stage = name == "submit-prep" && !command.get_flag("source_copy");
     let job =
         (matches!(name, "test" | "build" | "stress") || stage) && command.subcommand().is_none();

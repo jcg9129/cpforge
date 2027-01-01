@@ -825,13 +825,14 @@ fn timeline_and_summary_fit_both_sizes_with_escaped_bytes_and_monochrome_marks()
                 .map(|c| c.symbol())
                 .collect();
             for expected in [
-                "Play back preserved binaries",
+                "Play back with retained programs",
                 "Jump to report divergence",
-                "Next / previous gap",
+                "Next gap or marker",
             ] {
                 assert!(text.contains(expected), "{text}");
             }
             state.help = false;
+            state.menu = None;
             state.timeline.playback = Some(playback("extra_output"));
             state.timeline.selected = 0;
             terminal

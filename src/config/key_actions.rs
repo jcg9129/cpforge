@@ -17,6 +17,34 @@ impl Spec {
 
 pub const ACTIONS: &[Spec] = &[
     Spec {
+        action: Action::Actions,
+        parameter: None,
+    },
+    Spec {
+        action: Action::Unfold,
+        parameter: None,
+    },
+    Spec {
+        action: Action::Add,
+        parameter: None,
+    },
+    Spec {
+        action: Action::Contests,
+        parameter: None,
+    },
+    Spec {
+        action: Action::SetStatus,
+        parameter: None,
+    },
+    Spec {
+        action: Action::Tags,
+        parameter: None,
+    },
+    Spec {
+        action: Action::Notes,
+        parameter: None,
+    },
+    Spec {
         action: Action::Switch,
         parameter: None,
     },

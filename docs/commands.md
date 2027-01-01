@@ -1054,30 +1054,81 @@ Only HTTP(S) URLs are accepted. Opening uses `open` on macOS or `xdg-open` on
 Linux in a background supervised helper with a ten-second deadline and an inline
 result notice; Windows reports that link opening is not supported yet.
 
-The footer and `?` overlay use the same per-screen key map
-(`src/ui/keys.rs`); the table below is generated from the same default key
-rows, and a unit test fails when they differ. Wheel-scroll help
-when the current screen has more keys than fit in the terminal.
+Space opens **Actions** for the selected item. Right-click a row or click
+**Actions** at the start of the footer for the same menu. In forms and contest
+task lists, Space keeps editing text or toggling checkboxes; use the footer
+or right-click instead. Workspace headers fold with h/Left, unfold with Right,
+and toggle when clicked.
+
+The menu captures its target by identity. Its sections contain item actions,
+screen/problem actions, then workspace actions. Rows show the effective key;
+unavailable actions remain dimmed with a reason and never execute. Use arrows
+or the mouse to select, Enter or click to run, an entry's shortcut to run it,
+typing to fuzzy-filter, and Esc to close. A leading / explicitly starts
+filtering when the first letter is also a shortcut. `?` opens the same
+runnable descriptors, grouped by section.
+
+The clickable footer, menus, help and table below use the shared descriptors
+and effective binding resolver. A unit test checks the table against the default
+bindings. Actions without a default key remain in menus. Status, tags and notes
+currently open the palette with their command and captured target prefilled;
+the palette remains available for every command.
 
 <!-- ui-keys:start -->
 | Screen | Keys | Action |
 |---|---|---|
+| Stress promotion review | `enter` | Apply promotion to test |
+| Stress promotion review | `esc` | Back to previous screen |
+| Contest picker | `space` | Actions |
+| Contest picker | `` | Help |
+| All | `space` | Actions |
+| All | `` | Add local problem… |
+| All | `` | Browse contests |
+| Workspace, Problem | `` | Edit problem tags… |
+| Workspace, Problem | `` | Locate problem notes… |
+| Workspace, Problem | `` | Set problem status… |
 | Workspace | `s` | Switch workspace selection |
 | Problem | `s` | Switch workspace selection |
-| Guided form | `v (submission result)` | Open page in browser |
+| Guided form | `v` | Open page in browser |
 | Workspace | `v` | Open page in browser |
 | Problem | `v` | Open page in browser |
 | Submission result | `v` | Open page in browser |
 | Contest picker | `v` | Open page in browser |
 | Contest tasks | `v` | Open page in browser |
-| Contest picker | `Up / Down / PgUp / PgDn / HOME / END / Enter / Esc / Tab / Ctrl-C / q / r / Ctrl-R` | Tab query/list; type query; arrows move |
-| Contest tasks | `Up / Down / PgUp / PgDn / HOME / END / Enter / Esc / Tab / Ctrl-C / Space / a / n` | Tab query/list; type query; arrows move |
+| Contest picker | `up` | Move selection / scroll detail |
+| Contest picker | `down` | Move selection / scroll detail |
+| Contest picker | `pgup` | Scroll detail by a page |
+| Contest picker | `pgdn` | Scroll detail by a page |
+| Contest picker | `home` | First row |
+| Contest picker | `end` | Last row |
+| Contest picker | `enter` | Open contest tasks |
+| Contest picker | `esc` | Back to previous screen |
+| Contest picker | `tab` | Focus list / query |
+| Contest picker | `ctrl-c` | Cancel active job or quit |
+| Contest picker | `q` | Quit |
+| Contest picker | `r / ctrl-r` | Refresh contests |
+| Contest tasks | `up` | Move selection / scroll detail |
+| Contest tasks | `down` | Move selection / scroll detail |
+| Contest tasks | `pgup` | Scroll detail by a page |
+| Contest tasks | `pgdn` | Scroll detail by a page |
+| Contest tasks | `home` | First row |
+| Contest tasks | `end` | Last row |
+| Contest tasks | `enter` | Fetch selected tasks |
+| Contest tasks | `esc` | Back to previous screen |
+| Contest tasks | `tab` | Focus list / query |
+| Contest tasks | `ctrl-c` | Cancel active job or quit |
+| Contest tasks | `space` | Toggle selected task |
+| Contest tasks | `a` | Select all tasks |
+| Contest tasks | `n` | Select no tasks |
 | Workspace | `W` | Toggle watch for selected problem |
 | Workspace | `A` | Watch: cancel running job on change |
-| Workspace | `F / a / D` | Fetch / archive / doctor and config |
+| Workspace | `F` | Fetch problems |
+| Workspace | `a` | Archive problems |
+| Workspace | `D` | Doctor and config |
 | Workspace | `H` | Open job History |
-| Workspace | `Enter / l / Right` | Open problem / fold contest |
-| Workspace | `h / Left / Space` | Fold contest |
+| Workspace | `enter / l` | Open problem / fold contest |
+| Workspace | `right` | Unfold contest |
+| Workspace | `h / left` | Fold contest |
 | Workspace | `t` | Run tests |
 | Workspace | `/` | Filter (query: words, tag:dp, -status:solved, OR) |
 | Workspace | `e` | Edit solution |
@@ -1088,96 +1139,142 @@ when the current screen has more keys than fit in the terminal.
 | Problem | `H` | Open job History |
 | Problem | `S` | Open stress failures |
 | Problem | `I` | Open retained transcript timeline |
-| Problem | `t / T / D` | Run all / failed / debug tests |
-| Problem | `Enter` | Run selected test |
+| Problem | `t` | Run tests |
+| Problem | `T` | Run failed tests |
+| Problem | `D` | Run tests in debug mode |
+| Problem | `enter` | Run selected test |
 | Problem | `R` | Rerun failed sessions |
-| Problem | `e / y` | Edit / prepare source copy |
-| Problem | `Tab / Shift-Tab` | Switch pane focus |
-| Problem | `[ / ]` | Previous / next detail tab |
-| Problem | `h/l / Left/Right` | Scroll detail horizontally |
+| Problem | `e` | Edit solution |
+| Problem | `y` | Prepare source copy |
+| Problem | `tab / shift-tab` | Switch pane focus |
+| Problem | `[` | Previous detail tab |
+| Problem | `]` | Next detail tab |
+| Problem | `h / left` | Scroll detail horizontally |
+| Problem | `l / right` | Scroll detail horizontally |
 | Problem | `0` | Reset horizontal scroll |
-| Problem | `d / w` | Diff mode / show whitespace |
-| Problem | `PgUp / PgDn` | Scroll detail by a page |
-| Problem | `Esc` | Back to workspace / previous screen |
+| Problem | `d` | Diff mode |
+| Problem | `w` | Show whitespace |
+| Problem | `pgup` | Scroll detail by a page |
+| Problem | `pgdn` | Scroll detail by a page |
+| Problem | `esc` | Back to previous screen |
 | Live | `A` | Watch: cancel running job on change |
-| Live | `Ctrl-C / x` | Cancel; repeat to kill |
-| Live | `Esc` | Back to workspace |
+| Live | `ctrl-c` | Cancel active job or quit |
+| Live | `x` | Cancel; repeat to kill |
+| Live | `esc` | Back to previous screen |
 | History | `c` | Mark / unmark job |
 | History | `C` | Compare marked / previous job |
-| History | `Enter` | Open historical job |
-| History | `Esc` | Back to previous screen |
-| Comparison | `Enter` | Open test Diff in historical job |
-| Comparison | `Esc` | Back to History |
-| Command result | `Up/Down / PgUp/PgDn` | Scroll command output |
-| Command result | `Esc` | Back to previous screen |
+| History | `enter` | Open job result |
+| History | `esc` | Back to previous screen |
+| Comparison | `enter` | Open compared test |
+| Comparison | `esc` | Back to previous screen |
+| Command result | `up / k` | Move selection / scroll detail |
+| Command result | `down / j` | Move selection / scroll detail |
+| Command result | `pgup` | Scroll detail by a page |
+| Command result | `pgdn` | Scroll detail by a page |
+| Command result | `esc` | Back to previous screen |
 | Stress | `n` | New stress search |
-| Stress | `Enter / b` | Replay / use retained programs |
+| Stress | `enter` | Replay with current programs |
+| Stress | `b` | Replay with retained programs |
 | Stress | `p` | Confirm promotion to test |
 | Stress | `o` | Open saved / minimized input |
-| Stress | `Tab / Shift-Tab` | Switch input pane focus |
-| Stress | `PgUp / PgDn` | Scroll saved input |
-| Stress | `Ctrl-C / x` | Cancel; repeat to kill |
-| Stress | `Esc` | Close input / back to Problem |
-| Stress form | `Tab / Up/Down / Shift-Tab (form)` | Choose stress search field |
-| Stress form | `Enter (form)` | Start stress search |
+| Stress | `tab / shift-tab` | Switch pane focus |
+| Stress | `pgup` | Scroll detail by a page |
+| Stress | `pgdn` | Scroll detail by a page |
+| Stress | `ctrl-c` | Cancel active job or quit |
+| Stress | `x` | Cancel; repeat to kill |
+| Stress | `esc` | Back to previous screen |
+| Stress form | `tab / down` | Next form field |
+| Stress form | `up / shift-tab` | Previous form field |
+| Stress form | `enter` | Start stress search |
 | Transcript | `f` | Cycle all / S to I / I to S |
-| Transcript | `g / G` | First / last event |
-| Transcript | `n / N` | Next / previous gap or marker |
-| Transcript | `P` | Play back current solution |
-| Transcript | `B` | Play back preserved binaries |
+| Transcript | `g` | First event |
+| Transcript | `G` | Last event |
+| Transcript | `n` | Next gap or marker |
+| Transcript | `N` | Previous gap or marker |
+| Transcript | `P` | Play back with current programs |
+| Transcript | `B` | Play back with retained programs |
 | Transcript | `E` | Play back eagerly |
 | Transcript | `D` | Jump to report divergence offset |
-| Transcript | `PgUp / PgDn` | Scroll full selected chunk |
-| Transcript | `Esc` | Back to source test |
-| Form | `Tab / Up / Down / Shift-Tab` | Choose form field |
-| Form | `Space / Left / Right` | Toggle flag / choose value |
-| Form | `Enter` | Review argv / run / confirm yes |
-| Form | `Backspace` | Edit focused value |
-| Form | `PgUp / PgDn` | Scroll argv, plan or result |
-| Form | `Esc` | Back to previous screen |
-| All | `: / Ctrl-P` | Open command palette |
-| Palette | `Ctrl-F (palette)` | Open guided form for typed command |
-| Workspace, Problem, Live, History, Comparison, Command result, Stress, Transcript | `j/k / Up/Down` | Move selection / scroll detail |
+| Transcript | `pgup` | Scroll detail by a page |
+| Transcript | `pgdn` | Scroll detail by a page |
+| Transcript | `esc` | Back to previous screen |
+| Form | `tab / down` | Next form field |
+| Form | `up / shift-tab` | Previous form field |
+| Form | `space` | Toggle flag / choose value |
+| Form | `left` | Previous value |
+| Form | `right` | Next value |
+| Form | `enter` | Run command / review confirmation |
+| Form | `pgup` | Scroll detail by a page |
+| Form | `pgdn` | Scroll detail by a page |
+| Form | `esc` | Back to previous screen |
+| All | `: / ctrl-p` | Open command palette |
+| Palette | `ctrl-f` | Open guided form for typed command |
+| Workspace, Problem, Live, History, Comparison, Command result, Stress, Transcript | `j / down` | Move selection / scroll detail |
+| Workspace, Problem, Live, History, Comparison, Command result, Stress, Transcript | `k / up` | Move selection / scroll detail |
 | Workspace, Problem, Live, History, Comparison, Command result, Stress, Transcript | `L` | Show last job stderr |
-| All | `? / Esc` | Close help |
+| All | `?` | Help |
+| All | `esc` | Back to previous screen |
 | All | `q` | Quit |
-| Palette | `Tab (palette)` | Complete selected command |
-| Palette | `Up/Down (palette)` | Choose completion |
-| Palette | `Ctrl-Up/Down (palette)` | Recall command history |
-| Palette | `Enter (palette)` | Run command / review confirmation |
-| Palette | `Esc (palette)` | Close palette / cancel confirmation |
-| Confirmation | `y Enter (confirm)` | Execute reviewed command |
-| All | `Ctrl-C` | Cancel active job or quit |
+| Palette | `tab` | Complete selected command |
+| Palette | `up` | Move selection / scroll detail |
+| Palette | `down` | Move selection / scroll detail |
+| Palette | `ctrl-up` | Previous command in history |
+| Palette | `ctrl-down` | Next command in history |
+| Palette | `enter` | Run command / review confirmation |
+| Palette | `esc` | Back to previous screen |
+| Confirmation | `enter` | Run command / review confirmation |
+| All | `ctrl-c` | Cancel active job or quit |
 | All | `x` | Cancel; repeat to kill |
 | Workspace | `T` | Run failed tests |
 | Problem | `r` | Refresh workspace |
 | Live | `t` | Run tests |
 | Live | `T` | Run failed tests |
 | Live | `r` | Refresh workspace |
-| Command result | `j/k` | Move selection / scroll detail |
-| Form review | `Down / Up (review)` | Move selection / scroll detail |
-| Form review | `PgDn / PgUp (review)` | Scroll detail by a page |
-| Confirmation | `PgDn / PgUp (confirm)` | Scroll detail by a page |
-| Confirmation | `Esc (confirm)` | Back to previous screen |
-| Picker | `Down / Up (switch)` | Move selection / scroll detail |
-| Picker | `Enter (switch)` | Open problem / fold contest |
-| Picker | `Esc / q / Ctrl-C (switch)` | Back to previous screen |
-| Form review | `? (review)` | Close help |
-| Stress | `Ctrl-E` | Edit solution |
-| Stress | `Ctrl-R` | Refresh workspace |
-| Stress | `Ctrl-T` | Run tests |
-| Stress | `Ctrl-Shift-T` | Run failed tests |
-| Stress | `Ctrl-Esc` | Back to workspace |
-| Stress | `Ctrl-J / Ctrl-Down / Ctrl-K / Ctrl-Up` | Move test selection |
-| Submission result | `y / q / Esc (copy)` | Prepare source copy |
-| Guided form | `PgUp / PgDn (result)` | Scroll detail by a page |
-| Guided form | `Up/Down (result)` | Move selection / scroll detail |
-| Form review | `Enter / Esc (review)` | Review argv / run / back to form |
-| All | `Alt-Left/Right` | Previous / next work tab |
-| All | `z T / z t` | Previous / next work tab |
-| All | `Alt-1..9` | Select work tab (1-9) |
-| All | `Ctrl-N / Ctrl-W` | Add / close work tab |
-| All | `Alt-Shift-Left/Right` | Move work tab left / right |
+| Form review | `down` | Move selection / scroll detail |
+| Form review | `up` | Move selection / scroll detail |
+| Form review | `pgdn` | Scroll detail by a page |
+| Form review | `pgup` | Scroll detail by a page |
+| Confirmation | `pgdn` | Scroll detail by a page |
+| Confirmation | `pgup` | Scroll detail by a page |
+| Confirmation | `esc` | Back to previous screen |
+| Picker | `down` | Move selection / scroll detail |
+| Picker | `up` | Move selection / scroll detail |
+| Picker | `enter` | Select problem |
+| Picker | `esc` | Back to previous screen |
+| Picker | `q` | Quit |
+| Picker | `ctrl-c` | Cancel active job or quit |
+| Form review | `?` | Help |
+| Stress | `ctrl-e` | Edit solution |
+| Stress | `ctrl-r` | Refresh workspace |
+| Stress | `ctrl-t` | Run tests |
+| Stress | `ctrl-T` | Run failed tests |
+| Stress | `ctrl-esc` | Back to workspace |
+| Stress | `ctrl-j / ctrl-down` | Move test selection |
+| Stress | `ctrl-k / ctrl-up` | Move test selection |
+| Submission result | `y` | Close submission result |
+| Submission result | `q` | Close submission result |
+| Submission result | `esc` | Close submission result |
+| Guided form | `pgup` | Scroll detail by a page |
+| Guided form | `pgdn` | Scroll detail by a page |
+| Guided form | `up` | Move selection / scroll detail |
+| Guided form | `down` | Move selection / scroll detail |
+| Form review | `enter` | Run command / review confirmation |
+| Form review | `esc` | Back to previous screen |
+| All | `alt-left / z T` | Previous work tab |
+| All | `alt-right / z t` | Next work tab |
+| All | `alt-1` | Go to work tab 1 |
+| All | `alt-2` | Go to work tab 2 |
+| All | `alt-3` | Go to work tab 3 |
+| All | `alt-4` | Go to work tab 4 |
+| All | `alt-5` | Go to work tab 5 |
+| All | `alt-6` | Go to work tab 6 |
+| All | `alt-7` | Go to work tab 7 |
+| All | `alt-8` | Go to work tab 8 |
+| All | `alt-9` | Go to work tab 9 |
+| All | `ctrl-n` | Add selected problem or contest as a work tab |
+| All | `ctrl-w` | Close work tab |
+| All | `alt-shift-left` | Move work tab left |
+| All | `alt-shift-right` | Move work tab right |
 <!-- ui-keys:end -->
 
 ## Configurable UI keys
@@ -1211,6 +1308,13 @@ The table is checked against the Rust catalogue by unit tests and
 <!-- ui-actions:start -->
 | Action | Parameters | String shorthand | Description |
 |---|---|---|---|
+| `actions` | — | `"actions"` | Actions |
+| `unfold` | — | `"unfold"` | Unfold contest |
+| `add` | — | `"add"` | Add local problem… |
+| `contests` | — | `"contests"` | Browse contests |
+| `set_status` | — | `"set_status"` | Set problem status… |
+| `tags` | — | `"tags"` | Edit problem tags… |
+| `notes` | — | `"notes"` | Locate problem notes… |
 | `switch` | — | `"switch"` | Switch workspace selection |
 | `tab_next` | — | `"tab_next"` | Next work tab |
 | `tab_prev` | — | `"tab_prev"` | Previous work tab |
@@ -1227,7 +1331,7 @@ The table is checked against the Rust catalogue by unit tests and
 | `select_test` | down: bool | `{ action = "select_test", down = false }` | Move test selection |
 | `workspace` | — | `"workspace"` | Back to workspace |
 | `last_stderr` | — | `"last_stderr"` | Show last job stderr |
-| `help` | — | `"help"` | Close help |
+| `help` | — | `"help"` | Help |
 | `quit` | — | `"quit"` | Quit |
 | `interrupt` | — | `"interrupt"` | Cancel active job or quit |
 | `complete` | — | `"complete"` | Complete selected command |
@@ -1255,7 +1359,7 @@ The table is checked against the Rust catalogue by unit tests and
 | `rerun` | — | `"rerun"` | Rerun failed sessions |
 | `copy_source` | — | `"copy_source"` | Prepare source copy |
 | `focus` | — | `"focus"` | Switch pane focus |
-| `detail_tab` | next: bool | `{ action = "detail_tab", next = true }` | Previous / next detail tab |
+| `detail_tab` | next: bool | `{ action = "detail_tab", next = true }` | Next detail tab |
 | `horizontal` | columns: i32 | `{ action = "horizontal", columns = 1 }` | Scroll detail horizontally |
 | `left_edge` | — | `"left_edge"` | Reset horizontal scroll |
 | `diff` | — | `"diff"` | Diff mode |
@@ -1265,31 +1369,31 @@ The table is checked against the Rust catalogue by unit tests and
 | `mark` | — | `"mark"` | Mark / unmark job |
 | `compare` | — | `"compare"` | Compare marked / previous job |
 | `new_search` | — | `"new_search"` | New stress search |
-| `replay` | preserved: bool | `{ action = "replay", preserved = false }` | Replay / use retained programs |
+| `replay` | preserved: bool | `{ action = "replay", preserved = false }` | Replay with current programs |
 | `promote` | — | `"promote"` | Confirm promotion to test |
 | `open_input` | — | `"open_input"` | Open saved / minimized input |
-| `field` | previous: bool | `{ action = "field", previous = false }` | Choose form field |
+| `field` | previous: bool | `{ action = "field", previous = false }` | Next form field |
 | `toggle_value` | — | `"toggle_value"` | Toggle flag / choose value |
-| `choose_value` | next: bool | `{ action = "choose_value", next = true }` | Choose value |
+| `choose_value` | next: bool | `{ action = "choose_value", next = true }` | Next value |
 | `direction` | — | `"direction"` | Cycle all / S to I / I to S |
-| `boundary` | last: bool | `{ action = "boundary", last = false }` | First / last event |
-| `marker` | previous: bool | `{ action = "marker", previous = false }` | Next / previous gap or marker |
-| `playback` | mode: current \| preserved \| eager | `{ action = "playback", mode = "current" }` | Play back transcript |
+| `boundary` | last: bool | `{ action = "boundary", last = false }` | First event |
+| `marker` | previous: bool | `{ action = "marker", previous = false }` | Next gap or marker |
+| `playback` | mode: current \| preserved \| eager | `{ action = "playback", mode = "current" }` | Play back with current programs |
 | `divergence` | — | `"divergence"` | Jump to report divergence offset |
 | `move_up` | — (alias) | `{ action = "move", down = false }` | Move selection / scroll detail |
 | `move_down` | — (alias) | `{ action = "move", down = true }` | Move selection / scroll detail |
 | `page_up` | — (alias) | `{ action = "page", down = false }` | Scroll detail by a page |
 | `page_down` | — (alias) | `{ action = "page", down = true }` | Scroll detail by a page |
-| `prev_tab` | — (alias) | `{ action = "detail_tab", next = false }` | Previous / next detail tab |
-| `next_tab` | — (alias) | `{ action = "detail_tab", next = true }` | Previous / next detail tab |
+| `prev_tab` | — (alias) | `{ action = "detail_tab", next = false }` | Previous detail tab |
+| `next_tab` | — (alias) | `{ action = "detail_tab", next = true }` | Next detail tab |
 | `scroll_left` | — (alias) | `{ action = "horizontal", columns = -1 }` | Scroll detail horizontally |
 | `scroll_right` | — (alias) | `{ action = "horizontal", columns = 1 }` | Scroll detail horizontally |
-| `first` | — (alias) | `{ action = "boundary", last = false }` | First / last event |
-| `last` | — (alias) | `{ action = "boundary", last = true }` | First / last event |
-| `prev_marker` | — (alias) | `{ action = "marker", previous = true }` | Next / previous gap or marker |
-| `next_marker` | — (alias) | `{ action = "marker", previous = false }` | Next / previous gap or marker |
-| `prev_field` | — (alias) | `{ action = "field", previous = true }` | Choose form field |
-| `next_field` | — (alias) | `{ action = "field", previous = false }` | Choose form field |
+| `first` | — (alias) | `{ action = "boundary", last = false }` | First event |
+| `last` | — (alias) | `{ action = "boundary", last = true }` | Last event |
+| `prev_marker` | — (alias) | `{ action = "marker", previous = true }` | Previous gap or marker |
+| `next_marker` | — (alias) | `{ action = "marker", previous = false }` | Next gap or marker |
+| `prev_field` | — (alias) | `{ action = "field", previous = true }` | Previous form field |
+| `next_field` | — (alias) | `{ action = "field", previous = false }` | Next form field |
 | `run_failed_tests` | — (alias) | `{ action = "run_tests", failed = true }` | Run failed tests |
 | `recall_previous` | — (alias) | `{ action = "recall", previous = true }` | Recall command history |
 | `recall_next` | — (alias) | `{ action = "recall", previous = false }` | Recall command history |

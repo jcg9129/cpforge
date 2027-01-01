@@ -253,139 +253,15 @@ fn header(state: &State, frame: &mut Frame<'_>, area: Rect, theme: Theme) {
         Rect::new(area.right() - right_width, area.y, right_width, 1),
     );
 }
-fn keys(screen: Screen) -> Vec<(String, &'static str)> {
-    super::keys::entries(screen)
-        .into_iter()
-        .map(|(key, label, _)| (key, label))
-        .collect()
-}
-fn footer_binding(spans: &mut Vec<Span<'static>>, key: &str, label: &str, theme: Theme) {
-    spans.push(Span::styled(
-        format!(" {key} "),
-        theme.text().add_modifier(Modifier::REVERSED),
-    ));
-    spans.push(Span::styled(format!(" {label}  "), theme.dim()));
-}
-fn footer(screen: Screen, width: u16, theme: Theme) -> Line<'static> {
-    let entries = keys(screen);
-    let hint = entries.iter().find(|(_, label)| *label == "keys").cloned();
-    let reserved = hint.as_ref().map_or(0, |(key, label)| {
-        Span::raw(key.as_str()).width() + label.len() + 5
-    });
-    let mut spans = vec![Span::raw(" ")];
-    let mut used = 1;
-    // Several rows can bind one key on a screen (the problem page and its
-    // submission page both use `v web`); the footer names each pair once.
-    let mut shown = std::collections::HashSet::new();
-    for (key, label) in entries.into_iter().filter(|(_, label)| *label != "keys") {
-        if !shown.insert((key.clone(), label)) {
-            continue;
-        }
-        let size = Span::raw(key.as_str()).width() + label.len() + 5;
-        if used + size + reserved > usize::from(width) {
-            break;
-        }
-        footer_binding(&mut spans, &key, label, theme);
-        used += size;
-    }
-    if used + reserved <= usize::from(width)
-        && let Some((key, label)) = hint
-    {
-        footer_binding(&mut spans, &key, label, theme);
-    }
-    Line::from(spans)
-}
-fn effective_footer(state: &State, width: u16, theme: Theme) -> Line<'static> {
-    if let Some(hint) = state.bindings.hint() {
-        return Line::styled(hint, theme.dim());
-    }
-    if state.bindings.user.bindings.is_empty() && state.bindings.mode.is_none() {
-        return footer(state.screen, width, theme);
-    }
-    let mut spans = Vec::new();
-    let mut used = 0;
-    if let Some(mode) = &state.bindings.mode {
-        let text = format!(" mode {mode} (esc leaves) ");
-        used += text.len();
-        spans.push(Span::styled(text, theme.dim()));
-    }
-    let mut shown = std::collections::HashSet::new();
-    for (key, label, _) in super::keys::entries_for(state) {
-        if !shown.insert((key.clone(), label.clone())) {
-            continue;
-        }
-        let size = Span::raw(key.as_str()).width() + label.len() + 5;
-        if used + size > usize::from(width) {
-            break;
-        }
-        footer_binding(&mut spans, &key, &label, theme);
-        used += size;
-    }
-    Line::from(spans)
-}
-fn help(state: &State, frame: &mut Frame<'_>, area: Rect, theme: Theme) {
-    let entries: Vec<_> = super::keys::entries_for(state)
-        .into_iter()
-        .map(|(key, _, description)| (key, description))
-        .collect();
-    let key_width = entries
-        .iter()
-        .map(|(k, _)| Span::raw(k.as_str()).width())
-        .max()
-        .unwrap_or(0);
-    let content_width = entries.iter().map(|(_, v)| v.len()).max().unwrap_or(0) + key_width + 5;
-    let w = area.width.min(content_width as u16 + 2);
-    let h = area.height.min(entries.len() as u16 + 2);
-    let popup = Rect::new(
-        area.x + (area.width - w) / 2,
-        area.y + (area.height - h) / 2,
-        w,
-        h,
-    );
-    frame.render_widget(Clear, popup);
-    state.mouse.hits.scroll(
-        popup,
-        Target::Help,
-        entries
-            .len()
-            .saturating_sub(usize::from(h.saturating_sub(2))),
-    );
-    let start = state.mouse.help_scroll.min(
-        entries
-            .len()
-            .saturating_sub(usize::from(h.saturating_sub(2))),
-    );
-    let lines = entries
-        .into_iter()
-        .skip(start)
-        .map(|(k, v)| {
-            Line::from(vec![
-                Span::styled(
-                    format!(
-                        " {k}{}  ",
-                        " ".repeat(key_width.saturating_sub(Span::raw(k.as_str()).width()))
-                    ),
-                    theme.accent(),
-                ),
-                Span::styled(v, theme.dim()),
-            ])
-        })
-        .collect();
-    paragraph(
-        frame,
-        popup,
-        &super::keys::help_title_for(state),
-        lines,
-        theme,
-    );
-}
-
 pub fn view(state: &mut State, frame: &mut Frame<'_>) {
     let area = frame.area();
     view_in(state, frame, area);
 }
 
 pub(super) fn view_in(state: &mut State, frame: &mut Frame<'_>, area: Rect) {
+    if state.help && state.menu.is_none() {
+        super::menu::open(state, true);
+    }
     state.size = (area.width, area.height);
     if state.screen != Screen::Problem || area.width < 20 || area.height < 8 {
         state.record_detail_viewport(0, 0);
@@ -405,6 +281,14 @@ pub(super) fn view_in(state: &mut State, frame: &mut Frame<'_>, area: Rect) {
             Paragraph::new("Resize terminal | q quit").style(theme.accent()),
             area,
         );
+        if area.height > 0 {
+            super::menu::footer(
+                state,
+                frame,
+                Rect::new(area.x, area.bottom() - 1, area.width, 1),
+                theme,
+            );
+        }
         return;
     }
     header(
@@ -547,9 +431,11 @@ pub(super) fn view_in(state: &mut State, frame: &mut Frame<'_>, area: Rect) {
         Paragraph::new(note).style(theme.dim()),
         Rect::new(area.x, area.bottom() - 2, area.width, 1),
     );
-    frame.render_widget(
-        Paragraph::new(effective_footer(state, area.width, theme)),
+    super::menu::footer(
+        state,
+        frame,
         Rect::new(area.x, area.bottom() - 1, area.width, 1),
+        theme,
     );
     if state.logs {
         let height = body.height.min(12);
@@ -606,17 +492,15 @@ pub(super) fn view_in(state: &mut State, frame: &mut Frame<'_>, area: Rect) {
             theme,
         );
     }
-    if state.help {
-        help(state, frame, area, theme);
-    }
     super::palette::overlay(
         state,
         frame,
-        area,
+        body,
         theme,
         &state.mouse.hits,
         Some(&state.bindings),
     );
+    super::menu::draw(state, frame, area, theme);
     let url = if let Some(submission) = &state.submission {
         submission.url.as_deref()
     } else if super::browser::stage_result(state) {
@@ -2337,66 +2221,23 @@ mod tests {
     }
 
     #[test]
-    fn footer_names_each_key_and_label_once() {
-        // Two rows bind `v web` on the problem screen: problem and submission page.
-        let rows = keys(Screen::Problem);
-        assert!(rows.iter().filter(|(k, l)| k == "v" && *l == "web").count() > 1);
-        let line = footer(Screen::Problem, 400, Theme::new(true));
-        let pairs: Vec<_> = line.spans[1..]
-            .chunks(2)
-            .map(|pair| {
-                (
-                    pair[0].content.trim().to_owned(),
-                    pair[1].content.trim().to_owned(),
-                )
-            })
-            .collect();
-        let mut unique = pairs.clone();
-        unique.sort();
-        unique.dedup();
-        assert_eq!(pairs.len(), unique.len(), "{pairs:?}");
-        assert!(pairs.contains(&("v".into(), "web".into())), "{pairs:?}");
-    }
-    #[test]
-    fn footer_keeps_whole_key_labels_and_help_uses_aligned_columns() {
+    fn footer_buttons_fit_and_always_start_with_actions() {
         for screen in [Screen::Workspace, Screen::Problem, Screen::Live] {
             for width in [20, 40, 80, 120] {
-                let line = footer(screen, width, Theme::new(true));
-                assert!(line.width() <= usize::from(width));
-                assert!(line.spans.len() % 2 == 1);
-                for pair in line.spans[1..].chunks(2) {
-                    assert!(pair[0].style.add_modifier.contains(Modifier::REVERSED));
-                    assert!(
-                        keys(screen)
-                            .iter()
-                            .any(|(_, label)| pair[1].content.trim() == *label)
-                    );
-                }
+                let mut state = fixture(screen, false);
+                let mut terminal = Terminal::new(TestBackend::new(width, 24)).unwrap();
+                terminal.draw(|f| view(&mut state, f)).unwrap();
+                let hits = state.mouse.hits.snapshot();
+                let footer: Vec<_> = hits
+                    .iter()
+                    .filter(|h| matches!(h.target, Target::Footer(_)))
+                    .collect();
+                assert_eq!(
+                    footer[0].target,
+                    Target::Footer(super::super::actions::Action::Actions)
+                );
+                assert!(footer.iter().all(|h| h.area.right() <= width));
             }
-            let mut state = fixture(screen, false);
-            state.help = true;
-            let mut terminal = Terminal::new(TestBackend::new(80, 24)).unwrap();
-            terminal.draw(|f| view(&mut state, f)).unwrap();
-            let text = rendered_text(&terminal, 80);
-            assert_eq!(text.matches(" Keys ").count(), 1);
-            assert!(text.contains("Close help"));
-            let labels = match screen {
-                Screen::History | Screen::Comparison | Screen::PaletteResult => {
-                    unreachable!("covered in the corresponding module")
-                }
-                Screen::Guided => ["Choose form field", "Back to previous screen"],
-                Screen::Workspace => ["Open problem / fold contest", "Fold contest"],
-                Screen::Problem => ["Run all / failed / debug tests", "Run selected test"],
-                Screen::Live => ["Cancel; repeat to kill", "Back to workspace"],
-                Screen::Stress => ["New stress search", "Confirm promotion to test"],
-                Screen::Transcript => ["First / last event", "Next / previous gap or marker"],
-            };
-            let columns = labels.map(|label| {
-                let line = text.lines().find(|line| line.contains(label)).unwrap();
-                Line::from(&line[..line.find(label).unwrap()]).width()
-            });
-            assert_eq!(columns[0], columns[1]);
-            assert!(!text.contains("children are killed"));
         }
     }
 

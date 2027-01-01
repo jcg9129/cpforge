@@ -265,7 +265,7 @@ fn help_and_footer_render_user_keys_and_expanded_sequences() {
     let screen = super::test_support::buffer_text(terminal.backend().buffer());
     assert!(screen.contains("ctrl-a f"), "{screen}");
     assert!(screen.contains("ctrl-r"), "{screen}");
-    state.help = false;
+    press(&mut state, "esc");
     press(&mut state, "ctrl-a");
     terminal
         .draw(|frame| super::view::view(&mut state, frame))

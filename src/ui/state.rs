@@ -71,6 +71,9 @@ pub struct State {
     pub filtering: bool,
     accepted_filter: String,
     pub help: bool,
+    pub menu: Option<Box<super::menu::Menu>>,
+    pub work_tab_count: usize,
+    pub work_tab_index: usize,
     pub live: Box<Live>,
     /// Freeze display-only live timing for guide captures in fixture builds.
     #[cfg(any(test, feature = "http-test-hooks"))]
@@ -146,6 +149,9 @@ impl State {
             filtering: false,
             accepted_filter: String::new(),
             help: false,
+            menu: None,
+            work_tab_count: 1,
+            work_tab_index: 0,
             live: Box::default(),
             #[cfg(any(test, feature = "http-test-hooks"))]
             capture_live: false,
@@ -488,6 +494,7 @@ pub fn update(state: &mut State, msg: Msg) -> Vec<Effect> {
     if let Some(effect) = state.load_detail() {
         effects.push(effect);
     }
+    super::menu::refresh(state);
     effects
 }
 fn update_inner(state: &mut State, msg: Msg) -> Vec<Effect> {
@@ -765,6 +772,9 @@ pub(super) fn apply_event(state: &mut State, event: Event) -> Vec<Effect> {
 }
 
 pub(super) fn binding_context(state: &State) -> Context {
+    if let Some(menu) = &state.menu {
+        return menu.target.context;
+    }
     if state.palette.open {
         return if state.palette.pending.is_some() {
             Context::PaletteConfirm
@@ -777,6 +787,12 @@ pub(super) fn binding_context(state: &State) -> Context {
     }
     if state.help {
         return Context::Help;
+    }
+    if super::flows::confirmation_shown(state) {
+        return Context::FormReview;
+    }
+    if state.screen == Screen::Stress && state.stress.confirm.is_some() {
+        return Context::StressConfirm;
     }
     if state.screen == Screen::Guided
         && let Some(form) = &state.flows.form
@@ -798,6 +814,16 @@ fn apply_targets(state: &mut State, targets: Vec<crate::config::keys::Target>) -
         state.dirty = true;
         match target {
             crate::config::keys::Target::Action(action) => {
+                if let Some(menu) = &state.menu {
+                    if let Some(index) = menu
+                        .entries
+                        .iter()
+                        .position(|entry| entry.descriptor.action == action)
+                    {
+                        return super::menu::run(state, index);
+                    }
+                    continue;
+                }
                 let action = if state.active && action == Action::Interrupt {
                     Action::CancelJob
                 } else {
@@ -805,10 +831,13 @@ fn apply_targets(state: &mut State, targets: Vec<crate::config::keys::Target>) -
                 };
                 effects.extend(apply(state, action));
             }
-            crate::config::keys::Target::Command(name) => {
+            crate::config::keys::Target::Command(name) if state.menu.is_none() => {
                 effects.extend(super::palette::command(state, &name))
             }
-            crate::config::keys::Target::Mode(name) => state.bindings.enter_mode(name),
+            crate::config::keys::Target::Mode(name) if state.menu.is_none() => {
+                state.bindings.enter_mode(name)
+            }
+            crate::config::keys::Target::Command(_) | crate::config::keys::Target::Mode(_) => {}
             crate::config::keys::Target::None => {}
         }
     }
@@ -816,6 +845,9 @@ fn apply_targets(state: &mut State, targets: Vec<crate::config::keys::Target>) -
 }
 pub(super) fn key_update(state: &mut State, key: KeyEvent) -> Vec<Effect> {
     state.bindings.screen = state.screen;
+    if state.menu.is_some() {
+        return super::menu::key(state, key);
+    }
     // Preserve legacy default dispatch for screen controls and text editors.
     // Only the new tab keys and sequence prefix need the sequence resolver.
     let tab_key = KeyMap::defaults()
@@ -944,6 +976,20 @@ fn default_key_update(state: &mut State, key: KeyEvent) -> Vec<Effect> {
 /// The sole application-level action dispatcher. Screen modules implement
 /// transitions in terms of actions, without knowing their configured keys.
 pub(super) fn apply(state: &mut State, action: Action) -> Vec<Effect> {
+    if action == Action::Actions {
+        super::menu::open(state, false);
+        return Vec::new();
+    }
+    if action == Action::Help && !state.help {
+        super::menu::open(state, true);
+        return Vec::new();
+    }
+    if matches!(
+        action,
+        Action::Add | Action::Contests | Action::SetStatus | Action::Tags | Action::Notes
+    ) {
+        return super::menu::dispatch(state, action);
+    }
     if action.is_tab() {
         return vec![Effect::Tab(action)];
     }
@@ -1215,11 +1261,13 @@ pub(super) fn apply(state: &mut State, action: Action) -> Vec<Effect> {
                 state.test_selected = selected;
             }
         }
-        Action::Open | Action::Fold if state.screen == Screen::Workspace => {
+        Action::Open | Action::Fold | Action::Unfold if state.screen == Screen::Workspace => {
             if let Some(row) = state.rows().get(state.selected).cloned() {
                 match row {
                     WorkspaceRow::Contest(name) => {
-                        if !state.collapsed.remove(&name) {
+                        if action == Action::Unfold {
+                            state.collapsed.remove(&name);
+                        } else if action == Action::Fold || !state.collapsed.remove(&name) {
                             state.collapsed.insert(name);
                         }
                     }

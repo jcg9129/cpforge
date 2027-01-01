@@ -124,7 +124,16 @@ pub fn open(state: &mut State, name: &str) -> Vec<Effect> {
     match Form::new(name) {
         Ok(mut form) => {
             let selected = if state.screen == Screen::Workspace {
-                state.selected_problem().map(|p| p.id.clone())
+                if name == "archive" {
+                    match state.rows().get(state.selected) {
+                        Some(super::state::WorkspaceRow::Contest(name)) => {
+                            Some(format!("contest:{name}"))
+                        }
+                        _ => state.selected_problem().map(|p| p.id.clone()),
+                    }
+                } else {
+                    state.selected_problem().map(|p| p.id.clone())
+                }
             } else {
                 state.problem.clone()
             };
@@ -242,7 +251,7 @@ pub fn submit(state: &mut State) -> Vec<Effect> {
     )
 }
 
-fn confirmation_shown(state: &State) -> bool {
+pub(super) fn confirmation_shown(state: &State) -> bool {
     state.screen == Screen::Guided
         && state.flows.form.is_none()
         && !state.flows.stage
@@ -361,7 +370,10 @@ pub fn apply(state: &mut State, action: Action) -> Option<Vec<Effect>> {
                     form.reviewing = true;
                     form.scroll = 0;
                 }
-                Ok(argv) => {
+                Ok(mut argv) => {
+                    if form.command == "contests" {
+                        argv.push("--no-switch".into());
+                    }
                     if form.command == "archive" {
                         return Some(capture(state, argv, true));
                     }

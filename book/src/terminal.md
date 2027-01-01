@@ -14,11 +14,17 @@ Use a terminal of at least 80×24. From 100 columns, lists and details sit
 side by side. `--ascii` draws plain borders for terminals without Unicode
 line drawing.
 
-Three keys work everywhere:
+Start with **Actions**: press Space on a selected item, right-click its row,
+or click **Actions** at the start of the footer. Shortcuts remain optional.
+In forms and contest task lists, Space still edits text or toggles a checkbox;
+use the footer button or right-click for the menu.
+
+These shortcuts are also available:
 
 | Key | Action |
 |---|---|
-| `?` | Show every key for the current screen. |
+| Space | Open the selected item’s action menu (outside forms and task lists). |
+| `?` | Open runnable help for the current screen. |
 | `:` or Ctrl-P | Type any `cpf` command (the command palette). |
 | `q` | Quit. |
 
@@ -38,23 +44,40 @@ on the right shows limits, test count, the latest report and your notes.
 
 ![Workspace screen](images/generated/ui-workspace.svg)
 
-Move with `j` / `k` or the arrow keys. Press `/` to filter, for example
-`dp -status:solved` (see [Filter the list](#filter-the-list)). Press `F` to
-fetch a new problem or contest from its URL, and `v` to open the selected
-problem's page in your browser (see [Open pages](#open-pages-in-the-browser)).
+Press Space to see actions for the highlighted problem or contest. The popup
+names its target and keeps it even if the list refreshes. It groups actions
+for this item, the screen/problem, then the workspace. Unavailable actions
+stay dimmed with a reason; Enter on one repeats the reason in the note line.
+Move with Up/Down or the mouse, then Enter or click to run. The displayed
+shortcut also runs its entry. Type to filter with fuzzy matching; `/` starts
+filtering explicitly when the first letter is also a shortcut. Esc closes
+one layer. `?` opens the same runnable, grouped descriptions with your
+effective keys.
 
-**2. Open it and edit.** Press Enter to open the problem, then `e` to edit
-the solution in your editor (`$VISUAL`, `$EDITOR` or the configured one).
+![Action menu for a problem](images/generated/ui-actions.svg)
+
+Contest headers fold with `h` or Left, unfold with Right, and toggle when
+clicked. Space opens their actions.
+
+Move with `j` / `k` or the arrow keys. Press `/` to filter, for example
+`dp -status:solved` (see [Filter the list](#filter-the-list)). Choose
+**Fetch problems** from Actions to fetch a problem or contest from its URL,
+and **Open page in browser** for
+the selected problem (see [Open pages](#open-pages-in-the-browser)).
+
+**2. Open it and edit.** Press Enter to open the problem, then choose
+**Actions → Edit solution** (or `e`) to edit in your editor (`$VISUAL`,
+`$EDITOR` or the configured one).
 The UI steps aside while the editor runs and comes back when you close it.
 
 Opening a problem in the UI does not change the workspace selection or the
-`active` link. Press `s` to switch explicitly to the highlighted or viewed
-problem, or use `cpf switch`. The Workspace list marks the selection with `◆`
+`active` link. Choose **Actions → Switch workspace selection** (or `s`) to
+switch explicitly to the highlighted or viewed problem, or use `cpf switch`. The Workspace list marks the selection with `◆`
 (`*` in ASCII). When viewing a different problem, the header names both:
 `Viewing 2-a · Selection 1-c`. A matching selection has a compact marker; no
 selection is shown as `Selection none`.
 
-**3. Test.** Press `t` to run every enabled test.
+**3. Test.** Choose **Actions → Run tests** (or `t`) to run every enabled test.
 
 ![Live test screen](images/generated/ui-live.svg)
 
@@ -92,8 +115,8 @@ with `[` and `]`, and the focused pane with Tab.
 | `R` | Rerun failed interactive sessions with their recorded seeds. |
 | `L` | Show the last job's stderr, for example a compile error. |
 
-**6. Submit.** Press `u` to prepare your submission: cpf runs your
-submission tool (for example one that inlines your library), tests the file
+**6. Submit.** Choose **Actions → Prepare and test stage submission** (or
+`u`): cpf runs your submission tool (for example one that inlines your library), tests the file
 it produced, and records it as a new version. The result shows the version,
 the artifact test and whether the file was copied to the clipboard
 (`[submit] clipboard = true`). Without a submission tool, `y` prepares a
@@ -102,8 +125,9 @@ plain copy of your source instead. See [Submit an inlined solution](submitting.m
 Press `v` on the result to open the judge's submit page; with the clipboard
 enabled, paste the file there.
 
-**7. Mark it solved.** Press `:` and type `mark 1-c solved` (your problem's
-name). The Workspace row shows the new status.
+**7. Mark it solved.** Choose **Actions → Set problem status…**. For now,
+this opens the palette with `mark` and the captured problem already filled
+in; append `solved` and press Enter. The Workspace row shows the new status.
 
 ## Open pages in the browser
 
@@ -254,8 +278,13 @@ The same query language works in `cpf ls -q` and `cpf search`; see the
 
 ## Organise your problems
 
-Use the command palette (`:`) for the organising commands, naming the
-problem:
+Choose **Actions → Set problem status…** or **Edit problem tags…** on a
+problem. These entries open the palette with the command and explicit target
+filled in; append the status or tags. **Locate problem notes…** fills in
+`notes` and the target to locate or create its notes document. Dedicated
+status and tag pickers are coming in the next step.
+
+The palette also accepts complete commands, including tag removal:
 
 ```text
 tag 1-c geometry
@@ -268,8 +297,8 @@ Workflow statuses are `new`, `in-progress`, `solved` and `skipped`, plus any
 you add in `[status] values`. Tags and statuses appear on the Workspace rows
 and in filters. See [Organise your work](organising.md).
 
-To put finished work away, press `a` on the Workspace screen for the archive
-form:
+To put finished work away, choose **Actions → Archive problems** on the
+Workspace screen (or `a`) for the archive form:
 
 ![Archive form](images/generated/ui-archive.svg)
 
@@ -278,7 +307,11 @@ originals. Type `yes` and Enter to apply it.
 
 ## Fetch problems
 
-Press `F` on the Workspace screen and paste a problem or contest URL:
+Choose **Actions → Fetch problems** (or `F` on Workspace), then paste a
+problem or contest URL. **Add local problem…** opens the existing local
+problem form. **Browse contests** opens a form to choose Codeforces or
+AtCoder, then the contest picker; browsing and fetching leave the workspace
+selection unchanged:
 
 ![Fetch form](images/generated/ui-fetch.svg)
 
@@ -300,7 +333,7 @@ Press `:` or Ctrl-P and type a command without the `cpf` prefix, for example
 | Tab | Complete the command or option. |
 | Up / Down | Choose a completion. |
 | Ctrl-Up / Ctrl-Down | Recall earlier commands. |
-| Enter | Run it (commands that change things ask to confirm). |
+| Enter | Run it (destructive commands retain their existing review). |
 | Ctrl-F | Open a form for the command instead. |
 
 Commands from the palette run as if typed in the workspace, so `.` and a
@@ -331,7 +364,8 @@ Ctrl-F turns `test`, `stress`, `fetch`, `archive`, `submit-prep`, `add`,
 
 ## Compare runs
 
-Press `H` on the Workspace or Problem screen to list past jobs:
+Choose **Actions → Open job History** (or `H` on Workspace or Problem) to
+list past jobs:
 
 ![History screen](images/generated/ui-history.svg)
 
@@ -347,7 +381,8 @@ opens a test's diff from that run. Results whose files were pruned show
 
 ## Check your setup
 
-Press `D` on the Workspace screen for the host and configuration panel: the
+Choose **Actions → Doctor and config** (or `D` on Workspace) for the host
+and configuration panel: the
 compilers found, which limits work on this machine, and the configuration
 files in effect with their values. Use it when a command cannot find a tool
 or refuses a limit.
@@ -411,7 +446,8 @@ keys in effect. See the [full action reference](https://github.com/jcg9129/cpfor
 
 ## All keys
 
-Press `?` on any screen for its keys, including any you rebound:
+Press `?` on any screen for grouped, runnable help, including any keys you
+rebound. Select a row and press Enter to run it; unavailable rows explain why:
 
 ![Contextual help overlay](images/generated/ui-help.svg)
 

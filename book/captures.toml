@@ -403,6 +403,20 @@ wait = "SOLUTION -> INTERACTOR"
 absent = ["Loading transcript"]
 
 [[capture]]
+id = "ui-actions"
+columns = 100
+lines = 32
+setup = "ui"
+cwd = "."
+command = "cpf ui"
+[[capture.steps]]
+wait = "Problems"
+absent = ["Loading"]
+[[capture.steps]]
+keys = " "
+wait = "Actions — Problem"
+
+[[capture]]
 id = "ui-help"
 columns = 100
 lines = 32
@@ -414,7 +428,7 @@ wait = "Problems"
 absent = ["Loading"]
 [[capture.steps]]
 keys = "?"
-wait = "help"
+wait = "Help —"
 
 [[capture]]
 id = "stress-samples"

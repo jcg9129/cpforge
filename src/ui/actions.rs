@@ -254,7 +254,7 @@ impl KeyMap {
         let control = key.modifiers.contains(KeyModifiers::CONTROL);
         let global = matches!(
             context,
-            Context::Screen(_) | Context::StressControl | Context::Help
+            Context::Screen(_) | Context::StressControl | Context::StressConfirm | Context::Help
         );
         // Preserve exact modified bindings before the legacy modifier fallback.
         if let Some(action) = lookup(key, global) {
@@ -288,4 +288,220 @@ impl KeyMap {
         }
         lookup(candidate, global)
     }
+}
+
+/// Menu placement and target requirements belong to the action vocabulary;
+/// scopes and presentation text come from the shared registry rows.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Section {
+    Item,
+    Screen,
+    Workspace,
+}
+impl Section {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Item => "This item",
+            Self::Screen => "Screen / problem",
+            Self::Workspace => "Workspace",
+        }
+    }
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TargetKind {
+    Problem,
+    Contest,
+    Test,
+    Job,
+    StressFailure,
+    Workspace,
+}
+#[derive(Clone, Copy, Debug)]
+pub struct Descriptor {
+    pub action: Action,
+    pub id: &'static str,
+    pub label: &'static str,
+    pub description: &'static str,
+    pub scope: Scope,
+    pub target: TargetKind,
+    pub section: Section,
+}
+impl Descriptor {
+    pub fn applies(self, context: Context) -> bool {
+        self.bound_in(context)
+            || (self.section == Section::Workspace && self.action != Action::Workspace)
+    }
+    pub fn bound_in(self, context: Context) -> bool {
+        self.context_rank(context) < 3
+    }
+    pub fn context_rank(self, context: Context) -> u8 {
+        match self.scope {
+            Scope::Context(bound) if bound == context => 0,
+            Scope::Screens(screens) if matches!(context, Context::Screen(screen) if screens.contains(&screen)) => {
+                1
+            }
+            Scope::Global => 2,
+            _ => 3,
+        }
+    }
+    pub(super) fn available(
+        self,
+        state: &super::state::State,
+        target: &super::menu::Captured,
+    ) -> Result<(), String> {
+        super::menu::availability(state, target, self.action)
+    }
+}
+pub fn descriptors() -> &'static [Descriptor] {
+    static DESCRIPTORS: OnceLock<Vec<Descriptor>> = OnceLock::new();
+    DESCRIPTORS.get_or_init(build_descriptors)
+}
+fn build_descriptors() -> Vec<Descriptor> {
+    let mut descriptors = Vec::new();
+    for row in super::default_keys::rows() {
+        for action in row
+            .bindings
+            .iter()
+            .map(|(_, action)| action)
+            .chain(row.menu_actions)
+        {
+            if descriptors
+                .iter()
+                .any(|d: &Descriptor| d.action == *action && d.scope == row.scope)
+            {
+                continue;
+            }
+            let target = match action {
+                Action::Open
+                    if matches!(row.scope, Scope::Context(Context::Screen(Screen::History))) =>
+                {
+                    TargetKind::Job
+                }
+                Action::Open if matches!(row.scope, Scope::Context(Context::Contests)) => {
+                    TargetKind::Contest
+                }
+                Action::Open
+                    if matches!(
+                        row.scope,
+                        Scope::Context(Context::Tasks | Context::Screen(Screen::Comparison))
+                    ) =>
+                {
+                    TargetKind::Test
+                }
+                Action::Archive | Action::Open => TargetKind::Problem,
+                Action::Accept if row.scope == Scope::Context(Context::StressConfirm) => {
+                    TargetKind::StressFailure
+                }
+                Action::Fold | Action::Unfold => TargetKind::Contest,
+                Action::RunSelectedTest | Action::Timeline => TargetKind::Test,
+                Action::Mark | Action::Compare | Action::CancelJob => TargetKind::Job,
+                Action::Replay { .. } | Action::Promote | Action::OpenInput => {
+                    TargetKind::StressFailure
+                }
+                Action::Switch
+                | Action::Edit
+                | Action::RunTests { .. }
+                | Action::DebugTests
+                | Action::Watch
+                | Action::CancelOnChange
+                | Action::StageSubmit
+                | Action::CopySource
+                | Action::Stress
+                | Action::Rerun
+                | Action::SetStatus
+                | Action::Tags
+                | Action::Notes
+                | Action::OpenUrl => TargetKind::Problem,
+                _ => TargetKind::Workspace,
+            };
+            let section = match action {
+                Action::Fetch
+                | Action::Add
+                | Action::Contests
+                | Action::History
+                | Action::Doctor
+                | Action::Help
+                | Action::Quit
+                | Action::Palette
+                | Action::Workspace
+                | Action::Actions => Section::Workspace,
+                Action::Archive => Section::Item,
+                Action::CancelJob | Action::Interrupt => Section::Screen,
+                _ if action.is_tab() => Section::Screen,
+                _ if target == TargetKind::Workspace => Section::Screen,
+                _ => Section::Item,
+            };
+            let label = match (row.scope, action) {
+                (_, Action::TabGo { n }) => [
+                    "Go to work tab 1", "Go to work tab 2", "Go to work tab 3",
+                    "Go to work tab 4", "Go to work tab 5", "Go to work tab 6",
+                    "Go to work tab 7", "Go to work tab 8", "Go to work tab 9",
+                ][usize::from(*n).saturating_sub(1).min(8)],
+                (_, Action::Recall { previous: true }) => "Previous command in history",
+                (_, Action::Recall { previous: false }) => "Next command in history",
+                (Scope::Context(Context::Contests), Action::Open) => "Open contest tasks",
+                (Scope::Context(Context::Tasks), Action::Open) => "Fetch selected tasks",
+                (Scope::Context(Context::Picker), Action::Open) => "Select problem",
+                (Scope::Context(Context::Screen(Screen::History)), Action::Open) => {
+                    "Open job result"
+                }
+                (Scope::Context(Context::Screen(Screen::Comparison)), Action::Open) => {
+                    "Open compared test"
+                }
+                (Scope::Context(Context::Tasks), Action::ToggleValue) => "Toggle selected task",
+                (Scope::Context(Context::Contests), Action::Refresh) => "Refresh contests",
+                (
+                    Scope::Context(Context::Contests | Context::Tasks),
+                    Action::Boundary { last: false },
+                ) => "First row",
+                (
+                    Scope::Context(Context::Contests | Context::Tasks),
+                    Action::Boundary { last: true },
+                ) => "Last row",
+                (Scope::Context(Context::Contests | Context::Tasks), Action::Focus) => {
+                    "Focus list / query"
+                }
+                (
+                    Scope::Context(Context::Submission),
+                    Action::Back | Action::Quit | Action::CopySource,
+                ) => "Close submission result",
+                (Scope::Context(Context::StressForm), Action::Accept) => "Start stress search",
+                (Scope::Context(Context::StressConfirm), Action::Accept) => {
+                    "Apply promotion to test"
+                }
+                _ => action.description(),
+            };
+            descriptors.push(Descriptor {
+                action: *action,
+                id: action.name(),
+                label,
+                description: if row
+                    .bindings
+                    .iter()
+                    .all(|(_, bound)| bound.name() == action.name())
+                {
+                    row.description.unwrap_or(label)
+                } else {
+                    label
+                },
+                scope: row.scope,
+                target,
+                section,
+            });
+        }
+    }
+    descriptors
+}
+
+/// Only physical navigation is omitted from menus. Parameterized view controls
+/// (detail tabs, transcript markers, pane focus, form values) remain discoverable.
+pub fn pure_navigation(action: Action) -> bool {
+    matches!(
+        action,
+        Action::Move { .. }
+            | Action::SelectTest { .. }
+            | Action::Horizontal { .. }
+            | Action::LeftEdge
+            | Action::Page { .. }
+    )
 }

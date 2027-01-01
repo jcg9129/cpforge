@@ -590,7 +590,7 @@ fn watch_help_lists_both_keys_at_both_sizes() {
                 text.contains("Watch: cancel running job on change"),
                 "{text}"
             );
-            assert!(text.contains("Close help"), "{text}");
+            assert!(text.contains("Esc close"), "{text}");
         }
     }
 }

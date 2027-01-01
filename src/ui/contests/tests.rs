@@ -355,3 +355,122 @@ fn browser_action_opens_selected_contest_and_respects_query_focus() {
     assert_eq!(p.apply(Action::OpenUrl), Effect::None);
     assert!(p.note.contains("only http:// and https://"));
 }
+
+#[test]
+fn menus_preserve_contest_and_task_targets_and_space_keeps_toggling_tasks() {
+    let mut picker = picker(&[]);
+    picker.search.list_focus = true;
+    key(&mut picker, "space");
+    let captured = picker.menu.as_ref().unwrap().target.contest.clone();
+    assert!(captured.is_some());
+    picker.search.selected = 1;
+    let index = picker
+        .menu
+        .as_ref()
+        .unwrap()
+        .entries
+        .iter()
+        .position(|e| e.descriptor.action == Action::OpenUrl)
+        .unwrap();
+    let menu = picker.menu.as_mut().unwrap();
+    menu.selected = menu.visible().iter().position(|i| *i == index).unwrap();
+    assert!(
+        matches!(key(&mut picker, "enter"), Effect::OpenUrl(url) if Some(&url) == captured.as_ref())
+    );
+
+    picker.search.selected = 0;
+    tasks(&mut picker);
+    picker.tasks.as_mut().unwrap().search.list_focus = true;
+    let before = picker.tasks.as_ref().unwrap().rows[0].selected;
+    key(&mut picker, "space");
+    assert_eq!(picker.tasks.as_ref().unwrap().rows[0].selected, !before);
+    assert!(picker.menu.is_none());
+    picker.open_menu(false);
+    assert!(
+        picker
+            .menu
+            .as_ref()
+            .unwrap()
+            .entries
+            .iter()
+            .any(|e| e.descriptor.action == Action::ToggleValue)
+    );
+    assert!(
+        picker
+            .menu
+            .as_ref()
+            .unwrap()
+            .entries
+            .iter()
+            .any(|e| e.descriptor.action == Action::SelectAll)
+    );
+}
+
+#[test]
+fn contest_and_task_footer_and_right_click_open_shared_action_menu() {
+    use super::super::mouse::Target;
+    use ratatui::crossterm::event::{MouseButton, MouseEvent, MouseEventKind};
+    let mut picker = picker(&[]);
+    for task_screen in [false, true] {
+        if task_screen {
+            tasks(&mut picker);
+        }
+        let mut terminal = Terminal::new(TestBackend::new(120, 35)).unwrap();
+        terminal
+            .draw(|f| picker.draw(f, None, super::Theme::new(true)))
+            .unwrap();
+        let row = picker
+            .hits
+            .snapshot()
+            .into_iter()
+            .find(|h| h.target == Target::ContestRow && h.index == Some(0))
+            .unwrap();
+        picker.mouse(MouseEvent {
+            kind: MouseEventKind::Down(MouseButton::Right),
+            column: row.area.x,
+            row: row.area.y,
+            modifiers: KeyModifiers::NONE,
+        });
+        assert!(picker.menu.is_some());
+        key(&mut picker, "esc");
+        terminal
+            .draw(|f| picker.draw(f, None, super::Theme::new(true)))
+            .unwrap();
+        let footer = picker
+            .hits
+            .snapshot()
+            .into_iter()
+            .find(|h| h.target == Target::Footer(Action::Actions))
+            .unwrap();
+        picker.mouse(MouseEvent {
+            kind: MouseEventKind::Down(MouseButton::Left),
+            column: footer.area.x,
+            row: footer.area.y,
+            modifiers: KeyModifiers::NONE,
+        });
+        assert!(picker.menu.is_some());
+        key(&mut picker, "esc");
+    }
+}
+
+#[test]
+fn unavailable_contest_actions_show_a_reason_and_cannot_run() {
+    let mut picker = picker(&[]);
+    picker.search.selected = picker.visible().iter().position(|c| !c.fetchable).unwrap();
+    picker.open_menu(false);
+    let menu = picker.menu.as_mut().unwrap();
+    let index = menu
+        .entries
+        .iter()
+        .position(|e| e.descriptor.action == Action::Open)
+        .unwrap();
+    assert_eq!(
+        menu.entries[index].availability,
+        Err("Contest has no fetchable tasks".into())
+    );
+    menu.selected = menu.visible().iter().position(|i| *i == index).unwrap();
+    assert_eq!(key(&mut picker, "enter"), Effect::None);
+    assert_eq!(picker.note, "Contest has no fetchable tasks");
+    assert!(picker.menu.is_some());
+    assert!(picker.tasks.is_none());
+}

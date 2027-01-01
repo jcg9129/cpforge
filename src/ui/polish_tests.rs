@@ -229,6 +229,7 @@ fn every_screen_and_overlay_fits_all_sizes_and_ascii_preserves_user_text() {
                     state.truecolor = true;
                     state.theme = Theme::resolve(&Default::default(), !no_color, true);
                     for mode in 0..3 {
+                        state.menu = None;
                         state.help = mode == 1;
                         if mode == 2 {
                             palette::open(&mut state);
@@ -497,14 +498,14 @@ fn compact_preview_palette_and_modal_mouse_ownership() {
     let selected = state.selected;
     click(&mut state, tab);
     assert_eq!(state.selected, selected);
-    let popup = hit(&state, Target::Help, None);
+    let popup = hit(&state, Target::Menu, None);
     mouse(
         &mut state,
         MouseEventKind::ScrollDown,
         popup.area.x + 1,
         popup.area.y + 1,
     );
-    assert_eq!(state.mouse.help_scroll, popup.scroll_limit.unwrap().min(1));
+    assert_eq!(state.menu.as_ref().unwrap().selected, 1);
     state::update(&mut state, Msg::Resize(100, 30));
     assert!(state.mouse.screen.is_none());
     click(&mut state, tab);
@@ -655,14 +656,14 @@ fn wheel_scrolls_results_forms_chunks_and_help_with_rendered_limits() {
     let mut state = fixture(Screen::Problem);
     state.help = true;
     draw(&mut state, 80, 24);
-    let popup = hit(&state, Target::Help, None);
+    let popup = hit(&state, Target::Menu, None);
     mouse(
         &mut state,
         MouseEventKind::ScrollDown,
         popup.area.x + 1,
         popup.area.y + 1,
     );
-    assert_eq!(state.mouse.help_scroll, 1);
+    assert_eq!(state.menu.as_ref().unwrap().selected, 1);
 }
 
 #[test]
