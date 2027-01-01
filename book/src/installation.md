@@ -5,17 +5,17 @@ from the [releases page](https://github.com/jcg9129/cpforge/releases), then
 verify and install them:
 
 ```sh
-sha256sum -c cpf-v0.9.1-x86_64-unknown-linux-gnu.tar.gz.sha256
-tar -xzf cpf-v0.9.1-x86_64-unknown-linux-gnu.tar.gz
+sha256sum -c cpf-v0.9.2-x86_64-unknown-linux-gnu.tar.gz.sha256
+tar -xzf cpf-v0.9.2-x86_64-unknown-linux-gnu.tar.gz
 mkdir -p "$HOME/.local/bin"
-cp cpf-v0.9.1-x86_64-unknown-linux-gnu/cpf "$HOME/.local/bin/"
+cp cpf-v0.9.2-x86_64-unknown-linux-gnu/cpf "$HOME/.local/bin/"
 export PATH="$HOME/.local/bin:$PATH"
 cpf --version
 ```
 
 ![cpf prints its version](images/generated/version.svg)
 
-These commands use version `v0.9.1` on x86-64 Linux as an example. Run them
+These commands use version `v0.9.2` on x86-64 Linux as an example. Run them
 in the download directory and change both file names to your release.
 If no release is published, build from source below.
 
@@ -40,7 +40,7 @@ or install into `/usr/local/bin`, which is already on `PATH`:
 
 ```sh
 sudo mkdir -p /usr/local/bin
-sudo install -m 755 cpf-v0.9.1-aarch64-apple-darwin/cpf /usr/local/bin/cpf
+sudo install -m 755 cpf-v0.9.2-aarch64-apple-darwin/cpf /usr/local/bin/cpf
 ```
 
 If macOS refuses to open a `cpf` downloaded with a browser ("cannot be
