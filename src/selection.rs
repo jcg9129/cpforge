@@ -297,7 +297,7 @@ impl fmt::Display for SelectionError {
                 write!(f, "; {detail}")
             }
             Self::State { path, reason } => {
-                write!(f, "{} is {reason}", crate::human::path(path))
+                write!(f, "{} is {}", crate::human::path(path), reason.replace("too_new:", "from a newer cpf version:"))
             }
             Self::NoSelection { empty: true } => f.write_str("no problems in this workspace yet; create one with cpf add <name>, or fetch one with cpf fetch <url> --switch"),
             Self::NoSelection { empty: false } => f.write_str("no problem selected; use cpf switch <ref>, --problem <ref>, or fetch with --switch"),
@@ -553,8 +553,8 @@ pub(crate) fn contest_binding_at(
     };
     if layout::contest_dir(root, layout, &identity) != dir {
         return Err(format!(
-            "IdentityMismatch: {identity} does not map to {}",
-            dir.display()
+            "the contest identity does not match its folder: {identity} does not map to {}",
+            crate::human::path(dir)
         ));
     }
     Ok(())
@@ -661,10 +661,10 @@ fn read_contest_at(
     let dir = directory.join(name.as_str());
     let metadata = fs::symlink_metadata(&dir).map_err(|error| StorageError::io(&dir, error))?;
     if storage::is_link(&metadata) {
-        return Err(invalid(format!("LinkInPath: {}", dir.display())));
+        return Err(invalid(format!("the path contains a symbolic link: {}", crate::human::path(&dir))));
     }
     if !metadata.is_dir() {
-        return Err(invalid(format!("NotADirectory: {}", dir.display())));
+        return Err(invalid(format!("the path is not a directory: {}", crate::human::path(&dir))));
     }
     let path = dir.join("contest.toml");
     let document = record_result(storage::read_user_record(&path, 1, |document| {

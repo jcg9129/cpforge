@@ -1140,7 +1140,7 @@ fn contest_classification_precedes_label_lookup_and_binding_is_never_corrected()
             "schema = 1\n[[problem]]\nid = 'cses:1068'\nlabel = 'A'\n[[problem]]\nid = 'cses:1068'\nlabel = 'B'\n",
             "malformed",
         ),
-        ("schema = 2\n[contest]\nid = []\nproblem = 5\n", "too_new"),
+        ("schema = 2\n[contest]\nid = []\nproblem = 5\n", "newer cpf version"),
         (
             "schema = 1\n[[problem]]\nid = 'cses:0'\nlabel = 'A'\n",
             "malformed",
@@ -1153,7 +1153,7 @@ fn contest_classification_precedes_label_lookup_and_binding_is_never_corrected()
         ("schema = 1\n[contest]\nid = 'local:c'\n", "malformed"),
         (
             "schema = 1\n[contest]\nid = 'atcoder:abc400'\n[[problem]]\nid = 'cses:1068'\nlabel = 'A'\n",
-            "IdentityMismatch",
+            "the contest identity does not match its folder",
         ),
     ] {
         workspace.contest("c", text);
@@ -1265,7 +1265,7 @@ fn status_and_fsck_report_remote_binding_mismatches_and_keep_records() {
     assert!(
         String::from_utf8_lossy(&output.stdout)
             .lines()
-            .any(|line| line.contains("contest.toml") && line.contains("IdentityMismatch")),
+            .any(|line| line.contains("contest.toml") && line.contains("the contest identity does not match its folder")),
         "{output:?}"
     );
     assert!(
@@ -1304,12 +1304,12 @@ fn remote_looking_local_names_remain_local_and_creation_does_not_reuse_remote_pr
         failure(
             &workspace.run("", &["current", "--problem", remote]),
             8,
-            &[remote, "workspace key collision"],
+            &[remote, "the problem identity does not match its folder"],
         );
         failure(
             &workspace.run("", &["switch", remote]),
             8,
-            &[remote, "workspace key collision"],
+            &[remote, "the problem identity does not match its folder"],
         );
         assert_eq!(tree(&workspace.0), before);
         workspace.remote(name, remote);
@@ -1412,7 +1412,7 @@ fn linked_contest_entries_are_refused() {
         vec!["switch", "l/A"],
         vec!["status", "l/A"],
     ] {
-        failure(&workspace.run("", &args), 8, &["l/A", "LinkInPath"]);
+        failure(&workspace.run("", &args), 8, &["l/A", "the path contains a symbolic link"]);
     }
     // Remove the link explicitly; never let fixture cleanup traverse a junction.
     #[cfg(unix)]

@@ -200,13 +200,13 @@ pub(crate) fn vocabulary(
             loaded
                 .diagnostics()
                 .iter()
-                .map(ToString::to_string)
+                .map(crate::human::diagnostic_message)
                 .collect::<Vec<_>>()
                 .join("\n")
         )));
     }
     for diagnostic in loaded.diagnostics() {
-        crate::stderrln!("cpf: warning: {diagnostic}");
+        crate::stderrln!("cpf: {}", crate::human::diagnostic(diagnostic));
     }
     let mut values: Vec<_> = BUILT_INS.into_iter().map(str::to_owned).collect();
     if let Some(custom) = loaded

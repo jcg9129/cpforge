@@ -147,11 +147,11 @@ pub(crate) fn clean(apply: bool) -> Result<ExitCode, Error> {
         Ok(metadata) if storage::is_link(&metadata) || !metadata.is_dir() => {
             return Err(Error::Workspace(format!(
                 "{} is not a directory",
-                runs.display()
+                crate::human::path(&runs)
             )));
         }
         Err(error) if error.kind() != io::ErrorKind::NotFound => {
-            return Err(Error::Workspace(format!("{}: {error}", runs.display())));
+            return Err(Error::Workspace(format!("{}: {error}", crate::human::path(&runs))));
         }
         _ => {}
     }
@@ -159,7 +159,7 @@ pub(crate) fn clean(apply: bool) -> Result<ExitCode, Error> {
     let cache_exists = match fs::symlink_metadata(&cache) {
         Ok(_) => true,
         Err(error) if error.kind() == io::ErrorKind::NotFound => false,
-        Err(error) => return Err(Error::Workspace(format!("{}: {error}", cache.display()))),
+        Err(error) => return Err(Error::Workspace(format!("{}: {error}", crate::human::path(&cache)))),
     };
     let leftovers = reclaim_leftovers(&runs);
     let mut partial = false;
@@ -182,7 +182,7 @@ pub(crate) fn clean(apply: bool) -> Result<ExitCode, Error> {
                 match stage_cache(&guard, &child) {
                     Ok(target) => cache_reclaims.push((name, target)),
                     Err(error) => {
-                        crate::stderrln!("cpf: warning: {} not removed: {error}", child.display());
+                        crate::stderrln!("cpf: warning: {} not removed: {error}", crate::human::path(&child));
                         partial = true;
                     }
                 }
@@ -308,7 +308,7 @@ pub(crate) fn clean(apply: bool) -> Result<ExitCode, Error> {
                 Err(error) if error.kind() == io::ErrorKind::NotFound => {}
                 Err(error) => {
                     partial = true;
-                    crate::stderrln!("cpf: warning: {}: {error}", cache.display());
+                    crate::stderrln!("cpf: warning: {}: {error}", crate::human::path(&cache));
                 }
             }
         }

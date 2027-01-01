@@ -120,6 +120,26 @@ fn verified(f: &Fixture, contest: &Path) -> Value {
 }
 
 #[test]
+fn human_apply_hint_replays_the_contest_plan_with_its_overrides() {
+    let f = fixture();
+    let mut cmd = f.command(&["archive", "contest:c", "--cleanup", "keep", "--on-existing", "new"]);
+    cmd.arg("--to").arg(&f.archive.0);
+    let out = f.unchanged(cmd, 0);
+    let text = String::from_utf8(out.stdout).unwrap();
+    let hint = text.lines().find_map(|line| line.strip_prefix("Apply with: cpf ")).unwrap();
+    assert_eq!(text.matches("Apply with:").count(), 1, "{text}");
+    assert!(hint.contains(" archive contest:c "), "{text}");
+    assert!(hint.contains("--cleanup keep --on-existing new --apply --plan "), "{text}");
+    // Fixture paths contain no whitespace; execute the displayed arguments,
+    // including --config, rather than reconstructing an independent command.
+    let args = hint.split_whitespace().collect::<Vec<_>>();
+    let applied = f.trusted_command(&args).output().unwrap();
+    assert_eq!(applied.status.code(), Some(0), "{applied:?}");
+    assert!(String::from_utf8_lossy(&applied.stdout).contains("Archived local:c"));
+    assert!(f.path("contests/c/contest.toml").is_file());
+}
+
+#[test]
 fn contest_plan_is_read_only_and_binds_record_order_labels_and_contest_bytes() {
     let f = fixture();
     let before_root = snapshot(&f.archive.0);

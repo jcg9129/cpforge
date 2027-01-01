@@ -42,7 +42,7 @@ pub(crate) fn add(
         for (path, error) in warning.paths.iter().zip(&warning.errors) {
             report.warnings.push(format!(
                 "leftover recovery incomplete at {}: {error}",
-                path.display()
+                crate::human::path(&path)
             ));
         }
     }
@@ -503,13 +503,13 @@ fn clean_stage(guard: &WorkspaceGuard<'_>, stage: &Path, report: &mut Report) {
             for (path, error) in walk.errors {
                 report
                     .warnings
-                    .push(format!("cleanup pending: {}: {error}", path.display()));
+                    .push(format!("cleanup pending: {}: {error}", crate::human::path(&path)));
             }
             for skipped in walk.skipped {
                 report.warnings.push(format!(
-                    "cleanup pending: {}: {:?}",
-                    skipped.path.display(),
-                    skipped.reason
+                    "cleanup pending: {}: {}",
+                    crate::human::path(&skipped.path),
+                    crate::human::skip_reason(skipped.reason)
                 ));
             }
         }
@@ -532,19 +532,19 @@ fn read_template(path: &Path) -> Result<Vec<u8>, Error> {
     }
     let mut file = options
         .open(path)
-        .map_err(|error| Error::Config(format!("template {}: {error}", path.display())))?;
+        .map_err(|error| Error::Config(format!("template {}: {error}", crate::human::path(&path))))?;
     let metadata = file
         .metadata()
-        .map_err(|error| Error::Config(format!("template {}: {error}", path.display())))?;
+        .map_err(|error| Error::Config(format!("template {}: {error}", crate::human::path(&path))))?;
     if !metadata.is_file() {
         return Err(Error::Config(format!(
             "template {} is not a regular file",
-            path.display()
+            crate::human::path(&path)
         )));
     }
     let mut bytes = Vec::new();
     file.read_to_end(&mut bytes)
-        .map_err(|error| Error::Config(format!("template {}: {error}", path.display())))?;
+        .map_err(|error| Error::Config(format!("template {}: {error}", crate::human::path(&path))))?;
     Ok(bytes)
 }
 
@@ -681,7 +681,7 @@ fn add_membership(
         {
             return Err(Error::Workspace(format!(
                 "contest name collision with {}",
-                entry.path().display()
+                crate::human::path(&entry.path())
             )));
         }
     }
@@ -711,14 +711,14 @@ fn add_membership(
         record = storage::read_user_record(&path, 1, contest_members);
     }
     record_result(record)
-        .map_err(|reason| Error::Workspace(format!("{} is {reason}", path.display())))?;
+        .map_err(|reason| Error::Workspace(format!("{} is {reason}", crate::human::path(&path))))?;
     let published = storage::edit_toml_replay(
         guard,
         &path,
         |document| check_contest(document, guard.root(), &directory),
         |document| append_member(document, id, label),
     )
-    .map_err(|error| Error::Workspace(format!("{}: {error}", path.display())))?;
+    .map_err(|error| Error::Workspace(format!("{}: {error}", crate::human::path(&path))))?;
     publication_warnings(report, &path, &published);
     crash::point("add.member_added");
     report.lines.push(format!(

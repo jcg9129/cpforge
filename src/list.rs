@@ -218,12 +218,13 @@ fn inspect(args: &ListArgs, config: Option<PathBuf>) -> Result<(Vec<u8>, String)
                 "{}\t{}\t{}\t{}\t{}",
                 contest.name,
                 contest.identity().unwrap_or("local"),
-                tags.join(", "),
+                if tags.is_empty() { "-".into() } else { tags.join(", ") },
                 contest.members().len(),
-                summary.join(", ")
+                if summary.is_empty() { "-".into() } else { summary.join(", ") }
             );
         }
     }
+    output = aligned_table(&output);
     if selected.is_empty() && (!args.contests || contests.is_empty()) {
         output.push_str("no matches\n");
     }
@@ -240,6 +241,28 @@ fn inspect(args: &ListArgs, config: Option<PathBuf>) -> Result<(Vec<u8>, String)
         );
     }
     Ok((bytes, output))
+}
+
+fn aligned_table(text: &str) -> String {
+    let rows = text.lines().map(|line| line.split('\t').collect::<Vec<_>>()).collect::<Vec<_>>();
+    let mut widths = Vec::<usize>::new();
+    for row in &rows {
+        widths.resize(widths.len().max(row.len()), 0);
+        for (width, cell) in widths.iter_mut().zip(row) {
+            *width = (*width).max(cell.chars().count());
+        }
+    }
+    let mut output = String::new();
+    for row in rows {
+        for (index, cell) in row.iter().enumerate() {
+            output.push_str(cell);
+            if index + 1 < row.len() {
+                output.push_str(&" ".repeat(widths[index] - cell.chars().count() + 2));
+            }
+        }
+        output.push('\n');
+    }
+    output
 }
 
 /// Human problem columns shared by workspace and frozen-summary listings.

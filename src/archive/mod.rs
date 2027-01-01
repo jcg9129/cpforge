@@ -724,7 +724,7 @@ pub(crate) fn run(
             {
                 return contest::run(&args, config, &mut delivery, resumed, recovery_exit);
             }
-            let mut planned = plan(&args, config, None)?;
+            let mut planned = plan(&args, config.clone(), None)?;
             for finding in &planned.snapshot_findings {
                 eprintln!("cpf: {finding}");
             }
@@ -734,7 +734,7 @@ pub(crate) fn run(
                     .as_ref()
                     .is_some_and(|hash| hash != &planned.snapshot.plan)
             {
-                eprint!("{}", String::from_utf8_lossy(&human(&planned.document)));
+                eprint!("{}", String::from_utf8_lossy(&human_plan(&planned.document, &args, config.as_deref())));
                 return Err(Error::Workspace(crate::human::human("plan_changed")));
             }
             let (value, exit) = if args.apply {
@@ -763,7 +763,7 @@ pub(crate) fn run(
         let bytes = if args.json {
             encode(&value)
         } else {
-            human(&value)
+            human_plan(&value, &args, config.as_deref())
         };
         if args.json {
             delivery.document(&bytes)?;
@@ -804,6 +804,46 @@ pub(crate) fn run(
         Err(error) => Err(error),
     }
 }
+fn human_plan(document: &Value, args: &crate::cli::ArchiveArgs, config: Option<&Path>) -> Vec<u8> {
+    let mut out = human(document);
+    let v: serde_json::Value = serde_json::from_slice(&encode(document)).expect("archive document");
+    if v["document"] != "archive_plan" {
+        return out;
+    }
+    // A runnable hint must preserve the plan's command-line overrides. In particular,
+    // contest identities are not accepted as contest operands without `contest:`.
+    let target = if v["target"]["kind"] == "contest" {
+        format!("contest:{}", v["target"]["dir"].as_str().unwrap_or("?"))
+    } else {
+        v["target"]["identity"].as_str().unwrap_or("?").to_owned()
+    };
+    let quote = |word: &str| {
+        if !word.is_empty() && word.bytes().all(|b| b.is_ascii_alphanumeric() || b"-_.:/".contains(&b)) {
+            word.to_owned()
+        } else {
+            format!("'{}'", word.replace('\'', "'\"'\"'"))
+        }
+    };
+    let mut command = String::from("Apply with: cpf");
+    if let Some(config) = config {
+        command.push_str(&format!(" --config {}", quote(&config.display().to_string())));
+    }
+    command.push_str(&format!(" archive {}", quote(&target)));
+    for (flag, value) in [
+        ("to", args.to.as_ref().map(|p| p.display().to_string())),
+        ("keep-profile", args.keep_profile.clone()),
+        ("cleanup", args.cleanup.clone()),
+        ("on-existing", args.on_existing.clone()),
+    ] {
+        if let Some(value) = value {
+            command.push_str(&format!(" --{flag} {}", quote(&value)));
+        }
+    }
+    command.push_str(&format!(" --apply --plan {}\n", v["plan"].as_str().unwrap_or("?")));
+    out.extend(command.as_bytes());
+    out
+}
+
 fn human(document: &Value) -> Vec<u8> {
     use std::fmt::Write as _;
     let v: serde_json::Value = serde_json::from_slice(&encode(document)).expect("archive document");
@@ -882,15 +922,6 @@ fn human(document: &Value) -> Vec<u8> {
                 out.push_str("  cleanup: changed files go to quarantine; discarded files go to quarantine when deleting.\n");
                 if let Some(warning) = problem["delete_warning"].as_str() {
                     let _ = writeln!(out, "  warning: {warning}");
-                }
-                if let Some(root) = root {
-                    let _ = writeln!(
-                        out,
-                        "Apply with: cpf archive {} --to {:?} --apply --plan {}",
-                        text(&v["target"]["identity"]),
-                        root.display(),
-                        text(&v["plan"])
-                    );
                 }
             }
         }

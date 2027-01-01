@@ -821,8 +821,8 @@ pub fn loaded(state: &mut State, loaded: Loaded) -> Vec<Effect> {
                     }
                     if !result.warning.is_empty() {
                         state.note = result.warning;
-                    } else if state.note.starts_with("Cut stream") {
-                        state.note = "Recovered final report after cut stream".into();
+                    } else if state.note.starts_with("Lost the live output") {
+                        state.note = "Loaded the final report after losing live output".into();
                     }
                 }
             }

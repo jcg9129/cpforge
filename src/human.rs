@@ -13,13 +13,22 @@ pub fn workspace_path(root: &Path, path: &Path) -> String {
     }
 }
 pub fn path(path: &Path) -> String {
-    std::env::current_dir()
-        .ok()
-        .and_then(|cwd| crate::workspace::find_optional_root(&cwd).ok().flatten())
+    workspace_root()
         .map_or_else(
             || path.display().to_string(),
             |root| workspace_path(&root, path),
         )
+}
+fn workspace_root() -> Option<std::path::PathBuf> {
+    let cwd = std::env::current_dir().ok()?;
+    crate::workspace::find_optional_root(&cwd).ok().flatten()
+}
+/// Relativize paths embedded in cpf's diagnostics, preserving filenames and user text.
+pub fn diagnostic_paths(text: &str) -> String {
+    workspace_root().map_or_else(
+        || text.into(),
+        |root| replace_path_prefix(text, &root, ""),
+    )
 }
 pub fn collision_reason(reason: crate::names::CollisionReason) -> &'static str {
     use crate::names::CollisionReason;
@@ -141,12 +150,15 @@ fn diagnostic_text(d: &crate::config::Diagnostic, include_severity: bool) -> Str
 }
 /// Exact source-root substitutions for captured compiler diagnostics only.
 pub fn source_diagnostic(text: &str, captured: &Path, original: &Path, workspace: &Path) -> String {
-    let prefix = format!("{}{}", captured.display(), std::path::MAIN_SEPARATOR);
     let replacement = format!(
         "{}{}",
         workspace_path(workspace, original),
         std::path::MAIN_SEPARATOR
     );
+    replace_path_prefix(text, captured, &replacement)
+}
+fn replace_path_prefix(text: &str, root: &Path, replacement: &str) -> String {
+    let prefix = format!("{}{}", root.display(), std::path::MAIN_SEPARATOR);
     let mut out = String::new();
     let mut rest = text;
     while let Some(index) = rest.find(&prefix) {
@@ -158,7 +170,7 @@ pub fn source_diagnostic(text: &str, captured: &Path, original: &Path, workspace
             .last()
             .is_none_or(|c| c.is_whitespace() || matches!(c, '\'' | '"' | '(' | ':'))
         {
-            out.push_str(&replacement);
+            out.push_str(replacement);
         } else {
             out.push_str(&prefix);
         }

@@ -1368,7 +1368,7 @@ fn problem_ids(output: &Output, json: bool) -> Vec<String> {
         String::from_utf8_lossy(&output.stdout)
             .lines()
             .filter(|line| line.starts_with("local:") || line.starts_with("atcoder:"))
-            .map(|line| line.split('\t').next().unwrap().to_owned())
+            .map(|line| line.split_whitespace().next().unwrap().to_owned())
             .collect()
     }
 }

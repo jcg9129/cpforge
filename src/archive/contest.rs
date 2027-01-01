@@ -1111,8 +1111,11 @@ pub(super) fn run(
     let (mut document, exit) = if let Some(result) = open {
         result
     } else {
-        let plan = plan_contest(args, config)?;
+        let plan = plan_contest(args, config.clone())?;
         if args.apply && args.plan.as_ref().is_some_and(|p| p != &plan.snapshot.plan) {
+            if !args.json {
+                eprint!("{}", String::from_utf8_lossy(&super::human_plan(&plan.document, args, config.as_deref())));
+            }
             return Err(Error::Workspace(crate::human::human("plan_changed")));
         }
         if args.apply {
@@ -1133,7 +1136,7 @@ pub(super) fn run(
         use std::io::Write;
         std::io::stdout()
             .lock()
-            .write_all(&super::human(&document))
+            .write_all(&super::human_plan(&document, args, config.as_deref()))
             .map_err(|e| Error::Workspace(format!("cannot write archive report: {e}")))?;
     }
     Ok(if recovery_exit == ExitCode::Success {
