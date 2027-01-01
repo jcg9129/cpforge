@@ -366,6 +366,13 @@ pub fn loaded(state: &mut State, loaded: Loaded) -> Vec<Effect> {
     }
     state.palette.running = false;
     state.dirty = true;
+    // A command that ran (not a dry-run plan) may have changed status, tags,
+    // tests or problems: reload the workspace list so it shows the change.
+    let effects = if loaded.plan {
+        Vec::new()
+    } else {
+        vec![Effect::LoadWorkspace]
+    };
     match loaded.result {
         Ok(result) => {
             state.palette.ready = result.code == Some(0) && result.error.is_none();
@@ -383,7 +390,7 @@ pub fn loaded(state: &mut State, loaded: Loaded) -> Vec<Effect> {
             state.note = error;
         }
     }
-    Vec::new()
+    effects
 }
 fn refresh(palette: &mut Palette) {
     palette.choices = complete(&palette.input);
@@ -1052,6 +1059,32 @@ mod tests {
         assert!(state.palette.ready);
         press(&mut state, KeyCode::Esc);
         assert!(state.palette.pending.is_none());
+    }
+    #[test]
+    fn finished_commands_reload_the_workspace_and_plans_do_not() {
+        for (plan, reloads) in [(false, true), (true, false)] {
+            let mut state = State::new(true);
+            open(&mut state);
+            state.palette.input = "mark 1-a solved".into();
+            press(&mut state, KeyCode::Enter);
+            let epoch = state.palette.epoch;
+            let effects = loaded(
+                &mut state,
+                Loaded {
+                    epoch,
+                    plan,
+                    result: Ok(Box::new(Captured {
+                        code: Some(0),
+                        ..Captured::default()
+                    })),
+                },
+            );
+            assert_eq!(
+                effects.iter().any(|e| matches!(e, Effect::LoadWorkspace)),
+                reloads,
+                "plan={plan}"
+            );
+        }
     }
     #[test]
     fn failed_plan_cannot_be_confirmed_and_confirmation_is_exact() {

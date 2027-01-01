@@ -255,7 +255,13 @@ fn footer(screen: Screen, width: u16, theme: Theme) -> Line<'static> {
     });
     let mut spans = vec![Span::raw(" ")];
     let mut used = 1;
+    // Several rows can bind one key on a screen (the problem page and its
+    // submission page both use `v web`); the footer names each pair once.
+    let mut shown = std::collections::HashSet::new();
     for (key, label) in entries.into_iter().filter(|(_, label)| *label != "keys") {
+        if !shown.insert((key.clone(), label)) {
+            continue;
+        }
         let size = Span::raw(key.as_str()).width() + label.len() + 5;
         if used + size + reserved > usize::from(width) {
             break;
@@ -284,7 +290,11 @@ fn effective_footer(state: &State, width: u16, theme: Theme) -> Line<'static> {
         used += text.len();
         spans.push(Span::styled(text, theme.dim()));
     }
+    let mut shown = std::collections::HashSet::new();
     for (key, label, _) in super::keys::entries_for(state) {
+        if !shown.insert((key.clone(), label.clone())) {
+            continue;
+        }
         let size = Span::raw(key.as_str()).width() + label.len() + 5;
         if used + size > usize::from(width) {
             break;
@@ -2246,6 +2256,27 @@ mod tests {
         }
     }
 
+    #[test]
+    fn footer_names_each_key_and_label_once() {
+        // Two rows bind `v web` on the problem screen: problem and submission page.
+        let rows = keys(Screen::Problem);
+        assert!(rows.iter().filter(|(k, l)| k == "v" && *l == "web").count() > 1);
+        let line = footer(Screen::Problem, 400, Theme::new(true));
+        let pairs: Vec<_> = line.spans[1..]
+            .chunks(2)
+            .map(|pair| {
+                (
+                    pair[0].content.trim().to_owned(),
+                    pair[1].content.trim().to_owned(),
+                )
+            })
+            .collect();
+        let mut unique = pairs.clone();
+        unique.sort();
+        unique.dedup();
+        assert_eq!(pairs.len(), unique.len(), "{pairs:?}");
+        assert!(pairs.contains(&("v".into(), "web".into())), "{pairs:?}");
+    }
     #[test]
     fn footer_keeps_whole_key_labels_and_help_uses_aligned_columns() {
         for screen in [Screen::Workspace, Screen::Problem, Screen::Live] {
