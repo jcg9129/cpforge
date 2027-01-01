@@ -1069,8 +1069,12 @@ fn stress_constructive_two_pass_checker_gets_empty_answer_and_own_run1() {
     assert!(report["stress"]["failures"].as_array().unwrap().is_empty());
     let human = f.run(&["stress", "--seed", "17", "--iterations", "1"], 0);
     let text = String::from_utf8_lossy(&human.stderr);
+    assert!(
+        text.contains("no failure in 1 iteration (seeds 17–17,"),
+        "{text}"
+    );
     for role in ["candidate_run1", "candidate_run2", "candidate_checker"] {
-        assert!(text.contains(role), "{text}");
+        assert!(!text.contains(role), "{text}");
     }
 }
 

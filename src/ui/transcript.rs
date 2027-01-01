@@ -628,7 +628,10 @@ impl Transport {
                 }
                 self.boundary = true;
                 self.closed[0] = true;
-                row.kind = Kind::Marker(format!("boundary | {unconsumed} unconsumed bytes"));
+                row.kind = Kind::Marker(format!(
+                    "boundary | {} unconsumed",
+                    crate::human::size(unconsumed)
+                ));
             }
             "close" => {
                 let reason = doc::text(doc::member(value, "reason")?)?;

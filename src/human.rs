@@ -33,6 +33,14 @@ pub fn time_limit(us: Option<u64>) -> String {
 }
 /// Render a binary size without exposing raw byte counts.
 pub fn size(bytes: u64) -> String {
+    // Small counts read best as bytes; "0.004 KiB" helps nobody.
+    if bytes < 1024 {
+        return if bytes == 1 {
+            "1 byte".into()
+        } else {
+            format!("{bytes} bytes")
+        };
+    }
     let (unit, divisor) = if bytes >= 1_073_741_824 {
         ("GiB", 1_073_741_824.0)
     } else if bytes >= 1_048_576 {
@@ -40,10 +48,7 @@ pub fn size(bytes: u64) -> String {
     } else {
         ("KiB", 1024.0)
     };
-    format!(
-        "{} {unit}",
-        decimal(bytes as f64 / divisor, if bytes < 1024 { 3 } else { 1 })
-    )
+    format!("{} {unit}", decimal(bytes as f64 / divisor, 1))
 }
 pub fn memory_limit(bytes: Option<u64>) -> String {
     bytes.map(size).unwrap_or_else(|| "-".into())
@@ -118,6 +123,19 @@ pub fn human(token: &str) -> String {
             .replace('_', " "),
     }
 }
+/// Render cpf's recorded persistent-boundary diagnostic without changing the
+/// report message. Other judge and program text is preserved verbatim.
+pub fn judge_message(message: &str) -> String {
+    if let Some(bytes) = message
+        .strip_prefix("solution wrote ")
+        .and_then(|s| s.strip_suffix(" bytes after the case ended"))
+        .and_then(|s| s.parse::<u64>().ok())
+    {
+        return format!("solution wrote {} after the case ended", size(bytes));
+    }
+    message.into()
+}
+
 /// The same verdict vocabulary for CLI labels and UI chips.
 pub fn verdict(token: &str) -> &str {
     match token {
@@ -127,10 +145,22 @@ pub fn verdict(token: &str) -> &str {
         "memory_limit" => "MLE",
         "signal" | "nonzero_exit" => "RE",
         "build_failed" => "CE",
-        "output_budget" | "output_rejected" => "OLE",
+        "output_budget" => "OLE",
+        "output_rejected" => "OUTPUT-REJECTED",
         "scored" | "SC" => "SCORE",
         "presentation_error" => "PE",
-        "infrastructure" | "internal_error" | "checker_failed" | "refused" => "ERR",
+        "diagnostic" => "DIAGNOSTIC",
+        "unchecked" => "UNCHECKED",
+        "checker_failed" => "CHECKER-FAILED",
+        "cancelled" => "CANCELLED",
+        "infrastructure" => "INFRA",
+        "internal_error" => "INTERNAL",
+        "not_run" => "NOT RUN",
+        "idle" => "IDLE",
+        "no_tests" => "NO TESTS",
+        "no_iterations" => "NO ITERATIONS",
+        "refused" => "REFUSED",
+        "" => "-",
         _ => token,
     }
 }
@@ -142,10 +172,46 @@ pub fn chip(token: &str) -> &'static str {
         "MLE" => " MLE ",
         "RE" => " RE  ",
         "CE" => " CE  ",
-        "OLE" => " OLE ",
+        "OLE" | "OUTPUT-REJECTED" => " OLE ",
         "SCORE" => " SC  ",
         "PE" => " PE  ",
-        "ERR" => " ERR ",
+        "ERR" | "INFRA" | "INTERNAL" | "CHECKER-FAILED" | "REFUSED" => " ERR ",
         _ => " ··  ",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn boundary_diagnostics_use_sizes_and_other_judge_text_is_preserved() {
+        assert_eq!(
+            judge_message("solution wrote 4 bytes after the case ended"),
+            "solution wrote 4 bytes after the case ended"
+        );
+        for text in [
+            "checker received 4 bytes",
+            "solution wrote text bytes after the case ended",
+        ] {
+            assert_eq!(judge_message(text), text);
+        }
+    }
+
+    #[test]
+    fn verdict_labels_and_chips_keep_failure_categories() {
+        for (token, label, badge) in [
+            ("exited_zero", "OK", " OK  "),
+            ("checker_failed", "CHECKER-FAILED", " ERR "),
+            ("infrastructure", "INFRA", " ERR "),
+            ("internal_error", "INTERNAL", " ERR "),
+            ("output_rejected", "OUTPUT-REJECTED", " OLE "),
+            ("not_run", "NOT RUN", " ··  "),
+            ("no_tests", "NO TESTS", " ··  "),
+            ("", "-", " ··  "),
+        ] {
+            assert_eq!(verdict(token), label);
+            assert_eq!(chip(token), badge);
+        }
     }
 }

@@ -1014,9 +1014,7 @@ mod execution {
         assert!(
             lines[10..lines.len() - 1]
                 .iter()
-                .all(|line| line.starts_with("cpf: warning:")
-                    || *line == "command exited with code 0"
-                    || *line == "[further command executions omitted; see the job report]"),
+                .all(|line| line.starts_with("cpf: warning:")),
             "{text}"
         );
         assert_eq!(
@@ -1024,7 +1022,7 @@ mod execution {
                 .iter()
                 .filter(|line| **line == "command exited with code 0")
                 .count(),
-            20
+            0
         );
         assert_eq!(lines.last(), Some(&"OK"));
         assert_eq!(

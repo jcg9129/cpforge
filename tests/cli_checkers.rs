@@ -1076,9 +1076,13 @@ fn role_limits_refuse_before_admission() {
                 let doc = document(&output);
                 assert_eq!(doc["refusal"]["class"], "config");
                 let message = doc["refusal"]["error"]["message"].as_str().unwrap();
+                // The report caps this message; a long checkout path may clip
+                // the final words. The human diagnostic retains the full cause.
+                assert!(message.contains("limits.job_commit"), "{doc}");
+                let stderr = String::from_utf8_lossy(&output.stderr);
                 assert!(
-                    message.contains("limits.job_commit unsupported on this platform"),
-                    "{doc}"
+                    stderr.contains("limits.job_commit unsupported on this platform"),
+                    "{stderr}"
                 );
                 assert!(message.contains("cpforge.toml"), "{doc}");
                 assert!(doc["job"].is_null());

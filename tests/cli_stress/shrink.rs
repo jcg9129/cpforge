@@ -626,6 +626,12 @@ fn representative_human_results_have_no_wire_or_rust_tokens() {
     let wa = check(&f.run(&["test"], 1));
     assert!(wa.contains("line 1, token 1: expected 3, got -1"), "{wa}");
     assert!(wa.contains("WA  0/1 passed"), "{wa}");
+    f.program("main.py", "pass\n");
+    let missing = check(&f.run(&["test"], 1));
+    assert!(
+        missing.contains("expected 1 token, got 0 (first missing: 3)"),
+        "{missing}"
+    );
     f.program(
         "main.py",
         "import os, signal\nos.kill(os.getpid(), signal.SIGSEGV)\n",
@@ -686,6 +692,21 @@ fn representative_human_results_have_no_wire_or_rust_tokens() {
     ] {
         assert!(failure.contains(text), "missing {text}: {failure}");
     }
+    // Helper failures must identify the role and exit cause even with no stderr.
+    f.program("main.py", "print(input())\n");
+    f.program("brute.py", "raise SystemExit(2)\n");
+    let brute = check(&f.run(&["stress", "--seed", "5", "--iterations", "1"], 5));
+    assert!(
+        brute.contains("brute force exited with code 2 at iteration 0, seed 5"),
+        "{brute}"
+    );
+    f.program("brute.py", "print(input())\n");
+    f.program("gen.py", "raise SystemExit(3)\n");
+    let generator = check(&f.run(&["stress", "--seed", "5", "--iterations", "1"], 5));
+    assert!(
+        generator.contains("generator exited with code 3 at iteration 0, seed 5"),
+        "{generator}"
+    );
     f.program(
         "problem.toml",
         "schema=1\n[problem]\nid='local:A'\n[config]\nlanguage='cpp'\n",

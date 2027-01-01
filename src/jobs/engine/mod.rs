@@ -1463,7 +1463,7 @@ impl<'probe> Engine<'probe> {
                                     &config.report_config(),
                                     None,
                                 ),
-                                &test,
+                                test,
                                 &executions
                             )
                         ));
@@ -1486,7 +1486,7 @@ impl<'probe> Engine<'probe> {
                     {
                         let wall = root.timing.wall.map_or_else(
                             || "unavailable".into(),
-                            |d| format!("{} us", d.as_micros()),
+                            |d| crate::human::duration(Some(d.as_micros() as u64)),
                         );
                         let metric = |kind| {
                             root.measurements
@@ -1495,16 +1495,16 @@ impl<'probe> Engine<'probe> {
                                 .and_then(|m| m.value)
                         };
                         let cpu = metric(crate::supervisor::MetricKind::CpuTime)
-                            .map_or_else(|| "unavailable".into(), |n| format!("{n} us"));
+                            .map_or_else(|| "CPU unavailable".into(), crate::human::cpu_time);
                         let memory = root
                             .measurements
                             .iter()
                             .filter(|m| m.unit == crate::supervisor::Unit::Bytes)
                             .filter_map(|m| m.value)
                             .max()
-                            .map_or_else(|| "unavailable".into(), |n| format!("{n} bytes"));
+                            .map_or_else(|| "unavailable".into(), crate::human::size);
                         progress.result(&format!(
-                            "shared solution: wall {wall} | CPU {cpu} | peak memory {memory}"
+                            "shared solution: wall {wall} | {cpu} | peak memory {memory}"
                         ));
                     }
                 }
@@ -2712,7 +2712,8 @@ impl<'probe> Engine<'probe> {
                         bytes,
                     },
                     message: format!(
-                        "CwdOverflow: working directory exceeded its byte limit ({bytes} bytes)"
+                        "CwdOverflow: working directory exceeded its size limit ({})",
+                        crate::human::size(bytes)
                     ),
                 });
             }

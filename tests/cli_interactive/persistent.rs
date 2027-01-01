@@ -138,6 +138,13 @@ fn rejection_boundary_output_and_solution_failures_end_the_ordered_session() {
                 report["tests"][0]["judges"][0]["message"]["head"]["utf8"],
                 "solution wrote 4 bytes after the case ended"
             );
+            fs::remove_file(f.markers().join("case-one-ended")).unwrap();
+            let output = f.run(&["test"], &[]);
+            let text = String::from_utf8_lossy(&output.stderr);
+            assert!(
+                text.contains("solution wrote 4 bytes after the case ended"),
+                "{text}"
+            );
         }
     }
 }
@@ -446,8 +453,14 @@ fn human_persistent_output_names_members_and_prints_the_shared_summary_once() {
     );
     assert!(text.contains("a  OK"), "{text}");
     assert!(text.contains("b  WA"), "{text}");
-    assert!(text.contains("c  NOT RUN  session ended"), "{text}");
+    let skipped = text
+        .lines()
+        .find(|line| line.starts_with("c  NOT RUN"))
+        .unwrap();
+    assert!(skipped.ends_with("session ended"), "{text}");
     assert_eq!(text.matches("shared solution:").count(), 1, "{text}");
+    let raw_units = regex::Regex::new(r"\b[0-9]+(?:\.[0-9]+)?\s*(?:ns|us|µs|μs|bytes)\b").unwrap();
+    assert!(!raw_units.is_match(&text), "{text}");
 }
 
 #[test]

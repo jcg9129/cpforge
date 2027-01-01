@@ -58,7 +58,7 @@ impl Capture {
         if !self.retained {
             "not retained".into()
         } else if self.more > 0 {
-            format!("... {} more bytes", self.more)
+            format!("... {} more", crate::human::size(self.more))
         } else {
             String::new()
         }
@@ -485,6 +485,6 @@ mod tests {
         let capture = Capture::read(&root, path.file_name().map(Path::new));
         std::fs::remove_file(path).unwrap();
         assert_eq!(capture.lines[0].len(), CAP as usize);
-        assert_eq!(capture.notice(), "... 17 more bytes");
+        assert_eq!(capture.notice(), "... 17 bytes more");
     }
 }

@@ -1866,7 +1866,7 @@ mod tests {
                         "{text}"
                     );
                     for expected in match tab {
-                        0 => vec!["expected", "received", "19 more bytes", "answer·123\\x1B"],
+                        0 => vec!["expected", "received", "19 bytes more", "answer·123\\x1B"],
                         1 => vec!["input\\x00\\xFF"],
                         2 => vec!["stderr\\x1B"],
                         _ => vec!["judge·message", "stderr·diagnostic"],

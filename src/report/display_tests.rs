@@ -348,7 +348,7 @@ fn every_role_build_names_role_and_cause() {
             ),
             (
                 RoleBuildCause::OutputTooLarge { bytes: 11, cap: 10 },
-                "output too large: 0.011 KiB, limit 0.01 KiB",
+                "output too large: 11 bytes, limit 10 bytes",
             ),
         ] {
             let result = RoleBuildResult::Failed {

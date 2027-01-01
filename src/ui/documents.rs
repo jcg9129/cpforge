@@ -507,9 +507,9 @@ pub fn summary_head(v: &Value) -> String {
         .unwrap_or(0)
         .saturating_sub(bytes.len() as u64);
     if more > 0 {
-        result.push_str(&format!("\n... {more} more bytes"));
+        result.push_str(&format!("\n... {} more", crate::human::size(more)));
     }
-    result
+    crate::human::judge_message(&result)
 }
 
 /// A truncated summary is displayable, but must never open an incomplete URL.
@@ -618,33 +618,7 @@ fn decimal_equal(a: &str, b: &str) -> bool {
     normalize(a) == normalize(b)
 }
 
-pub fn label(verdict: &str) -> &str {
-    match verdict {
-        "passed" | "succeeded" => "OK",
-        "wrong_answer" => "WA",
-        "presentation_error" => "PE",
-        "output_rejected" => "OUTPUT-REJECTED",
-        "diagnostic" => "DIAGNOSTIC",
-        "unchecked" => "UNCHECKED",
-        "checker_failed" => "CHECKER-FAILED",
-        "wall_deadline" | "cpu_time_limit" | "session_limit" => "TLE",
-        "output_budget" => "OLE",
-        "memory_limit" => "MLE",
-        "signal" | "nonzero_exit" => "RE",
-        "cancelled" => "CANCELLED",
-        "infrastructure" => "INFRA",
-        "internal_error" => "INTERNAL",
-        "not_run" => "NOT RUN",
-        "build_failed" => "CE",
-        "scored" => "SCORE",
-        "idle" => "IDLE",
-        "no_tests" => "NO TESTS",
-        "no_iterations" => "NO ITERATIONS",
-        "refused" => "REFUSED",
-        "" => "-",
-        other => other,
-    }
-}
+pub use crate::human::verdict as label;
 
 #[cfg(test)]
 mod tests {
@@ -684,7 +658,7 @@ mod tests {
         let summary =
             submission(include_bytes!("../../tests/fixtures/submit/submit.json")).unwrap();
         assert!(summary.contains("v-20261124T153012345Z-1a2b3c4d"));
-        assert!(summary.contains("main.cpp (0.007 KiB)"));
+        assert!(summary.contains("main.cpp (7 bytes)"));
         assert!(summary.contains("Clipboard: not_requested"));
         for bytes in [
             include_bytes!("../report/wire/fixtures/error.json").as_slice(),
@@ -836,6 +810,9 @@ mod tests {
     fn summary_bytes_and_terminal_controls_are_displayed_safely() {
         let v = serde_json::json!({"head":{"bytes_b64":"YQpi"}});
         assert_eq!(summary_head(&v), "a\nb");
+        let mut truncated = v.clone();
+        truncated["len"] = "3279".into();
+        assert_eq!(summary_head(&truncated), "a\nb\n... 3.2 KiB more");
         assert_eq!(clean("a\x1b[31m\nb"), "a\\u{1b}[31m\\nb");
         assert!(decimal_equal("100.000", "100"));
         assert!(!decimal_equal("12.5", "100"));

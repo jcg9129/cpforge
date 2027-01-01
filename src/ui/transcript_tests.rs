@@ -192,7 +192,7 @@ fn strict_pause_threshold_and_explicit_gap_markers() {
     assert!(
         data.rows
             .iter()
-            .any(|r| matches!(&r.kind, Kind::Marker(s) if s.contains("3 records / 0 KiB dropped")))
+            .any(|r| matches!(&r.kind, Kind::Marker(s) if s.contains("3 records / 0 bytes dropped")))
     );
 }
 
@@ -898,7 +898,7 @@ fn format_three_timeline_displays_a_case_boundary_without_a_solution_exit() {
     let data = Data::parse(&meta, &events, raw.clone(), false);
     assert_valid(&data);
     assert!(
-        matches!(&data.rows.last().unwrap().kind, Kind::Marker(s) if s == "boundary | 4 unconsumed bytes")
+        matches!(&data.rows.last().unwrap().kind, Kind::Marker(s) if s == "boundary | 4 bytes unconsumed")
     );
     let mut legacy = read::read_json(&meta).unwrap();
     legacy["schema"] = 2.into();

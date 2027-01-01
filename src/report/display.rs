@@ -23,8 +23,9 @@ pub const fn comparator_token(comparator: &crate::config::Comparator) -> &'stati
 
 /// Render typed labels using bounded, escaped comparator diagnostics.
 pub fn render_label(display: &DisplayLabel) -> String {
-    let mut parts =
-        vec![human::verdict(display.token.map_or("", LabelToken::wire_token)).to_owned()];
+    let mut parts = vec![display.token.map_or_else(String::new, |token| {
+        human::verdict(token.wire_token()).to_owned()
+    })];
     let submitted_failure = display.qualifiers.iter().any(|q| matches!(q, Qualifier::OutputFile { outcome, .. } if matches!(outcome.as_ref(), OutputFile::Submitted { .. }))) && matches!(display.token, Some(LabelToken::WrongAnswer | LabelToken::OutputRejected));
     if submitted_failure {
         parts[0].push(':');
@@ -358,7 +359,7 @@ impl JudgedDisplayEvidence {
                     if head.trim().is_empty() {
                         String::new()
                     } else {
-                        format!("\"{head}\"")
+                        format!("\"{}\"", human::judge_message(&head))
                     }
                 })
             }
@@ -1250,8 +1251,8 @@ mod memory_quantity_tests {
     #[test]
     fn binary_sizes_are_compact_and_do_not_overflow() {
         for (bytes, expected) in [
-            (0, "0 KiB"),
-            (525, "0.513 KiB"),
+            (0, "0 bytes"),
+            (525, "525 bytes"),
             (3277, "3.2 KiB"),
             (1_049_101, "1 MiB"),
             (536_870_912, "512 MiB"),

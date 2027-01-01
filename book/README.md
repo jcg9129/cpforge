@@ -160,21 +160,21 @@ plausible example value, including its printed unit:
 | Detail `time … /` measurement | `12 ms`; keep the limit after `/`. |
 | Detail `memory` measurement | `14.0 MiB`; keep the memory limit. |
 | Transcript `gap` | `1 ms`. |
-| Transcript `+…us` offset | `431`, `568`, `705`, … (step 137, restarting on each screen) right-aligned in the original numeric field; keep `+` and `us`. |
+| Transcript `+…` offset | `1 ms`, right-aligned in the eleven-column duration field; keep `+`. |
 | Transcript `N chunks` duration | `12 ms`; keep chunk count. |
 | Interactive session header after `S … \| I … \|` | `12 ms`; keep both exit statuses. |
 | Test-list time after verdict chip | `12 ms`, right-aligned in the tool's seven-column field. |
-| History time after passed/total | `12 ms`, including compact `us`/`ms`/`s` input forms. |
+| History time after passed/total | `12 ms`. |
 | Live heading elapsed time | `125 ms`; recompute the empty gauge's width so the label ends at the same column. |
 | Live running-row elapsed time | `125 ms`; keep the test id and limit. |
 | Live spinner | Fixed first frame: `⠋` (Unicode) or `\|` (ASCII). |
 | Eight-cell time bars after measured durations | `▰▱▱▱▱▱▱▱` (Unicode) or `#-------` (ASCII), matching the fixed short measurement. |
-| Stress `iterations from seed … in …s` | `0.125s`; keep iteration count and seed. |
-| Stress generator/brute/candidate `wall min/max/total` | `12000/12000/12000 us`; keep role and run count. |
-| Stress failure summary retained `binaries bytes` | `768`; keep saved/promoted/not-saved counts. |
+| CLI test elapsed time after verdict | `12 ms`; keep test id, verdict and diagnostic. |
+| CLI measured test memory | `3.1 MiB`; keep limits and diagnostic values. |
+| Clean stress elapsed time | `3.20 s`; keep iteration count and seed range. |
 | Doctor `build cache size` | `32768 bytes` for the C++ demo; keep cache entries and the configured byte cap. |
 
-The aligned seven-column test time and nine-column transcript offset fields
+The aligned seven-column test time and eleven-column transcript duration fields
 retain their original width. Pane borders stay in their original columns;
 shorter inline values and paths leave padding before the border, and longer
 values are clipped to the pane width. The empty Live gauge adjusts to its
