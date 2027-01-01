@@ -141,7 +141,7 @@ fn fresh_workspace_and_empty_saved_state_have_no_selection() {
     failure(
         &workspace.run("user", &["current", "--problem", "missing"]),
         8,
-        &["--problem", "not found"],
+        &["--problem", "no problem"],
     );
     let output = workspace
         .command()
@@ -182,7 +182,7 @@ fn flag_wins_without_reading_broken_cwd_problem_or_state() {
     failure(
         &workspace.run("problems/A", &["current", "--problem", "missing"]),
         8,
-        &["--problem flag", "local:missing", "not found"],
+        &["--problem flag", "local:missing", "no problem"],
     );
 }
 
@@ -206,18 +206,29 @@ fn invalid_flag_never_falls_back_to_valid_cwd_or_saved_selection() {
         failure(
             &workspace.run("problems/A", &["current", "--problem", reference]),
             8,
-            &["--problem flag", "invalid problem reference"],
+            &[
+                "--problem flag",
+                if reference == "a/b" {
+                    "no contest"
+                } else {
+                    "invalid problem reference"
+                },
+            ],
         );
         failure(
             &workspace.run("", &["switch", reference]),
             8,
-            &["invalid problem reference"],
+            &[if reference == "a/b" {
+                "no contest"
+            } else {
+                "invalid problem reference"
+            }],
         );
     }
     failure(
         &workspace.run("problems/A", &["current", "--problem", "missing"]),
         8,
-        &["--problem flag", "local:missing", "not found"],
+        &["--problem flag", "local:missing", "no problem"],
     );
 }
 
@@ -239,7 +250,10 @@ fn cwd_wins_over_broken_state_and_a_broken_cwd_never_falls_back() {
     failure(
         &workspace.run("problems/A/nested", &["current"]),
         8,
-        &["this directory problems/A", "IdentityMismatch"],
+        &[
+            "this directory problems/A",
+            "the problem identity does not match its folder",
+        ],
     );
     fs::create_dir(workspace.path("problems/invalid name")).unwrap();
     failure(
@@ -291,7 +305,7 @@ fn stale_saved_problem_is_named_and_can_be_replaced_without_resolving_it() {
     failure(
         &workspace.run("", &["current"]),
         8,
-        &["saved identity local:gone", "not found"],
+        &["saved identity local:gone", "no problem"],
     );
     selected(&workspace.run("", &["switch", "local:other"]), "other");
     assert_eq!(
@@ -354,14 +368,20 @@ fn problem_metadata_errors_are_the_same_for_references_and_cwd() {
     workspace.problem("B");
     workspace.saved("B");
     for (text, reason) in [
-        ("[problem]\nid = 'local:other'\n", "IdentityMismatch"),
-        ("[problem]\nid = 'other:A'\n", "MetadataMalformed"),
-        ("[problem]\nid = 1\n", "MetadataMalformed"),
-        ("schema = [", "MetadataMalformed"),
-        ("schema = '1'\n", "MetadataMalformed"),
-        ("schema = 0\n", "MetadataMalformed"),
-        ("schema = 2\n[problem]\nid = []\n", "MetadataTooNew"),
-        ("", "MetadataMalformed"),
+        (
+            "[problem]\nid = 'local:other'\n",
+            "the problem identity does not match its folder",
+        ),
+        ("[problem]\nid = 'other:A'\n", "problem.toml is malformed"),
+        ("[problem]\nid = 1\n", "problem.toml is malformed"),
+        ("schema = [", "problem.toml is malformed"),
+        ("schema = '1'\n", "problem.toml is malformed"),
+        ("schema = 0\n", "problem.toml is malformed"),
+        (
+            "schema = 2\n[problem]\nid = []\n",
+            "problem.toml was written by a newer cpf",
+        ),
+        ("", "problem.toml is malformed"),
     ] {
         workspace.metadata("A", text);
         failure(
@@ -377,7 +397,10 @@ fn problem_metadata_errors_are_the_same_for_references_and_cwd() {
         failure(&workspace.run("", &["switch", "A"]), 8, &[reason]);
     }
     fs::remove_file(workspace.path("problems/A/problem.toml")).unwrap();
-    for (directory, reason) in [(false, "MetadataMissing"), (true, "MetadataUnreadable")] {
+    for (directory, reason) in [
+        (false, "problem.toml is missing"),
+        (true, "could not read problem.toml"),
+    ] {
         if directory {
             fs::create_dir(workspace.path("problems/A/problem.toml")).unwrap();
         }
@@ -388,12 +411,12 @@ fn problem_metadata_errors_are_the_same_for_references_and_cwd() {
     failure(
         &workspace.run("", &["switch", "file"]),
         8,
-        &["NotADirectory"],
+        &["the path is not a directory"],
     );
     failure(
         &workspace.run("", &["current", "--problem", "file"]),
         8,
-        &["NotADirectory"],
+        &["the path is not a directory"],
     );
 }
 
@@ -404,12 +427,12 @@ fn different_spelling_names_the_existing_entry() {
     failure(
         &workspace.run("", &["switch", "camelcase"]),
         8,
-        &["DifferentSpelling", "CamelCase"],
+        &["names are case-sensitive", "CamelCase"],
     );
     failure(
         &workspace.run("", &["current", "--problem", "local:camelcase"]),
         8,
-        &["DifferentSpelling", "CamelCase"],
+        &["names are case-sensitive", "CamelCase"],
     );
     workspace.saved("camelcase");
     failure(
@@ -417,7 +440,7 @@ fn different_spelling_names_the_existing_entry() {
         8,
         &[
             "saved identity local:camelcase",
-            "DifferentSpelling",
+            "names are case-sensitive",
             "CamelCase",
         ],
     );
@@ -433,19 +456,27 @@ fn colliding_entries_cannot_be_selected_by_any_source() {
         failure(
             &workspace.run("", &["switch", name]),
             8,
-            &["SeveralEntries", "problems/A", "problems/a"],
+            &[
+                "several entries share this name",
+                "problems/A",
+                "problems/a",
+            ],
         );
         failure(
             &workspace.run("", &["current", "--problem", name]),
             8,
-            &["SeveralEntries", "problems/A", "problems/a"],
+            &[
+                "several entries share this name",
+                "problems/A",
+                "problems/a",
+            ],
         );
         failure(
             &workspace.run(format!("problems/{name}"), &["current"]),
             8,
             &[
                 "this directory",
-                "SeveralEntries",
+                "several entries share this name",
                 "problems/A",
                 "problems/a",
             ],
@@ -456,7 +487,7 @@ fn colliding_entries_cannot_be_selected_by_any_source() {
             8,
             &[
                 "saved identity",
-                "SeveralEntries",
+                "several entries share this name",
                 "problems/A",
                 "problems/a",
             ],
@@ -476,18 +507,21 @@ fn links_are_refused_by_reference_and_cwd_ancestry_is_physical() {
     failure(
         &workspace.run("", &["switch", "a"]),
         8,
-        &["LinkInPath", "problems/a"],
+        &["the path contains a symbolic link", "problems/a"],
     );
     failure(
         &workspace.run("", &["current", "--problem", "a"]),
         8,
-        &["LinkInPath"],
+        &["the path contains a symbolic link"],
     );
     workspace.saved("a");
     failure(
         &workspace.run("", &["current"]),
         8,
-        &["saved identity local:a", "LinkInPath"],
+        &[
+            "saved identity local:a",
+            "the path contains a symbolic link",
+        ],
     );
     workspace.saved("saved");
     selected(&workspace.run("problems/a/nested", &["current"]), "b");
@@ -584,7 +618,7 @@ fn current_never_creates_lock_recovers_or_changes_workspace_bytes() {
     failure(
         &workspace.run("", &["current", "--problem", "missing"]),
         8,
-        &["not found"],
+        &["no problem"],
     );
     assert_eq!(tree(&workspace.0), before);
     assert!(!workspace.path(".cpforge/lock").exists());
@@ -668,7 +702,7 @@ fn current_path_is_the_canonical_problem_directory_plus_newline() {
     let workspace = Workspace::new();
     workspace.problem("A");
     let expected = fs::canonicalize(workspace.path("problems/A")).unwrap();
-    let mut expected = path_bytes(&expected);
+    let mut expected = path_bytes(expected.strip_prefix(&workspace.0).unwrap());
     expected.push(b'\n');
     let output = workspace.run("problems/A/nested", &["current", "--path"]);
     assert_eq!(output.status.code(), Some(0), "{output:?}");
@@ -702,7 +736,13 @@ fn current_path_and_selection_from_a_canonicalized_temp_root_are_plain() {
     let output = workspace.run(&cwd, &["current", "--path"]);
     assert_eq!(output.status.code(), Some(0), "{output:?}");
     assert!(output.stderr.is_empty(), "{output:?}");
-    let mut expected = selected.dir.display().to_string().into_bytes();
+    let mut expected = selected
+        .dir
+        .strip_prefix(&selected.root)
+        .unwrap()
+        .display()
+        .to_string()
+        .into_bytes();
     expected.push(b'\n');
     assert_eq!(output.stdout, expected);
     assert!(!output.stdout.starts_with(br"\\?\"));
@@ -736,7 +776,7 @@ fn current_path_preserves_non_unicode_bytes_and_newlines() {
         .unwrap();
     assert_eq!(output.status.code(), Some(0), "{output:?}");
     assert!(output.stderr.is_empty());
-    let mut expected = path_bytes(&fs::canonicalize(root.join("problems/A")).unwrap());
+    let mut expected = path_bytes(Path::new("problems/A"));
     expected.push(b'\n');
     assert_eq!(output.stdout, expected);
 }
@@ -888,7 +928,7 @@ fn current_path_uses_canonical_structural_directory_spelling_on_windows() {
     let output = workspace.run("", &["current", "--path", "--problem", "A"]);
     assert_eq!(output.status.code(), Some(0), "{output:?}");
     assert!(output.stderr.is_empty());
-    let mut expected = path_bytes(&fs::canonicalize(workspace.path("PROBLEMS/A")).unwrap());
+    let mut expected = path_bytes(Path::new("PROBLEMS/A"));
     expected.push(b'\n');
     assert_eq!(output.stdout, expected);
     selected(&workspace.run("PROBLEMS/A", &["current"]), "A");
@@ -978,8 +1018,7 @@ fn remote_problems_and_contest_labels_use_the_shared_selection_in_every_reader()
             identity,
         );
         let path = workspace.run("", &["current", "--path", "--problem", reference]);
-        let mut expected =
-            path_bytes(&fs::canonicalize(workspace.path("problems").join(directory)).unwrap());
+        let mut expected = path_bytes(&Path::new("problems").join(directory));
         expected.push(b'\n');
         assert_eq!(path.status.code(), Some(0), "{path:?}");
         assert_eq!(path.stdout, expected);
@@ -1022,7 +1061,10 @@ fn remote_problems_and_contest_labels_use_the_shared_selection_in_every_reader()
     failure(
         &workspace.run("", &["current", "--problem", "local:cses-1068"]),
         8,
-        &["local:cses-1068", "IdentityMismatch"],
+        &[
+            "local:cses-1068",
+            "the problem identity does not match its folder",
+        ],
     );
     let all = workspace.run("", &["status", "--all", "--json"]);
     assert_eq!(all.status.code(), Some(0), "{all:?}");
@@ -1041,11 +1083,11 @@ fn every_remote_reference_failure_names_the_reference_and_cause_without_fallback
     workspace.problem("Z");
     for (reference, cause) in [
         ("atcoder-abc400/a", "no record with label"),
-        ("atcoder-abc400/B", "atcoder:abc400_b not found"),
+        ("atcoder-abc400/B", "no problem"),
         ("atcoder-abc400/Z", "no record with label"),
-        ("nope/A", "unknown contest"),
-        ("Atcoder-abc400/A", "DifferentSpelling"),
-        ("atcoder:abc400_c", "not found"),
+        ("nope/A", "no contest"),
+        ("Atcoder-abc400/A", "names are case-sensitive"),
+        ("atcoder:abc400_c", "no problem"),
         ("atcoder:ABC400_A", "invalid identity name"),
         ("other:a", "unknown identity site"),
         ("c/", "label must be"),
@@ -1063,7 +1105,16 @@ fn every_remote_reference_failure_names_the_reference_and_cause_without_fallback
             failure(
                 &workspace.run("problems/two-sum", &args),
                 8,
-                &[reference, cause],
+                &[
+                    if reference == "nope/A" {
+                        "nope"
+                    } else if reference == "Atcoder-abc400/A" {
+                        "Atcoder-abc400"
+                    } else {
+                        reference
+                    },
+                    cause,
+                ],
             );
             assert_eq!(tree(&workspace.0), before, "{args:?}");
         }
@@ -1074,7 +1125,7 @@ fn every_remote_reference_failure_names_the_reference_and_cause_without_fallback
     let document: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
     assert_eq!(document["document"], "error");
     assert_eq!(document["class"], "workspace");
-    assert!(String::from_utf8_lossy(&output.stderr).contains("nope/A"));
+    assert!(String::from_utf8_lossy(&output.stderr).contains("no contest \"nope\""));
 }
 
 #[test]
@@ -1142,7 +1193,7 @@ fn contest_classification_precedes_label_lookup_and_binding_is_never_corrected()
     failure(
         &workspace.run("", &["current", "--problem", "file/A"]),
         8,
-        &["file/A", "NotADirectory"],
+        &["file/A", "the path is not a directory"],
     );
 }
 
@@ -1154,7 +1205,10 @@ fn status_and_fsck_report_remote_binding_mismatches_and_keep_records() {
     let healthy = workspace.run("", &["fsck"]);
     assert_eq!(healthy.status.code(), Some(0), "{healthy:?}");
     assert!(healthy.stderr.is_empty(), "{healthy:?}");
-    assert!(!String::from_utf8_lossy(&healthy.stdout).contains("IdentityMismatch"));
+    assert!(
+        !String::from_utf8_lossy(&healthy.stdout)
+            .contains("the problem identity does not match its folder")
+    );
     for text in ["atcoder:abc400_b", "cses:1068"] {
         workspace.metadata("atcoder-abc400_a", &format!("[problem]\nid = '{text}'\n"));
         let before = tree(&workspace.0);
@@ -1167,14 +1221,14 @@ fn status_and_fsck_report_remote_binding_mismatches_and_keep_records() {
                 failure(
                     &workspace.run("", &args),
                     8,
-                    &[reference, "IdentityMismatch"],
+                    &[reference, "the problem identity does not match its folder"],
                 );
             }
         }
         failure(
             &workspace.run("problems/atcoder-abc400_a", &["current"]),
             8,
-            &["IdentityMismatch"],
+            &["the problem identity does not match its folder"],
         );
         for args in [vec!["fsck"], vec!["fsck", "--apply"]] {
             let output = workspace.run("", &args);
@@ -1201,7 +1255,10 @@ fn status_and_fsck_report_remote_binding_mismatches_and_keep_records() {
     failure(
         &workspace.run("", &["status", "contest:atcoder-abc400"]),
         8,
-        &["IdentityMismatch", "contest.toml"],
+        &[
+            "the problem identity does not match its folder",
+            "contest.toml",
+        ],
     );
     let output = workspace.run("", &["fsck", "--apply"]);
     assert_eq!(output.status.code(), Some(0), "{output:?}");
@@ -1242,22 +1299,26 @@ fn remote_looking_local_names_remain_local_and_creation_does_not_reuse_remote_pr
         }
         let inspection = workspace.run("", &["fsck"]);
         assert_eq!(inspection.status.code(), Some(0), "{inspection:?}");
-        assert!(!String::from_utf8_lossy(&inspection.stdout).contains("IdentityMismatch"));
+        assert!(!String::from_utf8_lossy(&inspection.stdout).contains("workspace key collision"));
         let before = tree(&workspace.0);
         failure(
             &workspace.run("", &["current", "--problem", remote]),
             8,
-            &[remote, "IdentityMismatch"],
+            &[remote, "workspace key collision"],
         );
         failure(
             &workspace.run("", &["switch", remote]),
             8,
-            &[remote, "IdentityMismatch"],
+            &[remote, "workspace key collision"],
         );
         assert_eq!(tree(&workspace.0), before);
         workspace.remote(name, remote);
         let before = tree(&workspace.0);
-        failure(&workspace.run("", &["add", name]), 8, &["IdentityMismatch"]);
+        failure(
+            &workspace.run("", &["add", name]),
+            8,
+            &["workspace key collision"],
+        );
         assert_eq!(tree(&workspace.0), before);
     }
 }
@@ -1285,7 +1346,10 @@ fn remote_and_label_readers_take_no_lock_and_create_nothing() {
         assert_eq!(status.status.code(), Some(0), "{status:?}");
         let listing = workspace.run("", &["test", "ls", "--problem", reference]);
         assert_eq!(listing.status.code(), Some(0), "{listing:?}");
-        assert!(listing.stdout.is_empty(), "{listing:?}");
+        assert!(
+            String::from_utf8_lossy(&listing.stdout).starts_with("no tests; add one with"),
+            "{listing:?}"
+        );
         assert!(listing.stderr.is_empty(), "{listing:?}");
     }
     assert_eq!(tree(&workspace.0), before);
@@ -1318,7 +1382,11 @@ fn colliding_contest_entries_refuse_label_selection() {
         vec!["switch", "c/A"],
         vec!["status", "c/A"],
     ] {
-        failure(&workspace.run("", &args), 8, &["c/A", "SeveralEntries"]);
+        failure(
+            &workspace.run("", &args),
+            8,
+            &["c/A", "more than one contest matches"],
+        );
     }
 }
 
@@ -1357,10 +1425,19 @@ fn linked_contest_entries_are_refused() {
 fn label_references_report_invalid_member_problems_and_preserve_the_workspace() {
     let workspace = Workspace::remote_fixture();
     for (text, cause) in [
-        ("[problem]\nid = 'atcoder:abc400_b'\n", "IdentityMismatch"),
-        ("[problem]\nid = 'atcoder:ABC400_A'\n", "MetadataMalformed"),
-        ("schema = 2\n[problem]\nid = []\n", "MetadataTooNew"),
-        ("not = [", "MetadataMalformed"),
+        (
+            "[problem]\nid = 'atcoder:abc400_b'\n",
+            "the problem identity does not match its folder",
+        ),
+        (
+            "[problem]\nid = 'atcoder:ABC400_A'\n",
+            "problem.toml is malformed",
+        ),
+        (
+            "schema = 2\n[problem]\nid = []\n",
+            "problem.toml was written by a newer cpf",
+        ),
+        ("not = [", "problem.toml is malformed"),
     ] {
         workspace.metadata("atcoder-abc400_a", text);
         let before = tree(&workspace.0);
@@ -1378,19 +1455,19 @@ fn label_references_report_invalid_member_problems_and_preserve_the_workspace() 
     failure(
         &workspace.run("", &["current", "--problem", "atcoder-abc400/A"]),
         8,
-        &["atcoder-abc400/A", "MetadataMissing"],
+        &["atcoder-abc400/A", "problem.toml is missing"],
     );
     fs::create_dir(workspace.path("problems/atcoder-abc400_a/problem.toml")).unwrap();
     failure(
         &workspace.run("", &["current", "--problem", "atcoder-abc400/A"]),
         8,
-        &["atcoder-abc400/A", "MetadataUnreadable"],
+        &["atcoder-abc400/A", "could not read problem.toml"],
     );
     // Directory spelling remains exact even when the filesystem ignores case.
     failure(
         &workspace.run("", &["current", "--problem", "Atcoder-abc400_a"]),
         8,
-        &["Atcoder-abc400_a", "DifferentSpelling"],
+        &["Atcoder-abc400_a", "names are case-sensitive"],
     );
 }
 
@@ -1454,7 +1531,11 @@ fn urls_use_pure_site_resolution_and_require_an_existing_problem() {
         "https://atcoder.jp/users/tourist",
         "https://acm.hdu.edu.cn/",
     ] {
-        failure(&workspace.run("", &["switch", url]), 8, &[url, "not found"]);
+        failure(
+            &workspace.run("", &["switch", url]),
+            8,
+            &[url, "no problem"],
+        );
     }
     let contest = "https://atcoder.jp/contests/abc086";
     failure(
@@ -1490,7 +1571,7 @@ fn short_names_are_whole_native_ids_with_existing_forms_first() {
         failure(
             &workspace.run("", &["switch", reference]),
             8,
-            &["not found"],
+            &["no problem"],
         );
     }
     remote(&workspace, "cses:1068", "Weird Algorithm");
@@ -1570,7 +1651,7 @@ fn selection_messages_distinguish_empty_workspace_and_unselected_problems() {
         &workspace.run("", &["status"]),
         8,
         &[
-            "no problems in this workspace yet; fetch one with cpf fetch <url> --switch or cpf listen --switch",
+            "no problems in this workspace yet; create one with cpf add <name>, or fetch one with cpf fetch <url> --switch",
         ],
     );
     workspace.problem("A");

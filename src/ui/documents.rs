@@ -575,11 +575,12 @@ pub fn submission(bytes: &[u8]) -> Result<Submission> {
         ));
     }
     let clipboard = member(s, "clipboard")?;
-    lines.push(format!("Clipboard: {}", text(member(clipboard, "kind")?)?));
-    for key in ["reason", "message"] {
-        if let Some(value) = clipboard.get(key) {
-            lines.push(text(value)?.into());
-        }
+    if let Some(line) = crate::human::clipboard(
+        text(member(clipboard, "kind")?)?,
+        clipboard["reason"].as_str(),
+        clipboard["message"].as_str(),
+    ) {
+        lines.push(line);
     }
     let summary = member(s, "submit_url")?;
     let url = submission_url(summary)?;
@@ -659,7 +660,7 @@ mod tests {
             submission(include_bytes!("../../tests/fixtures/submit/submit.json")).unwrap();
         assert!(summary.contains("v-20261124T153012345Z-1a2b3c4d"));
         assert!(summary.contains("main.cpp (7 bytes)"));
-        assert!(summary.contains("Clipboard: not_requested"));
+        assert!(!summary.contains("Clipboard:"));
         for bytes in [
             include_bytes!("../report/wire/fixtures/error.json").as_slice(),
             include_bytes!("../report/wire/fixtures/refusal.json").as_slice(),
@@ -668,9 +669,13 @@ mod tests {
         }
         let mut value =
             read::read_json(include_bytes!("../../tests/fixtures/submit/submit.json")).unwrap();
-        value["submission"]["clipboard"] = serde_json::json!({"kind":"failed", "reason":"exit", "message":"clipboard unavailable"});
+        value["submission"]["clipboard"] =
+            serde_json::json!({"kind":"failed", "reason":"exit", "message":"Exited { code: 1 }"});
         let summary = submission(&serde_json::to_vec(&value).unwrap()).unwrap();
-        assert!(summary.contains("Clipboard: failed\nexit\nclipboard unavailable"));
+        assert!(summary.contains("Clipboard: copy failed (tool exited with code 1)"));
+        for forbidden in ["not_requested", "Exited {", "Some(", "None"] {
+            assert!(!summary.contains(forbidden));
+        }
         assert!(submission(b"{}").is_err());
     }
 

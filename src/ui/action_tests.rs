@@ -792,3 +792,28 @@ fn debug_report_renders_marker_and_sanitizer_reason() {
         "{transcript}"
     );
 }
+
+#[test]
+fn submission_panel_renders_clipboard_failure_without_wire_or_debug_words() {
+    let mut value: serde_json::Value =
+        serde_json::from_slice(include_bytes!("../../tests/fixtures/submit/submit.json")).unwrap();
+    let mut state = State::new(true);
+    state.screen = Screen::Problem;
+    state.problem = Some("local:p".into());
+    value["submission"]["clipboard"] =
+        serde_json::json!({"kind":"failed", "reason":"exit", "message":"Exited { code: 1 }"});
+    state.submission =
+        Some(super::documents::submission(&serde_json::to_vec(&value).unwrap()).unwrap());
+    let mut terminal = Terminal::new(TestBackend::new(120, 45)).unwrap();
+    terminal
+        .draw(|frame| super::view::view(&mut state, frame))
+        .unwrap();
+    let text = super::test_support::buffer_text(terminal.backend().buffer());
+    assert!(
+        text.contains("Clipboard: copy failed (tool exited with code 1)"),
+        "{text}"
+    );
+    for token in ["not_requested", "Exited {", "Some(", "None"] {
+        assert!(!text.contains(token), "{text}");
+    }
+}

@@ -224,8 +224,8 @@ pub(crate) fn vocabulary(
     if values.iter().any(|value| value == status) {
         Ok(())
     } else {
-        Err(Error::Config(format!(
-            "unknown status {status:?}; vocabulary: {}",
+        Err(Error::Query(format!(
+            "unknown status {status:?}; use one of: {}",
             values.join(", ")
         )))
     }
@@ -473,7 +473,7 @@ pub(crate) fn run(
                 } else {
                     ""
                 };
-                Error::Workspace(format!("no problem `{target}`{note}"))
+                Error::Workspace(format!("no problem {target:?} (see cpf ls){note}"))
             } else {
                 error.into()
             }
@@ -530,7 +530,7 @@ pub(crate) fn run(
             let (changed, message) = edit(fields, operation, &now, contest.is_none())?;
             *result.borrow_mut() = format!(
                 "{target}: {message}{}",
-                if changed {
+                if changed || message.contains("tags not present:") {
                     ""
                 } else {
                     "; already had that state"

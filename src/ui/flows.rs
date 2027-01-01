@@ -651,26 +651,39 @@ pub fn stage(value: &Value) -> doc::Result<Output> {
             } else {
                 "not published as tested"
             },
-            report.verdict,
+            crate::human::human(&report.verdict),
             report.tests.len()
         ),
-        format!("Preparation: {}", submission["preparation"]),
-        format!("Publication: {}", submission["publication"]),
         format!(
-            "Clipboard: {}",
-            string(doc::member(submission, "clipboard")?, "kind")?
+            "Preparation: {}",
+            crate::human::human(
+                submission["preparation"]["kind"]
+                    .as_str()
+                    .unwrap_or("unknown")
+            )
+        ),
+        format!(
+            "Publication: {}",
+            crate::human::human(
+                submission["publication"]["kind"]
+                    .as_str()
+                    .unwrap_or("unknown")
+            )
         ),
     ];
-    for key in ["reason", "message"] {
-        if let Some(value) = submission["clipboard"].get(key) {
-            lines.push(doc::clean(&value.to_string()));
-        }
+    let clipboard = doc::member(submission, "clipboard")?;
+    if let Some(line) = crate::human::clipboard(
+        &string(clipboard, "kind")?,
+        clipboard["reason"].as_str(),
+        clipboard["message"].as_str(),
+    ) {
+        lines.push(line);
     }
     for test in report.tests {
         lines.push(format!(
             "{}: {}",
             doc::clean(&test.id),
-            doc::clean(&test.verdict)
+            doc::clean(&crate::human::human(&test.verdict))
         ));
     }
     if !submission["path"].is_null() {
@@ -691,7 +704,10 @@ pub fn stage(value: &Value) -> doc::Result<Output> {
     })
 }
 pub fn diagnostics(output: &Captured) -> Vec<String> {
-    let mut lines = vec![format!("Exit {:?}", output.code)];
+    let mut lines = vec![format!(
+        "Process {}",
+        crate::human::process_exit(output.code)
+    )];
     if let Some(error) = &output.error {
         lines.push(doc::clean(error));
     }
@@ -904,7 +920,7 @@ pub fn runner(state: &mut State, event: RunnerEvent) -> Vec<Effect> {
             state.active = false;
             state.flows.stage = false;
             state.stderr = stderr;
-            state.flows.terminal = vec![format!("Exit {code:?}")];
+            state.flows.terminal = vec![format!("Process {}", crate::human::process_exit(code))];
             state
                 .flows
                 .terminal
@@ -1312,7 +1328,9 @@ mod tests {
         let result = stage(&value).unwrap().lines.join("\n");
         assert!(result.contains("v-20261124T153012345Z-1a2b3c4d"));
         assert!(result.contains("Artifact test: tested | result passed | 1 tests"));
-        assert!(result.contains("Clipboard: not_requested"));
+        assert!(!result.contains("Clipboard:"));
+        assert!(result.contains("Preparation: selected"));
+        assert!(result.contains("Publication: published"));
         assert!(result.contains("Publication:"));
     }
     #[test]
@@ -1450,7 +1468,13 @@ mod tests {
                 result: stage(&report),
             },
         );
-        assert!(state.flows.lines.iter().any(|line| line == "Exit Some(0)"));
+        assert!(
+            state
+                .flows
+                .lines
+                .iter()
+                .any(|line| line == "Process exited with code 0")
+        );
         assert!(state.flows.lines.iter().any(|line| line == "diagnostic"));
         assert_eq!(state.screen, Screen::Guided);
         assert!(state.flows.archive.is_none());
@@ -1509,7 +1533,13 @@ mod tests {
         );
         assert_eq!(state.screen, Screen::Guided);
         assert!(state.flows.lines.join("\n").contains("Refused:"));
-        assert!(state.flows.lines.join("\n").contains("Exit Some(10)"));
+        assert!(
+            state
+                .flows
+                .lines
+                .join("\n")
+                .contains("Process exited with code 10")
+        );
     }
     #[test]
     fn assigned_keys_and_palette_form_respect_text_focus_and_busy_operations() {

@@ -103,9 +103,17 @@ fn second_output_is_listed_after_the_tested_primary_without_another_build() {
     assert_eq!(
         String::from_utf8(output.stderr).unwrap(),
         format!(
-            "submission {id} (stage, tested)\npath: {} ({main_bytes} bytes)\nalso: {} ({full_bytes} bytes)\n",
-            files.join("main.cpp").display(),
-            files.join("full.cpp").display(),
+            "Prepared local:p (submission tool, tested; version {id})\npath: {} ({main_bytes} bytes)\nalso: {} ({full_bytes} bytes)\n",
+            files
+                .join("main.cpp")
+                .strip_prefix(&t.f.0.0)
+                .unwrap()
+                .display(),
+            files
+                .join("full.cpp")
+                .strip_prefix(&t.f.0.0)
+                .unwrap()
+                .display(),
         )
     );
     assert_eq!(submission["tested"], true);
@@ -156,8 +164,8 @@ fn several_stage_outputs_without_a_primary_only_print_the_files_directory() {
     assert_eq!(
         String::from_utf8(output.stderr).unwrap(),
         format!(
-            "submission {id} (stage, untested)\npath: {}\n",
-            files.display()
+            "Prepared local:p (submission tool, untested; version {id})\npath: {}\n",
+            files.strip_prefix(&t.f.0.0).unwrap().display()
         )
     );
     assert!(report["submission"]["primary"].is_null());
@@ -178,8 +186,12 @@ fn other_stage_files_are_bounded_and_follow_relative_path_byte_order() {
     let id = report["submission"]["id"].as_str().unwrap();
     let files = t.f.path(".cpforge/submit/p").join(id).join("files");
     let mut expected = format!(
-        "submission {id} (stage, untested)\npath: {} (42183 bytes, 41.2 KiB)\n",
-        files.join("main.cpp").display()
+        "Prepared local:p (submission tool, untested; version {id})\npath: {} (42183 bytes, 41.2 KiB)\n",
+        files
+            .join("main.cpp")
+            .strip_prefix(&t.f.0.0)
+            .unwrap()
+            .display()
     );
     assert_eq!(fs::read(files.join("main.cpp")).unwrap().len(), 42183);
     for index in 0..16 {
@@ -188,6 +200,8 @@ fn other_stage_files_are_bounded_and_follow_relative_path_byte_order() {
             files
                 .join("extra")
                 .join(format!("f{index:02}.cpp"))
+                .strip_prefix(&t.f.0.0)
+                .unwrap()
                 .display()
         ));
         assert_eq!(
@@ -200,7 +214,7 @@ fn other_stage_files_are_bounded_and_follow_relative_path_byte_order() {
     }
     expected.push_str(&format!(
         "also: … and 4 more files in {}\n",
-        files.display()
+        files.strip_prefix(&t.f.0.0).unwrap().display()
     ));
     assert_eq!(String::from_utf8(output.stderr).unwrap(), expected);
     assert_eq!(report["submission"]["files_count"], 21);

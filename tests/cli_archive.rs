@@ -631,7 +631,7 @@ fn binding_changes_and_future_forms_refuse_before_io() {
     let mut apply = f.command(&["archive", "p", "--apply", "--plan", "old"]);
     apply.arg("--to").arg(&f.archive.0);
     let out = f.unchanged(apply, 8);
-    assert!(String::from_utf8_lossy(&out.stderr).contains("plan_changed"));
+    assert!(String::from_utf8_lossy(&out.stderr).contains("the archive plan changed"));
     f.unchanged(f.command(&["archive", "--resume"]), 0);
     let mut contest = f.command(&["archive", "contest:c", "--json"]);
     contest.arg("--to").arg(&f.archive.0);
@@ -653,7 +653,7 @@ fn roots_configuration_and_layout_refusals() {
         let message = String::from_utf8_lossy(&out.stderr);
         assert!(
             message.contains(if args.len() == 2 {
-                "no archive root"
+                "no archive folder is set"
             } else {
                 "absolute or start with ~/"
             }),
@@ -729,7 +729,10 @@ fn journals_and_bad_metadata_refuse_read_only() {
     for (record, reason) in [
         ("schema=99\n", "too_new"),
         ("bad [", "malformed"),
-        ("schema=1\n[problem]\nid='local:q'\n", "IdentityMismatch"),
+        (
+            "schema=1\n[problem]\nid='local:q'\n",
+            "the problem identity does not match its folder",
+        ),
     ] {
         f.write("problems/p/problem.toml", record);
         f.refuse(reason);

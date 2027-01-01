@@ -151,7 +151,7 @@ fn unconfigured_add_has_exact_metadata_and_is_idempotent() {
     workspace.user_config("schema = 99\n");
     let second = workspace.add(&["two-sum"]);
     success(&second);
-    assert!(String::from_utf8_lossy(&second.stdout).contains("already exists"));
+    assert!(String::from_utf8_lossy(&second.stdout).contains("kept existing"));
     assert_eq!(fs::read(path).unwrap(), bytes);
     assert_eq!(
         fs::read(workspace.path("problems/two-sum/notes.md")).unwrap(),
@@ -370,7 +370,7 @@ fn existing_problem_entries_are_classified_and_never_overwritten() {
     for (bytes, message) in [
         (
             Some(b"[problem]\nid = 'local:other'\n".as_slice()),
-            "IdentityMismatch",
+            "the problem identity does not match its folder",
         ),
         (Some(b"schema = [".as_slice()), "malformed"),
         (Some(b"schema = 99\n".as_slice()), "too_new"),
@@ -399,7 +399,7 @@ fn existing_problem_entries_are_classified_and_never_overwritten() {
     let workspace = Workspace::new();
     fs::create_dir_all(workspace.path("problems")).unwrap();
     fs::write(workspace.path("problems/one"), b"file").unwrap();
-    failure(&workspace.add(&["one"]), 8, "NotADirectory");
+    failure(&workspace.add(&["one"]), 8, "the path is not a directory");
 }
 
 #[test]
@@ -554,7 +554,11 @@ fn linked_problem_and_contest_directories_are_refused() {
     fs::create_dir_all(workspace.path("protected")).unwrap();
     fs::write(workspace.path("protected/keep"), b"protected").unwrap();
     symlink(workspace.path("protected"), workspace.path("problems/one")).unwrap();
-    failure(&workspace.add(&["one"]), 8, "LinkInPath");
+    failure(
+        &workspace.add(&["one"]),
+        8,
+        "the path contains a symbolic link",
+    );
     fs::create_dir_all(workspace.path("contests")).unwrap();
     symlink(
         workspace.path("protected"),
@@ -1002,7 +1006,7 @@ fn both_layouts_publish_problems_and_contests_and_keep_identity_keys() {
         assert_eq!(doc["problem"]["id"].as_str(), Some("local:p"));
         assert!(contest.join("contest.toml").is_file());
         let before = fs::read(problem.join("problem.toml")).unwrap();
-        failure(&workspace.add(&["P"]), 8, "DifferentSpelling");
+        failure(&workspace.add(&["P"]), 8, "names are case-sensitive");
         success(&workspace.add(&["p", "--contest", "round", "--label", "A"]));
         assert_eq!(fs::read(problem.join("problem.toml")).unwrap(), before);
         let current = workspace
@@ -1013,7 +1017,10 @@ fn both_layouts_publish_problems_and_contests_and_keep_identity_keys() {
         success(&current);
         assert_eq!(
             String::from_utf8_lossy(&current.stdout).trim(),
-            problem.to_string_lossy()
+            problem
+                .strip_prefix(&workspace.0)
+                .unwrap()
+                .to_string_lossy()
         );
         let patterns = workspace.command().arg("gitignore").output().unwrap();
         success(&patterns);

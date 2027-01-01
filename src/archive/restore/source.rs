@@ -65,7 +65,7 @@ pub(in crate::archive) fn roots(
             loaded
                 .diagnostics()
                 .iter()
-                .map(ToString::to_string)
+                .map(crate::human::diagnostic_message)
                 .collect::<Vec<_>>()
                 .join("\n"),
         ));
@@ -255,7 +255,12 @@ impl Source {
                 .file_name()
                 .and_then(|s| s.to_str())
                 .filter(|s| manifest::snapshot_id(s))
-                .ok_or_else(|| Error::Workspace("invalid snapshot directory name".into()))?
+                .ok_or_else(|| {
+                    Error::Workspace(format!(
+                        "{} is not a snapshot folder; pass the p-... folder inside the archive",
+                        crate::human::path(&path)
+                    ))
+                })?
                 .to_owned();
             // Establish the direct-path boundary once, without accepting a linked leaf.
             let metadata = fs::symlink_metadata(&path).map_err(|e| io(&path, e))?;

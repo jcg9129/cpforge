@@ -193,7 +193,7 @@ fn every_other_adapter_refuses_without_reading_or_writing() {
         );
         let message = String::from_utf8_lossy(&output.stderr);
         assert!(
-            message.contains("unsupported") && message.contains("from_html"),
+            message.contains("unsupported") && message.contains("from html"),
             "{site}: {message}"
         );
         assert_eq!(tree(&f.0.0), before);
@@ -369,7 +369,7 @@ fn stdin_bom_caps_and_configured_offline() {
     f.write("large.html", vec![b' '; 8 * 1024 * 1024 + 1]);
     let before = tree(&f.0.0);
     let output = f.run(&["fetch", URL, "--from-html", "large.html"], 12);
-    assert!(String::from_utf8_lossy(&output.stderr).contains("too_large_decoded"));
+    assert!(String::from_utf8_lossy(&output.stderr).contains("too large decoded"));
     assert_eq!(tree(&f.0.0), before);
 }
 

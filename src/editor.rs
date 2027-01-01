@@ -45,7 +45,14 @@ pub(crate) fn run(
         .map_err(|error| {
             io::Error::new(
                 error.kind(),
-                format!("editor {}: {error}", argv[0].to_string_lossy()),
+                if error.kind() == io::ErrorKind::NotFound {
+                    format!(
+                        "no editor found: {:?} is not installed; set $VISUAL or $EDITOR",
+                        argv[0]
+                    )
+                } else {
+                    format!("editor {}: {error}", argv[0].to_string_lossy())
+                },
             )
         })
 }

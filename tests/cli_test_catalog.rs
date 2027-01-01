@@ -313,10 +313,7 @@ fn enable_disable_find_ids_after_reordering_and_removed_id_changes_nothing() {
     );
     workspace.catalog(&entry("two", "two.in", None, true));
     let before = workspace.catalog_bytes();
-    failure(
-        workspace.test(&["disable", "one"]),
-        &["unknown registered test id", "one"],
-    );
+    failure(workspace.test(&["disable", "one"]), &["no test", "one"]);
     assert_eq!(workspace.catalog_bytes(), before);
 }
 
@@ -487,13 +484,13 @@ fn unregistered_candidates_are_never_enabled() {
     workspace.file("new.in", b"data");
     failure(
         workspace.test(&["enable", "new"]),
-        &["registered", "register"],
+        &["no test", "cpf test add"],
     );
     assert!(!workspace.path("problems/A/tests.toml").exists());
     failure(workspace.run("", &["test", "ls"]), &["no problem selected"]);
     failure(
         workspace.test(&["ls", "--problem", "missing"]),
-        &["not found"],
+        &["no problem"],
     );
     assert_eq!(
         workspace
@@ -516,7 +513,7 @@ fn missing_tests_directory_is_empty_but_a_file_in_its_place_is_an_error() {
     let path = workspace.path("problems/A/tests");
     fs::remove_dir(&path).unwrap();
     let output = success(workspace.test(&["ls"]));
-    assert!(output.stdout.is_empty());
+    assert!(String::from_utf8_lossy(&output.stdout).starts_with("no tests; add one with"));
     fs::write(&path, b"not a directory").unwrap();
     failure(workspace.test(&["ls"]), &["tests"]);
 }

@@ -286,7 +286,10 @@ fn archived_dates_match_summary_and_restored_problem_and_empty_roots_are_explain
     let f = Fixture::new();
     roots(&f, &[]);
     let out = f.unchanged(f.command(&["ls", "--archived"]), 0);
-    assert!(String::from_utf8_lossy(&out.stdout).contains("no roots are configured"));
+    assert!(
+        String::from_utf8_lossy(&out.stdout)
+            .contains("no archive folders are configured; pass --root <dir>")
+    );
     let path = export(&f, &f.archive.0, "local/{problem_id}");
     let value = summary(&path);
     let day = &value["archived_at"].as_str().unwrap()[..10];

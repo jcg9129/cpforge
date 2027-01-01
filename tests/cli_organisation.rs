@@ -424,13 +424,13 @@ fn mark_dates_and_vocabulary_obey_their_independent_rules() {
     w.run(&["mark", "p", "new"], 0);
     w.run(&["mark", "p", "solved"], 0);
     assert_eq!(w.fields()["problem"]["solved_at"].as_str(), Some(NOW));
-    let output = w.unchanged(&["mark", "p", "wa"], 7);
+    let output = w.unchanged(&["mark", "p", "wa"], 2);
     assert!(String::from_utf8_lossy(&output.stderr).contains("new, in-progress, solved, skipped"));
     w.write("cpforge.toml", "schema = 1\n[status]\nvalues = ['wa']\n");
     w.run(&["mark", "p", "wa"], 0);
     w.write("user.toml", "schema = 1\n[status]\nvalues = ['wa']\n");
     w.write("cpforge.toml", "schema = 1\n[status]\nvalues = ['x']\n");
-    w.unchanged(&["mark", "p", "wa"], 7);
+    w.unchanged(&["mark", "p", "wa"], 2);
     w.write("cpforge.toml", "schema = 1\n[status]\nvalues = [1]\n");
     w.unchanged(&["mark", "p", "new"], 7);
     w.write(
@@ -902,18 +902,20 @@ fn notes_never_clobber_and_path_mode_is_a_lock_free_reader() {
     let w = Workspace::new();
     fs::remove_file(w.path(".cpforge/lock")).unwrap();
     let path = w.path("problems/p/notes.md");
-    let mut line = cpforge::report::wire::native_bytes(path.as_os_str());
+    let mut line =
+        cpforge::report::wire::native_bytes(path.strip_prefix(&w.0.0).unwrap().as_os_str());
     line.push(b'\n');
     let output = w.unchanged(&["notes", "--path", "p"], 0);
     assert_eq!(output.stdout, line);
-    assert_eq!(output.stderr, b"absent\n");
+    assert!(output.stderr.is_empty());
     assert!(!w.path(".cpforge/lock").exists());
     let output = w.run(&["notes", "p"], 0);
-    assert_eq!(output.stdout, line);
-    assert_eq!(output.stderr, b"created\n");
+    assert_eq!(output.stdout, [b"created ".as_slice(), &line].concat());
+    assert!(output.stderr.is_empty());
     assert_eq!(fs::read(&path).unwrap(), b"");
     let output = w.unchanged(&["notes", "p"], 0);
-    assert_eq!(output.stderr, b"exists\n");
+    assert!(output.stderr.is_empty());
+    assert_eq!(output.stdout, [b"exists ".as_slice(), &line].concat());
     fs::write(&path, b"user notes").unwrap();
     w.unchanged(&["notes", "p"], 0);
     w.unchanged(&["notes", "--path", "p"], 0);
@@ -925,7 +927,7 @@ fn notes_never_clobber_and_path_mode_is_a_lock_free_reader() {
     let output = w.run(&["notes", "p"], 8);
     assert!(output.stdout.is_empty());
     let output = w.unchanged(&["notes", "--path", "p"], 0);
-    assert_eq!(output.stderr, b"not a regular file\n");
+    assert!(output.stderr.is_empty());
     fs::remove_dir(&path).unwrap();
     for (exists, args, state) in [
         (false, vec!["notes", "--path", "p", "--json"], "absent"),
@@ -948,7 +950,10 @@ fn notes_never_clobber_and_path_mode_is_a_lock_free_reader() {
     let mut child = paused(&w, &["notes", "p"], "notes.before_publish");
     fs::write(&path, b"x").unwrap();
     release(&mut child);
-    assert_eq!(finished(child, 0).stderr, b"exists\n");
+    assert_eq!(
+        finished(child, 0).stdout,
+        [b"exists ".as_slice(), &line].concat()
+    );
     assert_eq!(fs::read(&path).unwrap(), b"x");
     assert_no_temps(&w.path("problems/p"));
     fs::remove_file(&path).unwrap();
@@ -964,8 +969,15 @@ fn notes_never_clobber_and_path_mode_is_a_lock_free_reader() {
         .stderr(Stdio::piped())
         .spawn()
         .unwrap();
-    assert_eq!(finished(first, 0).stdout, line);
-    assert_eq!(finished(second, 0).stdout, line);
+    let mut confirmations = [finished(first, 0).stdout, finished(second, 0).stdout];
+    confirmations.sort();
+    assert_eq!(
+        confirmations,
+        [
+            [b"created ".as_slice(), &line].concat(),
+            [b"exists ".as_slice(), &line].concat()
+        ]
+    );
     for (point, published) in [("notes.before_publish", false), ("notes.published", true)] {
         fs::remove_file(&path).unwrap();
         crash(&w, &["notes", "p"], point);
@@ -1540,7 +1552,7 @@ fn shared_filters_keep_candidate_order_and_validated_values() {
         args.extend(["--contest", "nope"]);
         workspace.unchanged(&args, 8);
     }
-    workspace.unchanged(&["ls", "--status", "removed-custom-value"], 7);
+    workspace.unchanged(&["ls", "--status", "removed-custom-value"], 2);
     workspace.unchanged(&["status", "--status", "removed-custom-value"], 0);
     workspace.unchanged(&["ls", "--status", "5"], 2);
     workspace.unchanged(&["status", "--status", "5"], 2);
@@ -3041,7 +3053,7 @@ fn status_values_empty_replacement_and_count_boundary() {
         document(&w.run(&["config", "show", "--json"], 0))["config"]["status"]["values"],
         serde_json::json!([])
     );
-    w.unchanged(&["mark", "p", "wa"], 7);
+    w.unchanged(&["mark", "p", "wa"], 2);
     for status in ["new", "in-progress", "solved", "skipped"] {
         w.run(&["mark", "p", status], 0);
         assert_eq!(w.fields()["problem"]["status"].as_str(), Some(status));

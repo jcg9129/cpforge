@@ -152,7 +152,7 @@ pub(super) fn validate(
         if selection.operation == Operation::Stress && selection.problem {
             v.error(
                 stages::origin("stress.generator", "<selection>"),
-                "stress.generator is required",
+                "stress needs a generator: add [stress] generator = {...} to the selected problem.toml (see the stress guide)",
                 None,
             );
         }

@@ -502,7 +502,7 @@ pub(super) fn view_in(state: &mut State, frame: &mut Frame<'_>, area: Rect) {
         }
         doc::clean(&note)
     };
-    if state.live.reader.newer && !note.contains("Update cpf") {
+    if state.live.reader.newer && !note.contains("newer") {
         note.push_str(" | update cpf to view this run");
     }
     if state.live.reader.gaps > 0 {

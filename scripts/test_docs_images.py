@@ -226,6 +226,7 @@ class SubstitutionTests(unittest.TestCase):
             with self.subTest(stamp=stamp):
                 self.assertEqual(normalised(stamp), '2026-12-22T12:00:00Z')
         self.assertEqual(normalised('12-22 23:12:45'), '12-22 12:00:00')
+        self.assertEqual(normalised('2027-01-01 03:12 UTC'), '2026-12-22 12:00 UTC')
 
     def test_tab_aligned_timestamps_across_terminal_wraps(self):
         for columns in (100, 110):
@@ -240,6 +241,15 @@ class SubstitutionTests(unittest.TestCase):
             self.assertEqual(text[2].index('2026'), 56)
             self.assertIn('2026-12-22T12:00:00Z', ''.join(line.ljust(columns) for line in text))
             self.assertNotIn('23:12:45', ''.join(text))
+
+    def test_compact_dates_stay_stable_when_the_listing_wraps(self):
+        screens = []
+        for stamp in ('2027-01-01 03:12 UTC', '2027-02-02 18:45 UTC'):
+            raw = f'local:sum\tnew\t-\t-\t{stamp}\t{stamp}\t-\t-\t-\r\n'
+            screens.append(images.render(screen(raw.encode(), columns=45, lines=5), 'cpf ls', trim=True))
+        self.assertEqual(screens[0], screens[1])
+        text = ''.join(images.screen_text(screens[0]))
+        self.assertNotIn('2027-', text)
 
     def test_only_the_known_temp_prefix_is_replaced(self):
         self.assertEqual(normalised('/tmp/cpf-docs-a1b2c3d4/home/notes /other/file', replacements=[('/tmp/cpf-docs-a1b2c3d4', '/tmp/cpf-demo')]), '/tmp/cpf-demo/home/notes /other/file')

@@ -191,7 +191,7 @@ fn missing_helper_and_absent_display_are_warnings() {
         serde_json::json!([{
             "kind":"clipboard",
             "outcome":clipboard,
-            "message":"clipboard unavailable: tool_missing"
+            "message":"not copied to the clipboard: tool missing. Open the file above and copy it manually."
         }])
     );
     #[cfg(target_os = "linux")]
@@ -646,7 +646,7 @@ fn stage_no_copy_and_helper_failure_leave_successful_publication() {
     assert_eq!(doc["submission"]["clipboard"]["reason"], "exit");
     assert_eq!(doc["submission"]["clipboard"]["kind"], "failed");
     assert!(f.version(id(&doc)).exists());
-    assert!(String::from_utf8_lossy(&out.stderr).contains("clipboard failed: exit"));
+    assert!(String::from_utf8_lossy(&out.stderr).contains("not copied to the clipboard:"));
 }
 
 #[cfg(unix)]

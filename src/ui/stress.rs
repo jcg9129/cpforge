@@ -270,7 +270,9 @@ impl Live {
         let event = self.reader.line(bytes)?;
         match event {
             Event::JobStarted(job) => self.job = job,
-            Event::NewerReport => self.verdict = "Update cpf to view this report".into(),
+            Event::NewerReport => {
+                self.verdict = "This report uses a newer format; update cpf to view it".into()
+            }
             Event::Header { newer: true } => {
                 self.verdict = "Newer stream; waiting for final report".into()
             }

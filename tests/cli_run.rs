@@ -586,6 +586,11 @@ mod execution {
         assert!(stderr(&output).contains("CE"));
         assert!(stderr(&output).contains("error:"), "{output:?}");
         assert!(
+            stderr(&output).contains("problems/A/main.cpp:"),
+            "{output:?}"
+        );
+        assert!(!stderr(&output).contains("inputs/src/"), "{output:?}");
+        assert!(
             stderr(&output).contains("compiler exited with code 1; the program was not run"),
             "{output:?}"
         );

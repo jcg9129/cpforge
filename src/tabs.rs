@@ -201,6 +201,7 @@ pub(crate) fn run(args: TabsArgs, config: Option<PathBuf>) -> Result<ExitCode, E
         }
         TabsCommand::Clear => {
             publish(&guard, &record)?;
+            write_output("tabs cleared\n")?;
             return Ok(ExitCode::Success);
         }
     }

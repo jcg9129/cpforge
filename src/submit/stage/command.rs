@@ -485,7 +485,8 @@ pub(crate) fn run(
         .expect("submission evidence");
     if let Some(id) = &submission.id {
         crate::stderrln!(
-            "submission {id} (stage, {})",
+            "Prepared {} (submission tool, {}; version {id})",
+            selected.identity,
             if submission.tested {
                 "tested"
             } else {
@@ -508,7 +509,7 @@ pub(crate) fn run(
                 crate::submit::primary_file_line(path, primary, &submission.files)
             );
         } else {
-            crate::stderrln!("rejected file: {}", path.display());
+            crate::stderrln!("rejected file: {}", crate::human::path(path));
         }
         if published {
             for line in crate::submit::other_file_lines(
@@ -524,11 +525,15 @@ pub(crate) fn run(
         crate::stderrln!("submit: {url}");
     }
     if submission.id.is_none() {
-        for line in failure_lines(&report, submit) {
+        for line in crate::job_command::source_diagnostics(&report, failure_lines(&report, submit))
+        {
             crate::stderrln!("{line}");
         }
     }
     for line in crate::job_command::final_warnings(&report) {
+        if line.contains("submission tool has no version probe") {
+            continue;
+        }
         crate::stderrln!("{line}");
     }
     if let Err(error) = &delivered {

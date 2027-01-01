@@ -55,6 +55,8 @@ pub enum FreezeError {
     /// The same catalog entry was selected more than once.
     DuplicateId(TestId),
     Unhealthy {
+        id: TestId,
+        role: &'static str,
         path: PathBuf,
         health: Health,
     },
@@ -66,7 +68,17 @@ impl fmt::Display for FreezeError {
             Self::Catalog(message) => write!(f, "cannot freeze tests: {message}"),
             Self::UnknownId(id) => write!(f, "test {id} is unknown or unregistered"),
             Self::DuplicateId(id) => write!(f, "test {id} is selected more than once"),
-            Self::Unhealthy { path, health } => write!(f, "{}: {health}", path.display()),
+            Self::Unhealthy {
+                id,
+                role,
+                path,
+                health,
+            } => write!(
+                f,
+                "test {id}: {} file {} is {health}; restore it or run cpf test disable {id}",
+                role,
+                crate::human::path(path)
+            ),
             Self::Inputs(error) => write!(f, "{error}"),
         }
     }
@@ -141,8 +153,12 @@ impl TestStore {
         for (occurrence, (entry, duplicate)) in selected.into_iter().enumerate() {
             let copy = |source: &str, extension: &str| -> Result<FrozenFile, FreezeError> {
                 let path = self.directory.join(source);
-                let mut file = open_regular(&path)
-                    .map_err(|health| FreezeError::Unhealthy { path, health })?;
+                let mut file = open_regular(&path).map_err(|health| FreezeError::Unhealthy {
+                    id: entry.id.clone(),
+                    role: if extension == "in" { "input" } else { "answer" },
+                    path,
+                    health,
+                })?;
                 let name = format!("{}.{extension}", entry.id);
                 let relative = if duplicate {
                     Path::new("repeats").join(occurrence.to_string()).join(name)

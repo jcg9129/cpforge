@@ -144,7 +144,7 @@ fn probe_with_budget(
             remaining,
             &supervisor::CancelToken::new(),
         ));
-        let outcome = result.map_err(|e| format!("{name}: {e:?}"))?;
+        let outcome = result.map_err(|_| format!("{name}: could not start the tool"))?;
         stage_result(name, &outcome, budget)?;
     }
     Ok(())
@@ -164,9 +164,9 @@ fn stage_result(
     let reason = match outcome.stop_trigger {
         Some(StopTrigger::WallDeadline) => Some(deadline_reason(budget)),
         Some(StopTrigger::OutputBudget(_)) => Some("64 KiB probe output cap reached".into()),
-        Some(trigger) => Some(format!("probe stopped: {trigger:?}")),
+        Some(_) => Some("tool check was stopped".into()),
         None if outcome.status != (Termination::Exited { code: 0 }) => {
-            Some(format!("{:?}", outcome.status))
+            Some(crate::human::termination(&outcome.status))
         }
         None => None,
     };
@@ -179,12 +179,7 @@ fn stage_result(
             )
             || capture.is_none_or(|capture| !capture.complete())
         {
-            Some(format!(
-                "probe supervision failed: cleanup {:?}, errors {:?}, capture losses {:?}",
-                outcome.termination.cleanup,
-                outcome.errors,
-                capture.map(|capture| &capture.losses),
-            ))
+            Some("tool check supervision or output capture was incomplete".into())
         } else {
             None
         }
@@ -288,7 +283,7 @@ mod tests {
         ] {
             let error = workspace.probe(&build, &run, budget).unwrap_err();
             assert!(error.starts_with(stage), "{error}");
-            assert!(error.contains("code: 7"), "{error}");
+            assert!(error.contains("exited with code 7"), "{error}");
             assert!(error.ends_with(&format!("{}{}", "A".repeat(2048), "B".repeat(2048))));
         }
         let error = workspace

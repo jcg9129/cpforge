@@ -320,10 +320,19 @@ pub(crate) fn run(session: Session) -> Result<ExitCode, Error> {
                         continue;
                     }
                     finished = Some(fetch_status);
-                    picker.note = format!(
-                        "Finished (fetch exit {}) · press any key to exit",
-                        fetch_status as u8
-                    );
+                    picker.note = if code == ExitCode::Success {
+                        "Fetch finished · press any key to exit".into()
+                    } else if fetch_status == ExitCode::Success {
+                        format!(
+                            "Fetched; switch failed (exit {}) · press any key to exit",
+                            code as u8
+                        )
+                    } else {
+                        format!(
+                            "Fetch failed (exit {}) · press any key to exit",
+                            fetch_status as u8
+                        )
+                    };
                 }
             }
         }

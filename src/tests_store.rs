@@ -1188,13 +1188,23 @@ impl TestStore {
             Identifier::new(id).map_err(|error| error.to_string())?;
             let path = self.checked_catalog(guard)?;
             if matches!(read_catalog(&path), Record::Missing) {
-                return Err(unknown_id(id));
+                return Err(format!(
+                    "no test {id:?}; there are no tests; add one with cpf test add --input <file>"
+                ));
             }
             let published = storage::edit_toml_replay(
                 guard,
                 &path,
                 |document| check_catalog(document, &path),
                 |document| {
+                    let ids = document
+                        .get("test")
+                        .and_then(Item::as_array_of_tables)
+                        .into_iter()
+                        .flatten()
+                        .filter_map(|r| r.get("id").and_then(Item::as_str))
+                        .collect::<Vec<_>>()
+                        .join(", ");
                     let record = document
                         .get_mut("test")
                         .and_then(Item::as_array_of_tables_mut)
@@ -1203,7 +1213,7 @@ impl TestStore {
                                 .iter_mut()
                                 .find(|record| record.get("id").and_then(Item::as_str) == Some(id))
                         })
-                        .ok_or_else(|| unknown_id(id))?;
+                        .ok_or_else(|| format!("no test {id:?}; tests: {ids}"))?;
                     if record.get("enabled").and_then(Item::as_bool) != Some(enabled) {
                         // Replace the value only, preserving its key and comment decor.
                         let item = record.get_mut("enabled").expect("validated enabled");
@@ -1230,8 +1240,7 @@ impl TestStore {
             .and_then(Path::to_str)
             .ok_or_else(|| {
                 format!(
-                    "{} must resolve lexically to tests/<name> of the selected problem \
-                     (paths are relative to the current directory)",
+                    "{}: the path must be tests/<name> inside the problem folder (relative to the current directory)",
                     path.display()
                 )
             })?;
@@ -1295,12 +1304,6 @@ fn exact_entry(directory: &Path, name: &str) -> Result<bool, String> {
         }
     }
     Ok(false)
-}
-
-fn unknown_id(id: &str) -> String {
-    format!(
-        "unknown registered test id {id:?}; an unregistered candidate must be registered first with cpf test register"
-    )
 }
 
 fn check_catalog(document: &DocumentMut, path: &Path) -> Result<(), String> {

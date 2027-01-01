@@ -47,7 +47,14 @@ pub(crate) fn current_path(
         Ok(path)
     };
     read().map_err(|reason| {
-        crate::error::Error::Workspace(format!("no submission yet; run cpf submit-prep ({reason})"))
+        crate::error::Error::Workspace(format!(
+            "no submission yet; run cpf submit-prep{}",
+            if reason == "missing" {
+                String::new()
+            } else {
+                format!("; {reason}")
+            }
+        ))
     })
 }
 
@@ -362,7 +369,7 @@ pub(crate) fn inspect(
                         }
                     }
                 } else {
-                    note(&mut output, &path, "would remove");
+                    let _ = writeln!(output, "would remove {}", crate::human::path(&path));
                 }
             } else {
                 match manifest {
@@ -422,5 +429,5 @@ fn entries(guard: &WorkspaceGuard<'_>, path: &Path, output: &mut String) -> Vec<
     }
 }
 fn note(output: &mut String, path: &Path, message: &str) {
-    let _ = writeln!(output, "{}: {message}", path.display());
+    let _ = writeln!(output, "{}: {message}", crate::human::path(path));
 }

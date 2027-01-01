@@ -145,7 +145,7 @@ fn execute(
         .join(format!("{}-{kind}.json", args.site));
     let mut index = Index::load(&path, &args.site, kind).map_err(index_error)?;
     if offline && index.entries.is_empty() {
-        return Err(Error::Site("offline_miss".into()));
+        return Err(Error::Site(crate::human::human("offline_miss")));
     }
     let now = jiff::Timestamp::now();
     let refresh = index.needs_refresh(now, hours, args.refresh, offline);

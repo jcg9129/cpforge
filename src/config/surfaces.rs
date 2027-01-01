@@ -422,7 +422,7 @@ impl Validator<'_> {
         if matches!(surface, Surface::Version)
             && (n.get("argv").is_none() || n.get("expect").is_none())
         {
-            self.error(n, "version requires argv and expect");
+            self.error(n, "needs both `argv` and `expect`");
         }
         if matches!(surface, Surface::Archive | Surface::ArchiveProfile) {
             let overlap =

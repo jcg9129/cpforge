@@ -142,6 +142,15 @@ fn command(cwd: Option<PathBuf>, contests_only: bool) -> clap::Command {
                 arg.add(ArgValueCompleter::new(move |prefix: &OsStr| {
                     candidates(cwd.as_deref(), contests_only, kind, prefix)
                 }))
+            } else if path == "config show" && arg.get_id().as_str() == "key" {
+                arg.add(ArgValueCompleter::new(|prefix: &OsStr| {
+                    let prefix = prefix.to_string_lossy();
+                    ["ui.keys", "ui.theme"]
+                        .into_iter()
+                        .filter(|key| key.starts_with(prefix.as_ref()))
+                        .map(CompletionCandidate::new)
+                        .collect::<Vec<_>>()
+                }))
             } else {
                 arg
             }

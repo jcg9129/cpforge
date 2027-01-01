@@ -13,7 +13,7 @@ cpf ls --tag practice
 `.` selects the current problem. Tags are labels you choose; `mark` uses the
 configured workflow vocabulary: `new`, `in-progress`, `solved` and `skipped`
 by default. Use `cpf untag . practice` to remove a tag. `cpf search sum`
-searches metadata and notes. `cpf notes --path` locates notes; `cpf notes` creates them
+searches metadata and notes. `cpf notes --path` prints a path relative to the workspace root; `cpf notes` creates them
 when absent. Filters also cover site, contest, status and dates.
 
 Use `-q` to combine fuzzy words and field expressions:
@@ -39,7 +39,7 @@ for search and filter rules.
 
 To export a snapshot, first review
 `cpf archive sum --cleanup keep --to ./archives`. Add `--apply` only after
-checking the plan. `keep` leaves the working problem in place. Other cleanup
+checking the plan. The human plan lists what it keeps and drops, the cleanup action and a command with `--plan` to apply that exact plan. `keep` leaves the working problem in place. Other cleanup
 modes can remove or trash files; review their plans first. List snapshots
 with `cpf ls --archived --root ./archives`. Use the snapshot id or directory
 from that output with `cpf restore SNAPSHOT --into restored-sum`. Restoration
@@ -52,7 +52,7 @@ capabilities, then `cpf fsck` for record consistency. `cpf fsck --apply`
 repairs supported inconsistencies. Read its findings first; it cannot infer
 missing solution code.
 
-`cpf clean` prints a cleanup plan; `cpf clean --apply` removes eligible
+`cpf clean` prints a cleanup plan with a total and the `--apply` command; `cpf clean --apply` removes eligible
 inactive job data and cache entries. `cpf prune` applies configured job
 retention and build-cache eviction. Retained transcripts and captures can
 disappear when jobs are pruned. Keep useful failing inputs by promoting them

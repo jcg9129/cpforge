@@ -138,7 +138,7 @@ pub(crate) fn clean(apply: bool) -> Result<ExitCode, Error> {
         for (path, error) in warning.paths.iter().zip(&warning.errors) {
             crate::stderrln!(
                 "cpf: warning: leftover recovery incomplete at {}: {error}",
-                path.display()
+                crate::human::path(&path)
             );
         }
     }
@@ -207,7 +207,7 @@ pub(crate) fn clean(apply: bool) -> Result<ExitCode, Error> {
     for (path, error) in &report.failed_probes {
         crate::stderrln!(
             "cpf: warning: kept {}: lease cannot be probed: {error}",
-            path.display()
+            crate::human::path(&path)
         );
     }
     for failure in &report.failed_renames {
@@ -218,17 +218,20 @@ pub(crate) fn clean(apply: bool) -> Result<ExitCode, Error> {
         );
     }
     for (path, error) in &report.usage.errors {
-        crate::stderrln!("cpf: warning: {}: {error}", path.display());
+        crate::stderrln!("cpf: warning: {}: {error}", crate::human::path(&path));
     }
     for skipped in &report.usage.skipped {
         crate::stderrln!(
-            "cpf: warning: skipped {}: {:?}",
-            skipped.path.display(),
-            skipped.reason
+            "cpf: warning: skipped {}: {}",
+            crate::human::path(&skipped.path),
+            crate::human::skip_reason(skipped.reason)
         );
     }
     for path in &report.non_job_entries {
-        crate::stderrln!("cpf: warning: unexpected entry kept: {}", path.display());
+        crate::stderrln!(
+            "cpf: warning: unexpected entry kept: {}",
+            crate::human::path(&path)
+        );
     }
     partial |= !report.failed_renames.is_empty();
     let mut output = submit_output;
@@ -246,11 +249,21 @@ pub(crate) fn clean(apply: bool) -> Result<ExitCode, Error> {
         let removal = storage::remove_owned_tree(&root, &path);
         match removal {
             Ok(report) if report.errors.is_empty() && report.skipped.is_empty() => {
-                let _ = writeln!(output, "removed {}", path.display());
+                let _ = writeln!(output, "removed {}", crate::human::path(&path));
             }
-            result => {
+            Ok(_) => {
                 partial = true;
-                crate::stderrln!("cpf: warning: {} not removed: {result:?}", path.display());
+                crate::stderrln!(
+                    "cpf: warning: {} not removed completely; run cpf clean --apply to retry",
+                    crate::human::path(&path)
+                );
+            }
+            Err(error) => {
+                partial = true;
+                crate::stderrln!(
+                    "cpf: warning: {} not removed: {error}",
+                    crate::human::path(&path)
+                );
             }
         }
     }
@@ -308,19 +321,19 @@ pub(crate) fn clean(apply: bool) -> Result<ExitCode, Error> {
             || !reclaimed.walk.errors.is_empty()
             || !reclaimed.walk.skipped.is_empty();
         for (path, detail) in &reclaimed.external {
-            let _ = writeln!(output, "{detail}: {}", path.display());
+            let _ = writeln!(output, "{detail}: {}", crate::human::path(&path));
         }
         for error in reclaimed.errors {
             crate::stderrln!("cpf: warning: {error}");
         }
         for (path, error) in reclaimed.walk.errors {
-            crate::stderrln!("cpf: warning: {}: {error}", path.display());
+            crate::stderrln!("cpf: warning: {}: {error}", crate::human::path(&path));
         }
         for skipped in reclaimed.walk.skipped {
             crate::stderrln!(
-                "cpf: warning: skipped {}: {:?}",
-                skipped.path.display(),
-                skipped.reason
+                "cpf: warning: skipped {}: {}",
+                crate::human::path(&skipped.path),
+                crate::human::skip_reason(skipped.reason)
             );
         }
     } else {
@@ -342,8 +355,18 @@ pub(crate) fn clean(apply: bool) -> Result<ExitCode, Error> {
             output,
             "kept .cpforge/runs/{}/: {} has newer schema {}",
             protected.job,
-            protected.path.display(),
+            crate::human::path(&protected.path),
             protected.schema
+        );
+    }
+    if !apply {
+        let count = output
+            .lines()
+            .filter(|line| line.starts_with("would remove "))
+            .count();
+        let _ = writeln!(
+            output,
+            "clean: {count} directories would be removed; run cpf clean --apply to remove them"
         );
     }
     if output.is_empty() {
@@ -491,7 +514,7 @@ pub(crate) fn recovery_warnings(guard: &WorkspaceGuard<'_>) {
         for (path, error) in warning.paths.iter().zip(&warning.errors) {
             crate::stderrln!(
                 "cpf: warning: leftover recovery incomplete at {}: {error}",
-                path.display()
+                crate::human::path(&path)
             );
         }
     }

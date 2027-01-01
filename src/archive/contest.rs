@@ -108,10 +108,11 @@ fn plan_contest(args: &crate::cli::ArchiveArgs, config: Option<PathBuf>) -> Resu
     let guard = lock.acquire("contest archive plan")?;
     crate::workspace_commands::recovery_warnings(&guard);
     check_jobs(&guard)?;
-    let (contests, invalid) = crate::organisation_read::contests(&workspace)?;
-    let contest = contests.iter().find(|c| c.name == name).ok_or_else(|| {
-        Error::Workspace(format!("contest {name}: no valid contest: {invalid:?}"))
-    })?;
+    let (contests, _invalid) = crate::organisation_read::contests(&workspace)?;
+    let contest = contests
+        .iter()
+        .find(|c| c.name == name)
+        .ok_or_else(|| Error::Workspace(format!("no contest {name:?}")))?;
     let identity = contest
         .identity()
         .map(str::to_owned)
@@ -1112,11 +1113,11 @@ pub(super) fn run(
     } else {
         let plan = plan_contest(args, config)?;
         if args.apply && args.plan.as_ref().is_some_and(|p| p != &plan.snapshot.plan) {
-            return Err(Error::Workspace("plan_changed".into()));
+            return Err(Error::Workspace(crate::human::human("plan_changed")));
         }
         if args.apply {
             for warning in publish::warnings(&plan.document) {
-                eprintln!("cpf: {warning}");
+                eprintln!("cpf: {}", crate::human::human(warning));
             }
             apply(plan)?
         } else {

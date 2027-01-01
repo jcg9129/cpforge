@@ -197,7 +197,7 @@ the problem identity’s site; see [per-site settings](contracts/config.md#66-pe
 effective default when available; a source is created only with a template.
 `--contest` also registers contest membership; `--label` requires it and
 otherwise no label is recorded. `current` prints the selected identity,
-or its absolute directory with `--path`. `switch` saves an existing
+or its workspace-relative directory with `--path`. `switch` saves an existing
 problem reference (see the grammar below) and runs configured
 selection hooks. With `[workspace] active` configured, it also creates or
 atomically re-points that relative editing link before hooks, including on a
@@ -271,7 +271,7 @@ values, then `vi` (`notepad` on Windows). Its value is split on whitespace
 into a program and arguments, without a shell. All solution paths are
 appended to one foreground invocation, with inherited stdin/stdout/stderr
 and the current directory unchanged; cpf waits for it to exit. `--path`
-instead prints the absolute paths, one per line on stdout, and starts no
+instead prints workspace-relative paths, one per line on stdout, and starts no
 editor, for example `code $(cpf edit --path)`.
 
 `edit` takes no workspace lock, performs no recovery, creates no job and
@@ -576,18 +576,18 @@ make discovery deterministic even on filesystems that distinguish case.
 ## Configuration inspection
 
 ```text
-cpf config show [ui.keys] [--origin] [--json] [--profile <name>]
+cpf config show [KEY] [--origin] [--json] [--profile <name>]
 cpf config check [--tools]
 cpf config paths
 cpf doctor
 ```
 
-`show` prints effective declarative values and derived defaults; `--origin`
+`show` prints effective declarative values and derived defaults; an optional dotted `KEY` filters human output (for example `languages.cpp`). `ui.keys` and `ui.theme` have dedicated views. `--origin`
 adds provenance, `--profile` selects a target profile, and `--json` emits
 `config_show`. `check` validates all layers/languages/profiles/commands;
 `--tools` also locates external programs without executing them (missing
 tools are informative). `paths` lists discovered files and existence.
-`doctor` adds runtime capability probes, cache status and deferred features.
+`doctor` starts with a configuration summary, then checks tools, runtime capabilities and cache status. A submission tool without a version check is explained here and by `config check --tools`, with the setting to add.
 These commands create no jobs or workspace changes and run no hooks.
 Only `show` accepts machine output; `doctor --json`, `check --json` and
 `paths --json` are usage errors. See the
@@ -706,8 +706,8 @@ All sizes accept integer bytes or binary/decimal size strings and round up
 to pages with checked arithmetic.
 
 `cpf doctor` reports cgroup memory accounting and limit availability with
-reasons (`not_delegated`, `interface_unavailable`, `accounting_failed`,
-`unsupported_platform`), and probes macOS root physical footprint and
+reasons such as "not available to this process", "interface unavailable",
+"accounting failed" or "unsupported platform", and probes macOS root physical footprint and
 sampled memory limit support. Its probe changes no cgroup placement or
 controllers; every installation is checked again per run. Exact capability
 lines are execution contract §7.2.
@@ -2690,11 +2690,11 @@ cpf [--problem <ref>] notes [<problem>] [--path] [--json]
 ```
 
 `cpf notes` creates an empty `notes.md` in the problem directory if there
-is none and prints its absolute path, so `$EDITOR "$(cpf notes)"` opens it.
-An existing `notes.md` is never changed. `--path` only prints the path and
+is none and prints its state and workspace-relative path. From the workspace root, `$EDITOR "$(cpf notes --path)"` opens the notes file.
+An existing `notes.md` is never changed. `--path` only prints the workspace-relative path and
 creates nothing. Notes are plain text that cpf only reads (for
 `cpf search`); they are never listed as untracked. `--json` prints the
-`notes` document (report contract §6.1) instead of the bare path. A
+`notes` document (report contract §6.1) instead of the human confirmation. Without `--path`, human output joins the state and path, for example `created problems/local/sum/notes.md`. Human paths within the workspace are relative to its root. A
 problem operand together with `--problem`, or a contest target, is a usage
 error (2). Exit 0; 8 when the problem cannot be resolved or, without
 `--path`, `notes.md` exists but is not a regular file (`--path` only reports
@@ -2744,13 +2744,13 @@ Results say whether they are `active` or a `snapshot`. A root that is
 missing or not an archive root is reported, never skipped silently; a
 configuration error only makes `archive.roots` unavailable (reported):
 archive configuration errors do not exit 7. An unknown `ls --status` value
-is refused with the valid values, as for `cpf mark` (exit 7).
+is refused with the valid values, as for `cpf mark` (exit 2).
 There is no timeout for a slow network root:
 Ctrl-C prints what was found so far (see "Interrupting jobs"). Archive
 reads take no lock and write nothing. Listings use the frozen summary,
 ordered by root and then layout path and snapshot id. Incomplete contest
 snapshots are listed too. With no configured or explicit roots, archived
-listing says no roots are configured. Links and special files are never
+listing says `no archive folders are configured; pass --root <dir> or set archive.roots`. Links and special files are never
 read. The workspace and all archive roots share the search entry and byte
 bounds; a malformed summary or missing manifest is reported with its path.
 `--root` appends roots for these readers and requires `--archived` on `ls`.
@@ -3379,8 +3379,8 @@ an add-test / `--no-test` hint. Any retained unpublished output is labelled
 `rejected file:`, never `path:`. Captured diagnostics are escaped and bounded
 to 20 lines / 4 KiB per stream.
 
-Human output prints `path: <absolute path>` for the primary file, then
-`also: <absolute path>` for each other published artifact in manifest order.
+Human output starts with `Prepared <problem> (copy of source, not tested)` for a source copy, or names the submission tool and test status for a staged submission. It prints `path: <workspace-relative path>` for the primary file, then
+`also: <workspace-relative path>` for each other published artifact in manifest order.
 Each file path is followed by ` (<n> bytes)` below 1024 bytes, otherwise
 ` (<n> bytes, <x> KiB)` with KiB rounded to one decimal, for example
 `(42183 bytes, 41.2 KiB)`. Sizes come from the recorded artifact bytes;
@@ -3536,7 +3536,7 @@ run the same on Linux, macOS and Windows.
 
 **Plan, then apply.** Without `--apply`, `cpf archive` prints the plan.
 It takes the workspace lock and performs ordinary leftover recovery;
-otherwise it changes nothing. The plan lists, per class
+otherwise it changes nothing. The human plan starts with `Archive plan for <problem> (dry run; nothing changed)`, summarizes `keeps`, `drops` and `then`, and ends with an `Apply with:` command. The JSON plan lists, per class
 (`sources`, `tests:sample`, `tests:custom`, `tests:stress`, `stress`,
 `notes`, `metadata`, `fetch`, `submit`, `other`; archive contract §3.3) the
 files and bytes kept or discarded, the destination, whether the problem
@@ -3544,7 +3544,7 @@ will be retired and why not, what cleanup will do, and the plan hash
 (archive contract §3.7). `--json` writes it as the `archive_plan`
 document. Plans of unchanged inputs have the same binding hash.
 `--apply --plan <hash>` compares a fresh plan before acquiring the archive-root
-lock: a mismatch prints the fresh plan on stderr and refuses `plan_changed` (8),
+lock: a mismatch prints the fresh human plan on stderr and says `the archive plan changed; review the new plan and apply it again` (8),
 with nothing written. Apply writes the `archive` JSON document; a refusal before
 publication writes an `error` document. Human output names the snapshot and outcome.
 
@@ -3966,12 +3966,12 @@ judging, solution failure, not verified, success.
 |---|---|---|---|
 | 0 | success | the command did what was asked | every implemented command |
 | 1 | failed | playback bytes/termination/judge differed, termination was unknown or playback stalled, submitted output rejected, or the solution or a program failed (wrong answer, presentation error, wall/CPU time limit, output limit, memory limit, runtime error, a score below the full scale) | `test`, `interactor-test`, `run`, `cmd`, `stress`, `submit-prep` (stage) |
-| 2 | usage | invalid arguments or a rejected combination; nothing was started (except a refused `cpf fetch` contest or section selection, refused after its one listing request) | every command |
+| 2 | usage | invalid arguments (including an unknown workflow status) or a rejected combination; nothing was started (except a refused `cpf fetch` contest or section selection, refused after its one listing request) | every command |
 | 3 | build_failed | a build failed, or the submission tool failed | `build`, `test`, `interactor-test`, `run`, `cmd`, `stress`, `submit-prep` (stage) |
 | 4 | not_verified | nothing failed, but not everything was checked (no answer, a judge's cleanup not verified, no tests, no iteration) | `test`, `interactor-test`, `stress`, `submit-prep` (stage) |
 | 5 | checker_failed | judging could not decide: a checker, validator, bridge, generator or brute failed, or invalid test data | `test`, `interactor-test`, `stress`, `submit-prep` (stage) |
 | 6 | cancelled | cancelled on Windows, or through the API; on Unix cpf exits by the signal instead (a shell shows 130 or 143) | job commands, `fetch`, `search`, `ls --archived`, `submit-prep` |
-| 7 | config | configuration or plan error, an unsupported problem kind, a missing context, a workflow status outside the vocabulary, a submission tool of another version | most commands |
+| 7 | config | configuration or plan error, an unsupported problem kind, a missing context, a submission tool of another version | most commands |
 | 8 | workspace | outside a workspace, a selection error, an unreadable record, lock busy, a storage failure, a refusal with nothing written; an approved placeholder could not be created | every workspace command |
 | 9 | partial | part of the work is committed and the rest is not, or the existing state was kept where an update conflicted; rerunning, or resolving what is reported, continues; a problem that failed at the site was created as a placeholder (`--create-on-failure` or approval) | `add`, `test add`, `clean --apply`, `fetch`, `archive`, `restore`, `quarantine purge --apply`, `submit-prep` |
 | 10 | infrastructure | output-only capture I/O failed, or a program could not be run or observed reliably, or its resources released; an editor failed; job execution on Windows | `build`, `test`, `interactor-test`, `run`, `cmd`, `stress`, `submit-prep` (stage), `edit` |

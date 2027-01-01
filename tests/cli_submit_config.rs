@@ -156,7 +156,10 @@ fn show_submission_mode_typed_values_and_key_provenance() {
     let text = String::from_utf8(output.stdout).unwrap();
     assert!(text.contains("target.submit_mode = \"stage\""), "{text}");
     assert!(text.contains("target.submit.deadline_s = 3"), "{text}");
-    assert!(text.contains("target.submit.argv") && text.contains("deferred {submit_file}"));
+    assert!(
+        text.contains("target.submit.argv")
+            && text.contains("submit_file is filled in when the job runs")
+    );
     let loaded = f.loaded();
     assert_eq!(loaded.submit_mode(false).unwrap(), SubmitMode::Stage);
     assert_eq!(loaded.submit_mode(true).unwrap(), SubmitMode::SourceCopy);
@@ -362,7 +365,7 @@ fn source_copy_preflight_reads_only_solution_files_and_rejects_reserved_inputs()
         .output()
         .unwrap();
     assert_eq!(output.status.code(), Some(0), "{output:?}");
-    assert!(stderr(&output).contains("source_copy, untested"));
+    assert!(stderr(&output).contains("copy of source, not tested"));
     fs::remove_dir_all(f.path(".cpforge")).unwrap();
     for directory in ["submit", "downloads", "fetch", "archive", "quarantine"] {
         f.write(

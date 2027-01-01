@@ -735,11 +735,11 @@ pub(crate) fn run(
                     .is_some_and(|hash| hash != &planned.snapshot.plan)
             {
                 eprint!("{}", String::from_utf8_lossy(&human(&planned.document)));
-                return Err(Error::Workspace("plan_changed".into()));
+                return Err(Error::Workspace(crate::human::human("plan_changed")));
             }
             let (value, exit) = if args.apply {
                 for warning in publish::warnings(&planned.document) {
-                    eprintln!("cpf: {warning}");
+                    eprintln!("cpf: {}", crate::human::human(warning));
                 }
                 publish::apply(&mut planned.snapshot)?
             } else {
@@ -804,44 +804,202 @@ pub(crate) fn run(
         Err(error) => Err(error),
     }
 }
-fn human(plan: &Value) -> Vec<u8> {
-    // Canonical JSON values are already escaped; the human view retains every path and warning.
-    fn render(value: &Value, depth: usize, out: &mut String) {
-        match value {
-            Value::Object(fields) => {
-                for (key, value) in fields {
-                    out.push_str(&"  ".repeat(depth));
-                    out.push_str(key);
-                    out.push_str(": ");
-                    match value {
-                        Value::Object(_) | Value::Array(_) => {
-                            out.push('\n');
-                            render(value, depth + 1, out);
+fn human(document: &Value) -> Vec<u8> {
+    use std::fmt::Write as _;
+    let v: serde_json::Value = serde_json::from_slice(&encode(document)).expect("archive document");
+    let text = |v: &serde_json::Value| v.as_str().unwrap_or("?").to_owned();
+    let native_path = |v: &serde_json::Value| {
+        wire::decode_native(&serde_json::to_vec(v).expect("native path"))
+            .map(PathBuf::from)
+            .ok()
+    };
+    let mut out = String::new();
+    match v["document"].as_str().unwrap_or("") {
+        "archive_plan" => {
+            let _ = writeln!(
+                out,
+                "Archive plan for {} (dry run; nothing changed)",
+                text(&v["target"]["identity"])
+            );
+            for problem in v["problems"].as_array().into_iter().flatten() {
+                let _ = writeln!(out, "  problem: {}", text(&problem["problem"]));
+                let root = native_path(&problem["destination"]["root"]);
+                if let Some(root) = &root {
+                    let destination =
+                        root.join(problem["destination"]["path"].as_str().unwrap_or(""));
+                    let _ = writeln!(out, "  to: {}", crate::human::path(&destination));
+                }
+                for kept in [true, false] {
+                    let classes = problem["classes"]
+                        .as_array()
+                        .into_iter()
+                        .flatten()
+                        .filter(|c| c["kept"] == kept)
+                        .filter(|c| c["files"].as_u64().unwrap_or(0) != 0)
+                        .map(|c| {
+                            let name = match c["class"].as_str().unwrap_or("") {
+                                "sources" => "source",
+                                "submit" => "submission",
+                                "tests:sample" => "sample test",
+                                "tests:custom" => "custom test",
+                                "tests:stress" => "stress test",
+                                "notes" => "notes",
+                                "metadata" => "metadata",
+                                "stress" => "stress",
+                                "fetch" => "download",
+                                _ => "other",
+                            };
+                            let size = c["bytes"]
+                                .as_str()
+                                .and_then(|s| s.parse().ok())
+                                .unwrap_or(0);
+                            format!("{} {name} files ({})", c["files"], crate::human::size(size))
+                        })
+                        .collect::<Vec<_>>();
+                    let _ = writeln!(
+                        out,
+                        "  {}: {}",
+                        if kept { "keeps" } else { "drops" },
+                        if classes.is_empty() {
+                            "nothing".into()
+                        } else {
+                            classes.join(", ")
                         }
-                        _ => {
-                            out.push_str(&String::from_utf8_lossy(&encode(value)));
-                            out.push('\n');
-                        }
+                    );
+                }
+                let action = match problem["decision"].as_str() {
+                    Some("export") => "keep the problem directory",
+                    Some("snapshot_only") => {
+                        "keep the problem directory (still used by an active contest)"
+                    }
+                    _ => match problem["cleanup"].as_str() {
+                        Some("delete") => "delete the problem directory permanently",
+                        Some("quarantine") => "move the problem directory to quarantine",
+                        _ => "move the problem directory to the trash",
+                    },
+                };
+                let _ = writeln!(out, "  then: {action}");
+                out.push_str("  cleanup: changed files go to quarantine; discarded files go to quarantine when deleting.\n");
+                if let Some(warning) = problem["delete_warning"].as_str() {
+                    let _ = writeln!(out, "  warning: {warning}");
+                }
+                if let Some(root) = root {
+                    let _ = writeln!(
+                        out,
+                        "Apply with: cpf archive {} --to {:?} --apply --plan {}",
+                        text(&v["target"]["identity"]),
+                        root.display(),
+                        text(&v["plan"])
+                    );
+                }
+            }
+        }
+        "archive" => {
+            for problem in v["problems"].as_array().into_iter().flatten() {
+                let _ = writeln!(out, "Archived {}", text(&problem["problem"]));
+                if let Some(id) = problem["snapshot"]["id"].as_str() {
+                    let state = if problem["snapshot"]["complete"] == true {
+                        "complete"
+                    } else {
+                        "incomplete"
+                    };
+                    let snapshot = native_path(&problem["snapshot"]["root"])
+                        .map(|root| root.join(problem["snapshot"]["path"].as_str().unwrap_or(id)));
+                    let _ = writeln!(
+                        out,
+                        "  snapshot: {} ({state})",
+                        snapshot
+                            .as_deref()
+                            .map(crate::human::path)
+                            .unwrap_or_else(|| id.into())
+                    );
+                }
+                for key in ["retirement", "reason"] {
+                    if let Some(value) = problem[key].as_str() {
+                        let _ = writeln!(out, "  {}", crate::human::human(value));
+                    }
+                }
+                let cleanup = &problem["cleanup"];
+                if let Some(state) = cleanup["state"].as_str() {
+                    let counts = ["trashed", "quarantined", "deleted", "snapshot_only"]
+                        .into_iter()
+                        .filter_map(|key| {
+                            let count = cleanup[key].as_u64().unwrap_or(0);
+                            (count != 0).then(|| format!("{count} {}", crate::human::human(key)))
+                        })
+                        .collect::<Vec<_>>()
+                        .join(", ");
+                    let _ = writeln!(
+                        out,
+                        "  cleanup: {}{}{}",
+                        crate::human::human(state),
+                        if counts.is_empty() { "" } else { "; " },
+                        counts
+                    );
+                    for pending in cleanup["unsettled"].as_array().into_iter().flatten() {
+                        let _ = writeln!(
+                            out,
+                            "  kept {}: {}",
+                            text(&pending["path"]),
+                            crate::human::human(&text(&pending["reason"]))
+                        );
+                    }
+                    if state == "incomplete" {
+                        out.push_str("  continue with: cpf archive --resume --apply\n");
                     }
                 }
             }
-            Value::Array(values) => {
-                for value in values {
-                    render(value, depth, out);
-                }
-            }
-            _ => {
-                out.push_str(&"  ".repeat(depth));
-                out.push_str(&String::from_utf8_lossy(&encode(value)));
-                out.push('\n');
+            if v["problems"].as_array().is_none_or(Vec::is_empty) {
+                out.push_str("Archive recovery finished.\n");
             }
         }
+        "restore" => {
+            for problem in v["restored"].as_array().into_iter().flatten() {
+                let _ = writeln!(
+                    out,
+                    "Restored {} from snapshot {}",
+                    text(&problem["problem"]),
+                    text(&v["snapshot"]["id"])
+                );
+                let _ = writeln!(
+                    out,
+                    "  history: {}",
+                    crate::human::human(&text(&problem["history"]))
+                );
+            }
+            if let Some(contest) = v["contest"]["identity"].as_str() {
+                let _ = writeln!(out, "Restored contest {contest}");
+            }
+            for omission in v["omissions"].as_array().into_iter().flatten() {
+                let _ = writeln!(
+                    out,
+                    "  omitted: {} {} files",
+                    omission["count"]
+                        .as_str()
+                        .map(str::to_owned)
+                        .unwrap_or_else(|| omission["count"].to_string()),
+                    crate::human::human(&text(&omission["what"]))
+                );
+            }
+            for external in v["externals"].as_array().into_iter().flatten() {
+                if let Some(path) = native_path(&external["value"]["head"]) {
+                    let _ = writeln!(
+                        out,
+                        "  external {}: {} (not restored)",
+                        text(&external["kind"]),
+                        crate::human::path(&path)
+                    );
+                }
+            }
+        }
+        _ => out.push_str("Archive operation finished.\n"),
     }
-    let mut out = String::new();
-    render(plan, 0, &mut out);
-    if matches!(plan, Value::Object(fields) if fields.iter().any(|(key, value)| *key == "document" && matches!(value, Value::String(name) if name == "archive_plan")))
-    {
-        out.push_str("Cleanup: matched files use the selected mode; divergent files go to quarantine; discarded files go to quarantine under delete and otherwise use the selected mode. Keep exports without retirement.\n");
+    for key in ["warnings", "findings"] {
+        for warning in v[key].as_array().into_iter().flatten() {
+            if let Some(warning) = warning.as_str() {
+                let _ = writeln!(out, "  note: {}", crate::human::human(warning));
+            }
+        }
     }
     out.into_bytes()
 }

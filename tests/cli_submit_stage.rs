@@ -280,7 +280,7 @@ fn pinned_job_captures_inputs_inlines_and_publishes_without_builds() {
 }
 
 #[test]
-fn unpinned_and_test_false_use_the_same_job_and_warn_once() {
+fn unpinned_and_test_false_keep_the_wire_warning_and_human_confirmation() {
     let f = Fixture::new();
     f.stage(false, "test=false\n");
     let output = f.run(&["--json"], &[], 0);
@@ -299,8 +299,11 @@ fn unpinned_and_test_false_use_the_same_job_and_warn_once() {
             .count(),
         1
     );
-    assert!(String::from_utf8_lossy(&output.stderr).starts_with("submission "));
-    assert!(String::from_utf8_lossy(&output.stderr).contains("(stage, untested)"));
+    assert!(
+        String::from_utf8_lossy(&output.stderr).starts_with("Prepared local:p (submission tool,")
+    );
+    assert!(String::from_utf8_lossy(&output.stderr).contains("(submission tool, untested;"));
+    assert!(!String::from_utf8_lossy(&output.stderr).contains("version probe"));
 }
 
 #[test]

@@ -432,7 +432,7 @@ fn extras_externals_and_submission_omission_are_reported_as_data() {
     c.arg(&path);
     let out = c.output().unwrap();
     assert_eq!(out.status.code(), Some(0), "{out:?}");
-    assert!(String::from_utf8_lossy(&out.stdout).contains("submit_not_restored"));
+    assert!(String::from_utf8_lossy(&out.stdout).contains("submit not restored"));
     assert!(!f.path(".cpforge/submit/p").exists());
 }
 

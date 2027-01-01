@@ -172,7 +172,7 @@ fn offline_miss_and_refresh_offline_never_write_or_request() {
         value["error"]["message"]
             .as_str()
             .unwrap()
-            .contains("offline_miss")
+            .contains("this page is not in the cache and --offline is set")
     );
     assert!(!fixture.cache().exists());
     fixture.index(vec![]);

@@ -1,5 +1,172 @@
 //! Shared human presentation for the CLI and terminal UI. Wire formats stay separate.
 use serde_json::Value;
+use std::path::Path;
+
+/// Display paths inside the workspace relative to its root; keep external paths intact.
+/// This is presentation only: never use the result to open a file.
+pub fn workspace_path(root: &Path, path: &Path) -> String {
+    let path = path.strip_prefix(root).unwrap_or(path);
+    if path.as_os_str().is_empty() {
+        ".".into()
+    } else {
+        path.display().to_string()
+    }
+}
+pub fn path(path: &Path) -> String {
+    std::env::current_dir()
+        .ok()
+        .and_then(|cwd| crate::workspace::find_optional_root(&cwd).ok().flatten())
+        .map_or_else(
+            || path.display().to_string(),
+            |root| workspace_path(&root, path),
+        )
+}
+pub fn collision_reason(reason: crate::names::CollisionReason) -> &'static str {
+    use crate::names::CollisionReason;
+    match reason {
+        CollisionReason::SeveralEntries => "several entries share this name",
+        CollisionReason::DifferentSpelling => "names are case-sensitive",
+        CollisionReason::LinkInPath => "the path contains a symbolic link",
+        CollisionReason::NotADirectory => "the path is not a directory",
+        CollisionReason::MetadataMissing => "problem.toml is missing",
+        CollisionReason::MetadataUnreadable => "could not read problem.toml",
+        CollisionReason::MetadataMalformed => "problem.toml is malformed",
+        CollisionReason::MetadataTooNew => "problem.toml was written by a newer cpf",
+        CollisionReason::IdentityMismatch => "the problem identity does not match its folder",
+        CollisionReason::NativeExists => "an entry already exists at this path",
+    }
+}
+pub fn skip_reason(reason: crate::storage::SkipReason) -> &'static str {
+    match reason {
+        crate::storage::SkipReason::DeviceBoundary => "another filesystem",
+        crate::storage::SkipReason::MountPoint => "a mounted filesystem",
+    }
+}
+pub fn process_exit(code: Option<i32>) -> String {
+    code.map_or_else(
+        || "was terminated".into(),
+        |code| format!("exited with code {code}"),
+    )
+}
+pub fn termination(status: &crate::supervisor::Termination) -> String {
+    match status {
+        crate::supervisor::Termination::Exited { code } => format!("exited with code {code}"),
+        crate::supervisor::Termination::Signalled { signal, .. } => self::signal(*signal),
+        _ => "stopped without an exit status".into(),
+    }
+}
+
+pub fn clipboard(kind: &str, reason: Option<&str>, message: Option<&str>) -> Option<String> {
+    match kind {
+        "not_requested" => None,
+        "copied" => Some("Clipboard: copied".into()),
+        "failed" => Some(format!(
+            "Clipboard: copy failed ({})",
+            clipboard_message(message.unwrap_or("tool failed"))
+        )),
+        other => Some(format!(
+            "Clipboard: {} ({})",
+            human(other),
+            human(reason.unwrap_or("unavailable"))
+        )),
+    }
+}
+pub fn clipboard_message(message: &str) -> String {
+    // Older submission reports recorded Rust's exit enum; leave the stored text intact.
+    if let Some(code) = message
+        .strip_prefix("Exited { code: ")
+        .and_then(|s| s.strip_suffix(" }"))
+        .and_then(|s| s.parse::<i32>().ok())
+    {
+        return format!("tool exited with code {code}");
+    }
+    if message.contains("{ ") || message.contains("Some(") || message == "Unknown" {
+        return "the clipboard tool did not finish cleanly; see the log".into();
+    }
+    message.into()
+}
+/// Compact UTC dates, shared by listings and status. Invalid recorded text is preserved.
+pub fn date(text: &str) -> String {
+    text.parse::<jiff::Timestamp>()
+        .map(|t| t.strftime("%Y-%m-%d %H:%M UTC").to_string())
+        .unwrap_or_else(|_| text.into())
+}
+pub fn diagnostic(d: &crate::config::Diagnostic) -> String {
+    diagnostic_text(d, true)
+}
+pub fn diagnostic_message(d: &crate::config::Diagnostic) -> String {
+    diagnostic_text(d, false)
+}
+fn diagnostic_text(d: &crate::config::Diagnostic, include_severity: bool) -> String {
+    let file = d.origin.file.to_string_lossy();
+    let mut location = if file.starts_with('<') {
+        String::new()
+    } else {
+        path(&d.origin.file)
+    };
+    if let Some(line) = d.origin.line {
+        location.push_str(&format!(":{line}"));
+        if let Some(col) = d.origin.col {
+            location.push_str(&format!(":{col}"));
+        }
+    }
+    let key = if d.origin.key_path.is_empty() || file.starts_with('<') {
+        String::new()
+    } else {
+        format!("[{}] ", d.origin.key_path)
+    };
+    let severity = match d.severity {
+        crate::config::Severity::Error => "error",
+        crate::config::Severity::Warning => "warning",
+    };
+    let prefix = if location.is_empty() {
+        String::new()
+    } else {
+        format!("{location}: ")
+    };
+    let severity = if include_severity || severity == "warning" {
+        format!("{severity}: ")
+    } else {
+        String::new()
+    };
+    let mut text = format!("{severity}{prefix}{key}{}", d.message);
+    if let Some(other) = &d.second_origin {
+        text.push_str(&format!(" (defined in {}", path(&other.file)));
+        if let Some(line) = other.line {
+            text.push_str(&format!(":{line}"));
+        }
+        text.push(')');
+    }
+    text
+}
+/// Exact source-root substitutions for captured compiler diagnostics only.
+pub fn source_diagnostic(text: &str, captured: &Path, original: &Path, workspace: &Path) -> String {
+    let prefix = format!("{}{}", captured.display(), std::path::MAIN_SEPARATOR);
+    let replacement = format!(
+        "{}{}",
+        workspace_path(workspace, original),
+        std::path::MAIN_SEPARATOR
+    );
+    let mut out = String::new();
+    let mut rest = text;
+    while let Some(index) = rest.find(&prefix) {
+        let before = &rest[..index];
+        out.push_str(before);
+        // Avoid matching a root embedded in another filename.
+        if before
+            .chars()
+            .last()
+            .is_none_or(|c| c.is_whitespace() || matches!(c, '\'' | '"' | '(' | ':'))
+        {
+            out.push_str(&replacement);
+        } else {
+            out.push_str(&prefix);
+        }
+        rest = &rest[index + prefix.len()..];
+    }
+    out.push_str(rest);
+    out
+}
 
 pub fn duration(us: Option<u64>) -> String {
     let Some(us) = us else { return "-".into() };
@@ -102,6 +269,30 @@ pub fn human(token: &str) -> String {
         "tolerance" | "ulp_excess" => "outside tolerance".into(),
         "wall_deadline" | "cpu_time_limit" | "session_limit" => "time limit".into(),
         "nonzero_exit" => "nonzero exit".into(),
+        "signal" => "runtime error".into(),
+        "wrong_answer" => "wrong answer".into(),
+        "build_failed" => "compilation failed".into(),
+        "source_copy" => "copy of source".into(),
+        "stage" => "prepared by submission tool".into(),
+        "PeakRss" => "peak resident memory".into(),
+        "PeakWorkingSet" => "peak working set".into(),
+        "PeakJobCommit" => "peak job memory".into(),
+        "ProcessLifetime" => "process lifetime".into(),
+        "CgroupPids" => "cgroup process count".into(),
+        "JobCommit" => "job memory".into(),
+        "PeakMemory" => "peak memory".into(),
+        "CpuTime" => "CPU time".into(),
+        "AddressSpace" => "address space".into(),
+        "CgroupMemory" => "cgroup memory".into(),
+        "SampledMemory" => "sampled memory".into(),
+        "not_delegated" => "not available to this process".into(),
+        "offline_miss" => {
+            "this page is not in the cache and --offline is set; run again without --offline".into()
+        }
+        "root_not_in_roots" => "the destination is not listed in archive.roots".into(),
+        "network_root" => "the archive folder is on a network filesystem".into(),
+        "already_restored" => "already restored; nothing changed".into(),
+        "plan_changed" => "the archive plan changed; review the new plan and apply it again".into(),
         "candidate" => "your solution".into(),
         "oracle" | "brute" => "brute force".into(),
         "candidate_failure" => "your solution failed".into(),
@@ -183,6 +374,24 @@ pub fn chip(token: &str) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn paths_are_relative_only_inside_the_workspace_and_source_mapping_is_exact() {
+        let root = Path::new("/work");
+        assert_eq!(
+            workspace_path(root, Path::new("/work/problems/a/main.cpp")),
+            "problems/a/main.cpp"
+        );
+        assert_eq!(
+            workspace_path(root, Path::new("/else/main.cpp")),
+            "/else/main.cpp"
+        );
+        let captured = Path::new("/work/.cpforge/runs/job/inputs/src");
+        let original = Path::new("/work/problems/a");
+        let input = "/work/.cpforge/runs/job/inputs/src/main.cpp:2: error\n/work/.cpforge/runs/job/inputs/src-other/file.cpp:3\n/prefix/work/.cpforge/runs/job/inputs/src/main.cpp:4";
+        let expected = "problems/a/main.cpp:2: error\n/work/.cpforge/runs/job/inputs/src-other/file.cpp:3\n/prefix/work/.cpforge/runs/job/inputs/src/main.cpp:4";
+        assert_eq!(source_diagnostic(input, captured, original, root), expected);
+    }
 
     #[test]
     fn boundary_diagnostics_use_sizes_and_other_judge_text_is_preserved() {

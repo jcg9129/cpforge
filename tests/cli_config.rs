@@ -202,14 +202,14 @@ fn show_layers_profile_provenance_deferred_and_native_values() {
         0,
     ));
     for expected in [
-        "deferred {artifact}",
+        "artifact is filled in when the job runs",
         "problem.toml:",
         "config.toml:",
         "cpforge.toml:",
         "built-in",
         "profile",
         "capture check checked",
-        "plan-time",
+        "source paths are checked when the job starts",
     ] {
         assert!(human.contains(expected), "missing {expected}: {human}");
     }
@@ -304,11 +304,11 @@ fn tools_report_found_missing_generated_and_unavailable_without_executing() {
     f.problem("A", "language='cpp'\n");
     let output = text(&f.run(&["--problem", "A", "config", "check", "--tools"], 0));
     assert!(
-        output.contains("commands.generated: deferred (generated)"),
+        output.contains("commands.generated: created when the job runs"),
         "{output}"
     );
     assert!(
-        output.contains("languages.cpp.run: deferred (generated)"),
+        output.contains("languages.cpp.run: created when the job runs"),
         "{output}"
     );
 }
@@ -346,13 +346,13 @@ fn doctor_is_informative_on_every_platform_and_reports_capture_plans() {
     };
     for expected in [
         supervisor,
-        "configuration: valid",
+        "doctor: configuration valid",
         "languages.cpp.build:",
-        "measurement PeakRss:",
+        "measurement peak resident memory:",
         "method=",
         "compiled=",
         "probe=",
-        "limit AddressSpace:",
+        "limit address space:",
         "cleanup verification:",
         "collision key Unicode version: 16.0.0",
         "cgroup memory accounting: unavailable",
@@ -361,9 +361,9 @@ fn doctor_is_informative_on_every_platform_and_reports_capture_plans() {
         if cfg!(target_os = "linux") {
             "cpu time limit: available"
         } else if cfg!(target_os = "macos") {
-            "cpu time limit: unavailable (not_validated)"
+            "cpu time limit: unavailable (not validated)"
         } else {
-            "cpu time limit: unavailable (unsupported_platform)"
+            "cpu time limit: unavailable (unsupported platform)"
         },
         if cfg!(target_os = "macos") {
             "root physical footprint: available"
@@ -809,7 +809,10 @@ j = "move_down"
     // `config check` lists only the user's own bindings; every line it prints
     // appears in `config show ui.keys`, which adds the defaults.
     assert!(!check.contains("# default"), "{check}");
-    for line in check.lines().filter(|line| !line.is_empty()) {
+    for line in check
+        .lines()
+        .filter(|line| !line.is_empty() && *line != "configuration: valid")
+    {
         assert!(show.contains(line), "{line}\n{show}");
     }
     for value in [

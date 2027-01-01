@@ -64,7 +64,7 @@ impl Settings {
                 loaded
                     .diagnostics()
                     .iter()
-                    .map(ToString::to_string)
+                    .map(crate::human::diagnostic_message)
                     .collect::<Vec<_>>()
                     .join("\n"),
             ));
@@ -100,10 +100,12 @@ impl Settings {
         } else if let Some(default) = get("default_root") {
             path(default)?
         } else {
-            roots
-                .first()
-                .cloned()
-                .ok_or_else(|| Error::Config("no archive root".into()))?
+            roots.first().cloned().ok_or_else(|| {
+                Error::Config(
+                    "no archive folder is set; pass --to <dir> or set archive.roots in your config"
+                        .into(),
+                )
+            })?
         };
         Ok(Self {
             roots,
@@ -150,6 +152,13 @@ pub(super) fn destination(
     identity: &str,
     applying: bool,
 ) -> Result<(PathBuf, String), Error> {
+    if matches!(std::fs::symlink_metadata(&settings.root), Err(error) if error.kind() == std::io::ErrorKind::NotFound)
+    {
+        return Err(Error::Workspace(format!(
+            "archive folder {} must exist; create it before running cpf archive",
+            crate::human::path(&settings.root)
+        )));
+    }
     let root = storage::resolve_archive_root(workspace, &settings.root)?;
     // An interrupted first use is completed only by apply, under the root
     // lock. Both modes still refuse an existing malformed or newer record.

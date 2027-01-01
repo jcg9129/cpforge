@@ -852,7 +852,7 @@ fn references_and_missing_target_have_exact_diagnostics() {
                 ..selection("cpp")
             },
             "profile",
-            "unknown profile \"missing\" for language \"cpp\"",
+            "no profile \"missing\" for cpp; available: debug",
         ),
         (
             "default_language = 'missing'",

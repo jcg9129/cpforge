@@ -15,7 +15,10 @@ pub(crate) fn state(path: &Path) -> Result<&'static str, Error> {
         Ok(metadata) if !storage::is_link(&metadata) && metadata.is_file() => Ok("existing"),
         Ok(_) => Ok("not_regular"),
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok("absent"),
-        Err(error) => Err(Error::Workspace(format!("{}: {error}", path.display()))),
+        Err(error) => Err(Error::Workspace(format!(
+            "{}: {error}",
+            crate::human::path(path)
+        ))),
     }
 }
 
@@ -50,7 +53,9 @@ fn locate(
             }
             Err(error) if matches!(error.kind, ErrorKind::Exists { .. }) => {
                 if error.cleanup != storage::Cleanup::Done {
-                    crate::stderrln!("cpf: warning: notes temp cleanup: {:?}", error.cleanup);
+                    crate::stderrln!(
+                        "cpf: warning: notes temporary file cleanup is incomplete; run cpf fsck"
+                    );
                 }
                 current = state(&path)?;
             }
@@ -60,7 +65,7 @@ fn locate(
     if !matches!(current, "created" | "existing") {
         return Err(Error::Workspace(format!(
             "{}: not a regular file",
-            path.display()
+            crate::human::path(&path)
         )));
     }
     Ok((selected.identity.to_string(), path, current))
@@ -102,21 +107,21 @@ pub(crate) fn run(
         }
         Err(error) => return Err(error),
     };
-    crate::stderrln!(
-        "{}",
-        match state {
-            "created" => "created",
-            "existing" if !path_only => "exists",
-            "not_regular" => "not a regular file",
-            other => other,
-        }
-    );
     if json {
         let bytes = wire::encode_notes(transport::platform(), &identity, &path, state)
             .map_err(|error| Error::Internal(error.to_string()))?;
         delivery.document(&bytes)?;
     } else {
-        let mut bytes = wire::native_bytes(path.as_os_str());
+        let mut bytes = if path_only {
+            crate::human::path(&path).into_bytes()
+        } else {
+            format!(
+                "{} {}",
+                if state == "existing" { "exists" } else { state },
+                crate::human::path(&path)
+            )
+            .into_bytes()
+        };
         bytes.push(b'\n');
         let mut output = io::stdout().lock();
         output

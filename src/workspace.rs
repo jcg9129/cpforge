@@ -62,10 +62,7 @@ fn initialize_locked(guard: &WorkspaceGuard<'_>, report: &mut Report) -> Result<
             config.display()
         )));
     }
-    report.lines.push(format!(
-        "workspace lock acquired: {}",
-        guard.root().join(".cpforge/lock").display()
-    ));
+
     if guard
         .root()
         .ancestors()
@@ -111,7 +108,7 @@ fn initialize_locked(guard: &WorkspaceGuard<'_>, report: &mut Report) -> Result<
             crash::point("init.config_published");
             report
                 .lines
-                .push("created cpforge.toml; workspace initialised".to_owned());
+                .push("created cpforge.toml; workspace initialised; next: cpf add <name> or cpf fetch <url> --switch".to_owned());
         }
         Err(error) => {
             if matches!(&error.kind, ErrorKind::Exists { .. }) {

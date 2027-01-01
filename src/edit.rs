@@ -74,7 +74,7 @@ pub(crate) fn run(
     if path_only {
         let mut stdout = io::stdout().lock();
         for path in files {
-            writeln!(stdout, "{}", path.display())
+            writeln!(stdout, "{}", crate::human::workspace_path(&root, &path))
                 .map_err(|error| Error::Workspace(format!("stdout: {error}")))?;
         }
         return Ok(ExitCode::Success);

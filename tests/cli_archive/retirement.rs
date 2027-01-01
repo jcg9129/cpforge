@@ -797,7 +797,7 @@ mod hooks {
             assert_eq!(
                 String::from_utf8_lossy(&out.stderr)
                     .lines()
-                    .filter(|line| line.contains("network_root"))
+                    .filter(|line| line.contains("the archive folder is on a network filesystem"))
                     .count(),
                 1
             );

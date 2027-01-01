@@ -80,7 +80,15 @@ impl fmt::Display for CaptureError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Inputs(error) => write!(f, "{error}"),
-            Self::Unhealthy { path, health } => write!(f, "{}: {health}", path.display()),
+            Self::Unhealthy {
+                path,
+                health: Health::Missing,
+            } => write!(
+                f,
+                "source file {} is missing; restore it or update the source paths in problem.toml",
+                crate::human::path(path)
+            ),
+            Self::Unhealthy { path, health } => write!(f, "{}: {health}", crate::human::path(path)),
             Self::ReservedPath { path } => {
                 write!(f, "source is inside reserved storage: {}", path.display())
             }

@@ -187,6 +187,14 @@ fn inspect(args: &ListArgs, config: Option<PathBuf>) -> Result<(Vec<u8>, String)
     )
     .map_err(|error| Error::Internal(error.to_string()))?;
     let mut output = String::new();
+    if !selected.is_empty() {
+        output.push_str(
+            "PROBLEM\tSTATUS\tTAGS\tTITLE\tCREATED\tUPDATED\tSOLVED\tARCHIVED\tCONTESTS\n",
+        );
+    }
+    if args.contests && !contests.is_empty() {
+        output.push_str("CONTEST\tIDENTITY\tTAGS\tPROBLEMS\tSTATUS\n");
+    }
     for problem in &selected {
         output.push_str(&problem_row_with_fetch(problem, &contests, true));
     }
@@ -257,7 +265,11 @@ fn problem_row_with_fetch(
         output,
         "{identity}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{memberships}",
         problem.status().unwrap_or("invalid"),
-        tags.join(", "),
+        if tags.is_empty() {
+            "-".into()
+        } else {
+            tags.join(", ")
+        },
         if active
             && matches!(
                 problem.selected.identity,
@@ -273,12 +285,16 @@ fn problem_row_with_fetch(
                 .and_then(toml_edit::Item::as_str)
                 .unwrap_or("")
         },
-        read::timestamp(fields, "created_at").unwrap_or_default(),
-        read::timestamp(fields, "updated_at").unwrap_or_default(),
-        read::timestamp(fields, "solved_at").unwrap_or_default(),
-        read::timestamp(fields, "archived_at").unwrap_or_default()
+        crate::human::date(&read::timestamp(fields, "created_at").unwrap_or_default()),
+        crate::human::date(&read::timestamp(fields, "updated_at").unwrap_or_default()),
+        crate::human::date(&read::timestamp(fields, "solved_at").unwrap_or_default()),
+        crate::human::date(&read::timestamp(fields, "archived_at").unwrap_or_default())
     );
     output
+        .split('\t')
+        .map(|cell| if cell.is_empty() { "-" } else { cell })
+        .collect::<Vec<_>>()
+        .join("\t")
 }
 
 fn contest_score(

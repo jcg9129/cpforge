@@ -2067,7 +2067,7 @@ fn status_human_shows_capture_check_next_to_unchanged_comparison() {
     fs::write(&path, record.encode()).unwrap();
     let output = workspace.ok(&["status"]);
     let text = String::from_utf8(output.stdout).unwrap();
-    assert!(text.lines().any(|line| line == "  solution: unchanged (capture unchecked: shell stage); last completed run: unchecked at 2026-11-20T23:01:04.123Z"), "{text}");
+    assert!(text.lines().any(|line| line == "  solution: unchanged (capture unchecked: shell stage); last completed run: unchecked at 2026-11-20 23:01 UTC"), "{text}");
     record.capture_check = CaptureCheck::Checked;
     fs::write(path, record.encode()).unwrap();
     let output = workspace.ok(&["status"]);
@@ -2393,10 +2393,10 @@ fn ls_rejects_unknown_status_and_lists_configured_values() {
     let w = Workspace::new();
     w.write(&["cpforge.toml"], "schema=1\n[status]\nvalues=['review']\n");
     let output = w.run(&["ls", "--status", "typo"]);
-    assert_eq!(output.status.code(), Some(7), "{output:?}");
+    assert_eq!(output.status.code(), Some(2), "{output:?}");
     let text = String::from_utf8_lossy(&output.stderr);
     assert!(
-        text.contains("unknown status \"typo\"; vocabulary:"),
+        text.contains("unknown status \"typo\"; use one of:"),
         "{text}"
     );
     for status in ["new", "in-progress", "solved", "skipped", "review"] {
@@ -2404,7 +2404,7 @@ fn ls_rejects_unknown_status_and_lists_configured_values() {
     }
     w.ok(&["ls", "--status", "review"]);
     let output = w.run(&["ls", "--archived", "--status", "typo"]);
-    assert_eq!(output.status.code(), Some(7), "{output:?}");
+    assert_eq!(output.status.code(), Some(2), "{output:?}");
     assert!(
         String::from_utf8_lossy(&output.stderr).contains("unknown status \"typo\""),
         "{output:?}"

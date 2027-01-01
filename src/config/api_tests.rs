@@ -1319,7 +1319,10 @@ fn every_plan_is_gated_by_all_errors_but_inspection_is_available() {
     assert!(loaded.hooks().is_ok());
     let missing = loaded.command("absent").unwrap_err();
     assert_eq!(missing.diagnostics.len(), 2);
-    assert_eq!(missing.diagnostics[1].message, "unknown command \"absent\"");
+    assert_eq!(
+        missing.diagnostics[1].message,
+        "no command \"absent\"; configured: x"
+    );
 }
 
 #[test]

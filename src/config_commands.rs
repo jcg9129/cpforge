@@ -261,14 +261,25 @@ fn run_command(
                 if loaded.hook_settings().user_file_replaced {
                     output.push_str("# hooks disabled for this invocation: --config\n");
                 }
-                human_node(&tree, &mut Vec::new(), origin, &mut output);
-                human_histories(&loaded, origin, &mut output);
-                capture_lines(&loaded, &mut output);
+                if let Some(key) = &key {
+                    let mut node = &tree;
+                    let mut path = Vec::new();
+                    for part in key.split('.') {
+                        node = node.get(part).ok_or_else(|| crate::cli::usage_error(clap::error::ErrorKind::InvalidValue, format!("no configuration key {key:?}; use cpf config show to list configured keys")))?;
+                        path.push(part.to_owned());
+                    }
+                    human_node(node, &mut path, origin, &mut output);
+                } else {
+                    human_node(&tree, &mut Vec::new(), origin, &mut output);
+                    human_histories(&loaded, origin, &mut output);
+                    capture_lines(&loaded, &mut output);
+                }
                 print_human(&output)?;
             }
         }
         ConfigCommand::Check { tools } => {
             if !invalid {
+                print_human("configuration: valid\n")?;
                 print_human(&keys_text(&loaded, true))?;
             }
             if tools && !invalid {
@@ -281,6 +292,18 @@ fn run_command(
 }
 
 pub(crate) fn report_diagnostics(
+    loaded: &LoadedConfig,
+    request: &ConfigRequest,
+    selection: Option<config::Diagnostic>,
+) -> Vec<config::Diagnostic> {
+    let diagnostics = collect_diagnostics(loaded, request, selection);
+    for diagnostic in &diagnostics {
+        crate::stderrln!("cpf: {}", crate::human::diagnostic(diagnostic));
+    }
+    diagnostics
+}
+
+fn collect_diagnostics(
     loaded: &LoadedConfig,
     request: &ConfigRequest,
     selection: Option<config::Diagnostic>,
@@ -319,9 +342,6 @@ pub(crate) fn report_diagnostics(
                 });
             }
         }
-    }
-    for diagnostic in &diagnostics {
-        crate::stderrln!("cpf: {diagnostic}");
     }
     diagnostics
 }
@@ -1147,12 +1167,12 @@ fn human_value(node: &EffectiveNode) -> String {
 }
 fn collect_deferred(node: &EffectiveNode, notes: &mut Vec<String>) {
     if node.name == "selector" && node.string() == Some("run") {
-        notes.push("deferred fresh run directory".into());
+        notes.push("run directory is assigned when the job starts".into());
     }
     if let Some(TypedValue::Text(text)) = &node.typed {
         for token in &text.tokens {
             if let config::Token::Placeholder(p) = token {
-                notes.push(format!("deferred {{{}}}", p.name()));
+                notes.push(format!("{} is filled in when the job runs", p.name()));
             }
         }
     }
@@ -1294,7 +1314,7 @@ fn capture_lines(loaded: &LoadedConfig, output: &mut String) {
         };
         let _ = writeln!(
             output,
-            "# {name}.{stage}: capture check {} (plan-time; operand guard deferred until phase 3)",
+            "# {name}.{stage}: capture check {} (source paths are checked when the job starts)",
             capture_name(target)
         );
     }
@@ -1324,12 +1344,24 @@ fn tool_lines(
                 request.platform,
             );
             let text = match status {
-                ToolStatus::Found(path) => format!("found {}", path.display()),
-                ToolStatus::Generated => "deferred (generated)".into(),
+                ToolStatus::Found(path) => format!("found {}", crate::human::path(&path)),
+                ToolStatus::Generated => "created when the job runs".into(),
                 ToolStatus::Unavailable => "not checkable here".into(),
                 ToolStatus::NotFound(reason) => format!("not found ({reason})"),
             };
             let _ = writeln!(output, "{name}: {text}");
+        }
+    }
+    if let Ok(Some(submit)) = loaded.submit() {
+        if submit.version.is_none() {
+            let table = loaded
+                .target()
+                .map(|target| format!("languages.{}.submit", target.language.value))
+                .unwrap_or_else(|_| "languages.<language>.submit".into());
+            let _ = writeln!(
+                output,
+                "note: submission tool version is not checked; add version = {{ argv = [...], expect = \"...\" }} under [{table}]"
+            );
         }
     }
     output
@@ -1354,10 +1386,10 @@ fn cache_doctor(
     if let Some(root) = &request.workspace_root {
         match crate::storage::build_cache::Store::new(root, policy.bytes) {
             Ok(store) => {
-                let _ = writeln!(output, "build cache location: {}", store.root().display());
+                let _ = writeln!(output, "build cache location: {}", crate::human::path(store.root()));
                 match store.inventory() {
                     Ok(inventory) if inventory.errors.is_empty() => {
-                        let _ = writeln!(output, "build cache size: {} bytes", inventory.bytes);
+                        let _ = writeln!(output, "build cache size: {}", crate::human::size(inventory.bytes));
                         let _ = writeln!(output, "build cache entries: {}", inventory.entries.len());
                     }
                     Ok(_) | Err(_) => output.push_str("build cache size: unavailable (io)\nbuild cache entries: unavailable (io)\n"),
@@ -1366,9 +1398,13 @@ fn cache_doctor(
             Err(_) => output.push_str("build cache location: unavailable (io)\nbuild cache size: unavailable (io)\nbuild cache entries: unavailable (io)\n"),
         }
     } else {
-        output.push_str("build cache location: unavailable (no_workspace)\nbuild cache size: unavailable (no_workspace)\nbuild cache entries: unavailable (no_workspace)\n");
+        output.push_str("build cache location: unavailable (outside a workspace)\nbuild cache size: unavailable (outside a workspace)\nbuild cache entries: unavailable (outside a workspace)\n");
     }
-    let _ = writeln!(output, "build cache cap: {} bytes", policy.bytes);
+    let _ = writeln!(
+        output,
+        "build cache cap: {}",
+        crate::human::size(policy.bytes)
+    );
     let eligibility = if !selected {
         Err("no_target")
     } else if let Some(target) = loaded.universe().selected.as_ref() {
@@ -1387,7 +1423,11 @@ fn cache_doctor(
     match eligibility {
         Ok(()) => output.push_str("build cache eligibility: eligible\n"),
         Err(reason) => {
-            let _ = writeln!(output, "build cache eligibility: ineligible ({reason})");
+            let _ = writeln!(
+                output,
+                "build cache eligibility: ineligible ({})",
+                crate::human::human(reason)
+            );
         }
     }
 }
@@ -1402,21 +1442,25 @@ pub(crate) fn doctor(
         selection_diagnostic,
     } = request(problem, config_path, None, false)?;
     let loaded = config::load_config(&request);
-    let diagnostics = report_diagnostics(&loaded, &request, selection_diagnostic);
+    let diagnostics = collect_diagnostics(&loaded, &request, selection_diagnostic);
     let invalid = diagnostics
         .iter()
         .any(|d| d.severity == config::Severity::Error);
-    let mut output = format!(
-        "configuration: {} (phases 1–2)\n",
+    print_human(&format!(
+        "doctor: configuration {}\n",
         if invalid { "invalid" } else { "valid" }
-    );
+    ))?;
+    for diagnostic in &diagnostics {
+        crate::stderrln!("cpf: {}", crate::human::diagnostic(diagnostic));
+    }
+    let mut output = String::new();
     if loaded.problem_kind().ok() == Some("output_only") {
         if let Ok(target) = loaded.target() {
             let _ = writeln!(
                 output,
-                "target: files; pattern {}; capture cap {} bytes; no solution tool",
+                "target: files; pattern {}; capture cap {}; no solution tool",
                 target.output_only.as_deref().unwrap_or_default(),
-                target.run.stdout.bytes.value
+                crate::human::size(target.run.stdout.bytes.value)
             );
         }
     }
@@ -1483,7 +1527,11 @@ pub(crate) fn doctor(
                 let _ = writeln!(output, "{name}: available");
             }
             Some(Err(reason)) => {
-                let _ = writeln!(output, "{name}: unavailable ({reason})");
+                let _ = writeln!(
+                    output,
+                    "{name}: unavailable ({})",
+                    crate::human::human(reason)
+                );
             }
             None => unreachable!("fixed capabilities"),
         }
@@ -1505,7 +1553,11 @@ pub(crate) fn doctor(
                 let _ = writeln!(output, "{name}: available");
             }
             Err(reason) => {
-                let _ = writeln!(output, "{name}: unavailable ({reason})");
+                let _ = writeln!(
+                    output,
+                    "{name}: unavailable ({})",
+                    crate::human::human(reason)
+                );
             }
         }
     }
@@ -1537,7 +1589,11 @@ pub(crate) fn doctor(
                 let _ = writeln!(output, "{name}: available");
             }
             Err(reason) => {
-                let _ = writeln!(output, "{name}: unavailable ({reason})");
+                let _ = writeln!(
+                    output,
+                    "{name}: unavailable ({})",
+                    crate::human::human(reason)
+                );
             }
         }
     }
@@ -1545,10 +1601,10 @@ pub(crate) fn doctor(
         let method = match capability.kind {
             _ if !capability.compiled => "unavailable on this platform",
             crate::supervisor::MetricKind::PeakRss if cfg!(target_os = "linux") => {
-                "wait4 ru_maxrss ×1024; root and waited descendants; max of processes"
+                "wait4 maximum resident memory ×1024; root and waited descendants; max of processes"
             }
             crate::supervisor::MetricKind::PeakRss => {
-                "wait4 ru_maxrss bytes; root and waited descendants; max of processes"
+                "wait4 maximum resident memory bytes; root and waited descendants; max of processes"
             }
             crate::supervisor::MetricKind::PeakMemory if cfg!(target_os = "linux") => {
                 "memory.peak; cgroup subtree; simultaneous charged peak"
@@ -1557,14 +1613,14 @@ pub(crate) fn doctor(
                 "root lifetime physical footprint; sampled fallback until zombie read succeeds"
             }
             crate::supervisor::MetricKind::CpuTime => {
-                "wait4 ru_utime + ru_stime; root and waited descendants; sum"
+                "wait4 user + system time; root and waited descendants; sum"
             }
             _ => "unavailable on this platform",
         };
         let _ = writeln!(
             output,
-            "measurement {:?}: compiled={}; probe={}; method={method}",
-            capability.kind,
+            "measurement {}: compiled={}; check={}; method={method}",
+            crate::human::human(&format!("{:?}", capability.kind)),
             capability.compiled,
             probe_text(&capability.probe)
         );
@@ -1572,7 +1628,7 @@ pub(crate) fn doctor(
     for capability in capabilities.limits {
         let method = match capability.kind {
             crate::supervisor::LimitKind::SampledMemory if capability.compiled => {
-                "sampled_phys_footprint; group sum; 10 ms target; checked at each run"
+                "sampled physical footprint; group sum; 10 ms target; checked at each run"
             }
             crate::supervisor::LimitKind::CgroupMemory if capability.compiled => {
                 "memory.max; page-rounded; checked at each run"
@@ -1584,8 +1640,8 @@ pub(crate) fn doctor(
         };
         let _ = writeln!(
             output,
-            "limit {:?}: compiled={}; probe={}; method={method}",
-            capability.kind,
+            "limit {}: compiled={}; check={}; method={method}",
+            crate::human::human(&format!("{:?}", capability.kind)),
             capability.compiled,
             probe_text(&capability.probe)
         );
@@ -1594,7 +1650,7 @@ pub(crate) fn doctor(
         let _ = writeln!(
             output,
             "observer {}: compiled={}; probe={}",
-            capability.kind,
+            crate::human::human(capability.kind),
             capability.compiled,
             probe_text(&capability.probe)
         );
@@ -1603,7 +1659,7 @@ pub(crate) fn doctor(
     let _ = writeln!(
         output,
         "{}: compiled={}; probe={}",
-        connected.kind,
+        crate::human::human(connected.kind),
         connected.compiled,
         probe_text(&connected.probe)
     );
@@ -1625,7 +1681,11 @@ pub(crate) fn doctor(
         crate::names::UNICODE_VERSION
     );
     for capability in capabilities.deferred {
-        let _ = writeln!(output, "{}: unavailable feature", capability.kind);
+        let _ = writeln!(
+            output,
+            "{}: unavailable feature",
+            crate::human::human(capability.kind)
+        );
     }
     print_human(&output)?;
     Ok(if invalid {
@@ -1634,10 +1694,10 @@ pub(crate) fn doctor(
         ExitCode::Success
     })
 }
-fn probe_text(probe: &Result<(), String>) -> &str {
+fn probe_text(probe: &Result<(), String>) -> String {
     match probe {
-        Ok(()) => "available",
-        Err(reason) => reason.as_str(),
+        Ok(()) => "available".into(),
+        Err(reason) => crate::human::human(reason),
     }
 }
 

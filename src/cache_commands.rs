@@ -206,9 +206,9 @@ pub(crate) fn prune(config_path: Option<PathBuf>) -> Result<ExitCode, Error> {
     }
     for skipped in &report.usage.skipped {
         crate::stderrln!(
-            "cpf: warning: kept {}: {:?}",
+            "cpf: warning: kept {}: {}",
             skipped.path.display(),
-            skipped.reason
+            crate::human::skip_reason(skipped.reason)
         );
     }
     for path in &report.non_job_entries {
@@ -223,9 +223,9 @@ pub(crate) fn prune(config_path: Option<PathBuf>) -> Result<ExitCode, Error> {
     }
     for skipped in &reclaimed.walk.skipped {
         crate::stderrln!(
-            "cpf: warning: kept {}: {:?}",
+            "cpf: warning: kept {}: {}",
             skipped.path.display(),
-            skipped.reason
+            crate::human::skip_reason(skipped.reason)
         );
     }
     for (path, detail) in &reclaimed.external {
@@ -252,5 +252,6 @@ pub(crate) fn prune(config_path: Option<PathBuf>) -> Result<ExitCode, Error> {
     } else {
         ExitCode::Success
     };
+    crate::stderrln!("prune: finished");
     Ok(signals.finish(status))
 }

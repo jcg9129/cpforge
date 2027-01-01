@@ -23,7 +23,7 @@ pub(crate) fn add(
     language: Option<&str>,
 ) -> Result<(), Error> {
     let name = Identifier::new(name)
-        .map_err(|error| Error::Workspace(format!("invalid problem name: {error}")))?;
+        .map_err(|error| Error::Workspace(format!("invalid problem name: {error}; use ASCII letters, digits, hyphens, underscores or dots (start with a letter or digit)")))?;
     let contest = contest
         .map(Identifier::new)
         .transpose()
@@ -94,16 +94,11 @@ fn add_locked(
     };
     let directory =
         crate::workspace::layout::problem(guard.root(), &ProblemIdentity::local(name.clone()))?;
-    let relative = directory
-        .strip_prefix(guard.root())
-        .expect("problem under root");
-    let relative = crate::workspace::layout::display_relative(relative);
+    let relative = crate::human::workspace_path(guard.root(), &directory);
     if created {
-        report.lines.push(format!("created {relative}/"));
+        report.lines.insert(0, format!("created {relative}/"));
     } else {
-        report
-            .lines
-            .push(format!("already exists; kept {relative}/"));
+        report.lines.push(format!("kept existing {relative}/"));
     }
     if let Some(contest) = contest {
         let identity = ProblemIdentity::local(name.clone()).to_string();
@@ -137,11 +132,12 @@ fn problem_exists(guard: &WorkspaceGuard<'_>, name: &Identifier) -> Result<bool,
             let parent = directory.parent().expect("mapped parent");
             let entries = entries
                 .iter()
-                .map(|entry| parent.join(entry).display().to_string())
+                .map(|entry| crate::human::workspace_path(guard.root(), &parent.join(entry)))
                 .collect::<Vec<String>>()
                 .join(", ");
             Err(Error::Workspace(format!(
-                "name collision with {entries}: {reason:?}{detail}"
+                "name collision with {entries}: {}; {detail}",
+                crate::human::collision_reason(reason)
             )))
         }
     }
@@ -152,7 +148,7 @@ fn configuration_error(diagnostics: &[crate::config::Diagnostic]) -> Error {
     let mut message = String::from("configuration failed");
     for diagnostic in diagnostics {
         message.push_str("\n  ");
-        message.push_str(&diagnostic.to_string());
+        message.push_str(&crate::human::diagnostic(diagnostic));
     }
     Error::Config(message)
 }
@@ -321,9 +317,7 @@ fn materialize_problem(
             crate::workspace::layout::problem(guard.root(), &ProblemIdentity::local(name.clone()))?;
         report.lines.push(format!(
             "created {}/{destination}",
-            crate::workspace::layout::display_relative(
-                dir.strip_prefix(guard.root()).expect("mapped problem")
-            )
+            crate::human::workspace_path(guard.root(), &dir)
         ));
     }
     if created && template.is_none() {

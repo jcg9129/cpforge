@@ -462,7 +462,11 @@ fn resolve(root: &Path, cwd: &Path, operand: &str) -> Result<Resolved, Error> {
 
 fn human(root: &Path, outcome: &fetch::SelectionOutcome) {
     for problem in &outcome.problems {
-        crate::stderrln!("{}: {}", problem.identity, problem.storage.outcome);
+        crate::stderrln!(
+            "{}: {}",
+            problem.identity,
+            crate::human::human(&problem.storage.outcome)
+        );
         if let Some(failure) = &problem.failure {
             if failure.class == "offline_miss" {
                 crate::stderrln!(
@@ -508,7 +512,7 @@ fn human(root: &Path, outcome: &fetch::SelectionOutcome) {
             }) {
                 continue;
             }
-            crate::stderrln!("  {finding}");
+            crate::stderrln!("  {}", crate::human::human(finding));
         }
         for warning in &problem.storage.warnings {
             if warning == "placeholder_not_found" {
@@ -565,7 +569,14 @@ fn http_warnings(cache: &[crate::http::cache::Warning], http: &[crate::http::War
         );
     }
     for warning in http {
-        crate::stderrln!("cpf: warning: {warning:?}");
+        match warning {
+            crate::http::Warning::DurabilityUncertain { host } => {
+                crate::stderrln!("cpf: warning: {host}: cache changes may not survive a restart")
+            }
+            crate::http::Warning::CooldownNotPersisted { host, .. } => {
+                crate::stderrln!("cpf: warning: {host}: could not save the retry time")
+            }
+        }
     }
 }
 

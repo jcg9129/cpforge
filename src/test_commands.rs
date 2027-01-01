@@ -77,6 +77,12 @@ pub(crate) fn run(
             config_path.clone(),
         ));
         let assignments = loaded.judging().ok().flatten().map(|c| &c.assignments);
+        if listing.registered.is_empty()
+            && listing.candidates.is_empty()
+            && listing.strays.is_empty()
+        {
+            println!("no tests; add one with cpf test add --input <file> --answer <file>");
+        }
         for entry in &listing.registered {
             print!(
                 "{} {} answer {}",
@@ -296,9 +302,11 @@ pub(crate) fn run(
         }
         TestCommand::Enable { id } => {
             finish(store.set_enabled(&guard, &id, true))?;
+            println!("test {id}: enabled");
         }
         TestCommand::Disable { id } => {
             finish(store.set_enabled(&guard, &id, false))?;
+            println!("test {id}: disabled");
         }
         TestCommand::Ls => unreachable!("listing returned before lock acquisition"),
     }

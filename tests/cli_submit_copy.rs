@@ -61,10 +61,10 @@ impl Fixture {
         } else {
             " ("
         };
-        assert!(
-            String::from_utf8_lossy(&out.stderr)
-                .contains(&format!("path: {}{path_end}", path.display()))
-        );
+        assert!(String::from_utf8_lossy(&out.stderr).contains(&format!(
+            "path: {}{path_end}",
+            path.strip_prefix(&self.0.0).unwrap().display()
+        )));
         value
     }
     fn version(&self, id: &str) -> PathBuf {
@@ -394,9 +394,8 @@ fn source_copy_prints_the_primary_file_byte_count_and_kib_when_needed() {
             assert_eq!(
                 String::from_utf8(out.stderr).unwrap(),
                 format!(
-                    "submission {} (source_copy, untested)\npath: {}{suffix}\n",
-                    id(&report),
-                    path.display()
+                    "Prepared local:p (copy of source, not tested)\npath: {}{suffix}\n",
+                    path.strip_prefix(&f.0.0).unwrap().display()
                 )
             );
         }
@@ -415,9 +414,8 @@ fn source_copy_with_multiple_files_prints_a_directory_without_a_size() {
     assert_eq!(
         String::from_utf8(out.stderr).unwrap(),
         format!(
-            "submission {} (source_copy, untested)\npath: {}\n",
-            id(&report),
-            path.display()
+            "Prepared local:p (copy of source, not tested)\npath: {}\n",
+            path.strip_prefix(&f.0.0).unwrap().display()
         )
     );
 }
@@ -536,9 +534,8 @@ fn human_paths_and_submit_urls_follow_the_problem_identity_and_canonical_url() {
             .join("main.cpp");
         assert!(
             stderr.starts_with(&format!(
-                "submission {} (source_copy, untested)\npath: {} (14 bytes)\n",
-                id(&value),
-                path.display()
+                "Prepared {identity} (copy of source, not tested)\npath: {} (14 bytes)\n",
+                path.strip_prefix(&f.0.0).unwrap().display()
             )),
             "{stderr}"
         );

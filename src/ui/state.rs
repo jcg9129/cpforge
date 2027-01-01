@@ -676,9 +676,9 @@ fn update_inner(state: &mut State, msg: Msg) -> Vec<Effect> {
 pub(super) fn apply_event(state: &mut State, event: Event) -> Vec<Effect> {
     state.dirty = true;
     match event {
-        Event::Header { newer: true } => {
-            state.note = "Update cpf to view this run; waiting for final report".into()
-        }
+        Event::Header { newer: true } => state.note =
+            "This run uses a newer report format; update cpf to view it; waiting for final report"
+                .into(),
         Event::Header { newer: false } => {}
         Event::JobStarted(job) => state.live.job = job,
         Event::RunStarted {
@@ -750,7 +750,9 @@ pub(super) fn apply_event(state: &mut State, event: Event) -> Vec<Effect> {
             state.live.problem.clone_from(&id);
             state.reports.insert(id, report);
         }
-        Event::NewerReport => state.note = "Update cpf to view this report".into(),
+        Event::NewerReport => {
+            state.note = "This report uses a newer format; update cpf to view it".into()
+        }
         Event::Ignored => {}
     }
     Vec::new()

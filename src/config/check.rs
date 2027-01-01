@@ -908,7 +908,14 @@ pub fn check(merged: &MergedConfig, selection: &Selection) -> CheckReport {
                 {
                     validator.error(
                         stages::origin("profile", "<cli:--profile>"),
-                        format!("unknown profile {profile:?} for language {name:?}"),
+                        format!(
+                            "no profile {profile:?} for {name}; available: {}",
+                            merged
+                                .profile_names(name)
+                                .into_iter()
+                                .collect::<Vec<_>>()
+                                .join(", ")
+                        ),
                         Some(language.node.origin.clone()),
                     );
                 }

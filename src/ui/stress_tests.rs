@@ -626,6 +626,15 @@ fn stress_list_live_shrink_form_and_input_fit_both_sizes_and_no_color() {
                     "{width}x{height} mode {mode}: {text}"
                 );
                 assert!(!text.contains('\x1b'));
+                for token in [
+                    "candidate_failure",
+                    "schedule_exhausted",
+                    "Some(",
+                    "None",
+                    "Exited {",
+                ] {
+                    assert!(!text.contains(token), "{text}");
+                }
                 if no_color {
                     assert!(
                         buffer

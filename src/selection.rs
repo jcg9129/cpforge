@@ -251,9 +251,11 @@ impl fmt::Display for SelectionError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::InvalidReference { reference, reason } => {
+                if reason == "unknown contest" { return write!(f, "no contest {reference:?}"); }
+                if reason.starts_with("no contest ") { return f.write_str(reason); }
                 write!(f, "invalid problem reference {reference:?}: {reason}")
             }
-            Self::NotFound { identity } => write!(f, "problem {identity} not found"),
+            Self::NotFound { identity } => write!(f, "no problem {:?} (see cpf ls)", identity.to_string()),
             Self::Ambiguous {
                 reference,
                 candidates,
@@ -268,7 +270,7 @@ impl fmt::Display for SelectionError {
             } => {
                 write!(
                     f,
-                    "problem {} not found",
+                    "no problem {:?} (see cpf ls)",
                     identity.as_deref().unwrap_or(reference)
                 )?;
                 if identity.is_some() {
@@ -281,19 +283,23 @@ impl fmt::Display for SelectionError {
                 entries,
                 detail,
             } => {
-                write!(f, "problem lookup {reason:?}: ")?;
+                if matches!(reason, CollisionReason::DifferentSpelling) {
+                    let names = entries.iter().filter_map(|e| e.file_name()).map(|e| e.to_string_lossy()).collect::<Vec<_>>().join(", ");
+                    return write!(f, "no problem with this spelling. Did you mean {names:?}? (names are case-sensitive; for a contest label use <contest>/A)");
+                }
+                write!(f, "problem lookup failed ({}): ", crate::human::collision_reason(*reason))?;
                 for (index, entry) in entries.iter().enumerate() {
                     if index > 0 {
                         write!(f, ", ")?;
                     }
-                    write!(f, "{}", entry.display())?;
+                    write!(f, "{}", crate::human::path(entry))?;
                 }
-                write!(f, "{detail}")
+                write!(f, "; {detail}")
             }
             Self::State { path, reason } => {
-                write!(f, "{} is {reason}", path.display())
+                write!(f, "{} is {reason}", crate::human::path(path))
             }
-            Self::NoSelection { empty: true } => f.write_str("no problems in this workspace yet; fetch one with cpf fetch <url> --switch or cpf listen --switch"),
+            Self::NoSelection { empty: true } => f.write_str("no problems in this workspace yet; create one with cpf add <name>, or fetch one with cpf fetch <url> --switch"),
             Self::NoSelection { empty: false } => f.write_str("no problem selected; use cpf switch <ref>, --problem <ref>, or fetch with --switch"),
             Self::Storage(error) => write!(f, "{error}"),
             Self::Context {
@@ -641,8 +647,16 @@ fn read_contest_at(
     match matches.as_slice() {
         [] => return Ok(None),
         [entry] if entry == OsStr::new(name.as_str()) => {}
-        [_] => return Err(invalid(format!("DifferentSpelling: {matches:?}"))),
-        _ => return Err(invalid(format!("SeveralEntries: {matches:?}"))),
+        [_] => {
+            return Err(invalid(format!(
+                "no contest {reference:?}; names are case-sensitive"
+            )));
+        }
+        _ => {
+            return Err(invalid(format!(
+                "more than one contest matches {reference:?}"
+            )));
+        }
     }
     let dir = directory.join(name.as_str());
     let metadata = fs::symlink_metadata(&dir).map_err(|error| StorageError::io(&dir, error))?;
@@ -859,15 +873,7 @@ pub(crate) fn current(problem_flag: Option<&str>, path: bool) -> Result<(), Erro
     let (root, cwd) = invocation_paths()?;
     let selected = resolve(&root, &cwd, problem_flag)?;
     let mut line = if path {
-        #[cfg(unix)]
-        {
-            use std::os::unix::ffi::OsStrExt;
-            selected.dir.as_os_str().as_bytes().to_vec()
-        }
-        #[cfg(not(unix))]
-        {
-            selected.dir.display().to_string().into_bytes()
-        }
+        crate::human::workspace_path(&root, &selected.dir).into_bytes()
     } else {
         selected.identity.to_string().into_bytes()
     };

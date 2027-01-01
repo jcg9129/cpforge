@@ -445,7 +445,7 @@ pub enum ConfigCommand {
     /// Show effective declarative values and job-time requirements.
     Show {
         /// Inspect UI bindings or theme styles, including defaults and origins
-        #[arg(value_name = "KEY", value_parser = ["ui.keys", "ui.theme"])]
+        #[arg(value_name = "KEY")]
         key: Option<String>,
         /// Include the configuration layer that supplied each value
         #[arg(long)]

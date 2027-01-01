@@ -132,7 +132,13 @@ impl Fixture {
         assert!(output.stderr.is_empty(), "{output:?}");
         let mut expected = String::new();
         for file in files {
-            expected.push_str(self.joined(file).to_str().unwrap());
+            expected.push_str(
+                self.joined(file)
+                    .strip_prefix(&self.0.0)
+                    .unwrap()
+                    .to_str()
+                    .unwrap(),
+            );
             expected.push('\n');
         }
         assert_eq!(output.stdout, expected.as_bytes());
@@ -387,7 +393,7 @@ fn missing_selection_and_invalid_winning_selection_keep_existing_errors() {
         vec!["edit", "--problem", "missing"],
     ] {
         let output = fixture.run(&args, 8);
-        assert!(String::from_utf8_lossy(&output.stderr).contains("not found"));
+        assert!(String::from_utf8_lossy(&output.stderr).contains("no problem"));
     }
     assert!(!fixture.path("editor-record").exists());
 }
@@ -447,7 +453,9 @@ fn editor_failure_and_missing_program_exit_ten_and_spawn_error_names_program() {
             .args(["edit", "p"]),
         10,
     );
-    assert!(String::from_utf8_lossy(&output.stderr).contains("editor cpf-no-such-editor:"));
+    assert!(String::from_utf8_lossy(&output.stderr).contains(
+        "no editor found: \"cpf-no-such-editor\" is not installed; set $VISUAL or $EDITOR"
+    ));
     assert!(!fixture.path("editor-record").exists());
 }
 

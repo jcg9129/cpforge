@@ -51,14 +51,12 @@ impl Clipboard {
         if matches!(self, Self::Skipped("not_published")) {
             return "clipboard: nothing copied (no version was published)".into();
         }
-        format!(
-            "clipboard {}: {}{}",
-            self.kind(),
-            self.reason().unwrap_or(""),
-            self.message()
-                .map_or(String::new(), |message| format!(": {message}"))
-        )
+        let detail = self.message().map(str::to_owned).unwrap_or_else(|| {
+            crate::human::human(self.reason().unwrap_or("clipboard tool unavailable"))
+        });
+        format!("not copied to the clipboard: {detail}. Open the file above and copy it manually.")
     }
+
     fn failed(reason: &'static str, error: impl std::fmt::Display) -> Self {
         Self::Failed {
             reason,
@@ -255,7 +253,7 @@ async fn unix_copy(path: &Path, workspace: &Path, cancel: &CancelState) -> Clipb
         Err(CreationError::NotStarted(NotStarted::CancelledBeforeStart)) => {
             Clipboard::Skipped("cancelled")
         }
-        Err(error) => Clipboard::failed("helper", format_args!("{error:?}")),
+        Err(_) => Clipboard::failed("helper", "could not start the clipboard tool"),
         Ok(outcome) => {
             if outcome.stop_trigger == Some(StopTrigger::Cancelled) {
                 return Clipboard::Skipped("cancelled");
@@ -265,28 +263,28 @@ async fn unix_copy(path: &Path, workspace: &Path, cancel: &CancelState) -> Clipb
                 .contains(&crate::supervisor::Note::Transferred)
                 || outcome.status == Termination::Unknown
             {
-                return Clipboard::failed(
-                    "helper",
-                    format_args!(
-                        "status {:?}, cleanup {:?}, notes {:?}, errors {:?}",
-                        outcome.status, outcome.termination.cleanup, outcome.notes, outcome.errors
-                    ),
-                );
+                return Clipboard::failed("helper", "clipboard tool cleanup could not be verified");
             }
             if outcome.stop_trigger == Some(StopTrigger::WallDeadline) {
-                return Clipboard::failed(
-                    "timeout",
-                    format_args!("2 s deadline; cleanup {:?}", outcome.termination.cleanup),
-                );
+                return Clipboard::failed("timeout", "clipboard tool timed out after 2 s");
             }
             if !outcome.errors.is_empty() {
-                return Clipboard::failed("helper", format_args!("{:?}", outcome.errors));
+                return Clipboard::failed("helper", "clipboard tool could not finish");
             }
             if outcome.status == (Termination::Exited { code: 0 }) && outcome.stop_trigger.is_none()
             {
                 Clipboard::Copied
             } else {
-                Clipboard::failed("exit", format_args!("{:?}", outcome.status))
+                Clipboard::failed(
+                    "exit",
+                    match outcome.status {
+                        Termination::Exited { code } => format!("{name} exited with code {code}"),
+                        Termination::Signalled { signal, .. } => {
+                            format!("{name}: {}", crate::human::signal(signal))
+                        }
+                        _ => "clipboard tool stopped without an exit status".into(),
+                    },
+                )
             }
         }
     }

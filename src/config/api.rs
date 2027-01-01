@@ -67,7 +67,7 @@ impl fmt::Display for ConfigErrors {
             if index != 0 {
                 writeln!(f)?;
             }
-            write!(f, "{diagnostic}")?;
+            write!(f, "{}", crate::human::diagnostic_message(diagnostic))?;
         }
         Ok(())
     }
@@ -1263,7 +1263,19 @@ impl LoadedConfig {
         executable
             .command(name)
             .map(CommandPlan::from_executable)
-            .ok_or_else(|| self.missing(format!("unknown command {name:?}"), "commands"))
+            .ok_or_else(|| {
+                self.missing(
+                    format!(
+                        "no command {name:?}; configured: {}",
+                        self.merged
+                            .at(&["commands"])
+                            .and_then(EffectiveNode::table)
+                            .map(|t| t.keys().cloned().collect::<Vec<_>>().join(", "))
+                            .unwrap_or_else(|| "none".into())
+                    ),
+                    "commands",
+                )
+            })
     }
 
     /// Preserve hook event order, including repeated command references.

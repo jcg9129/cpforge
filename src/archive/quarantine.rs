@@ -123,7 +123,7 @@ fn retention(root: &Path, cwd: &Path, config_path: Option<PathBuf>) -> Result<u6
             loaded
                 .diagnostics()
                 .iter()
-                .map(ToString::to_string)
+                .map(crate::human::diagnostic_message)
                 .collect::<Vec<_>>()
                 .join("\n"),
         ));
@@ -222,6 +222,9 @@ fn execute(
         let mut output = String::new();
         for entry in scan(&root, now)? {
             let _ = writeln!(output, "{}", entry.summary());
+        }
+        if output.is_empty() {
+            output.push_str("quarantine is empty\n");
         }
         return Ok((output, ExitCode::Success));
     };

@@ -268,14 +268,14 @@ fn bound_plan_and_to_override_do_not_edit_configuration() {
     let mut stale = command(&f);
     stale.args(["--plan", "old"]);
     let out = f.unchanged(stale, 8);
-    assert!(String::from_utf8_lossy(&out.stdout).contains("plan_changed"));
+    assert!(String::from_utf8_lossy(&out.stdout).contains("the archive plan changed"));
     assert!(String::from_utf8_lossy(&out.stderr).contains(hash));
     let before = snapshot(&f.workspace.0);
     let mut c = command(&f);
     c.args(["--plan", hash]);
     let (out, report) = output(c, 0);
     assert_eq!(report["plan"], hash);
-    assert!(String::from_utf8_lossy(&out.stderr).contains("root_not_in_roots"));
+    assert!(String::from_utf8_lossy(&out.stderr).contains("not listed in archive.roots"));
     assert!(fs::read_dir(&default.0).unwrap().next().is_none());
     assert_eq!(snapshot(&f.workspace.0), before);
     let (_, report) = output(f.command(&["archive", "p", "--apply", "--json"]), 0);
@@ -294,8 +294,34 @@ fn human_output_names_snapshot_and_export_outcome() {
     let out = c.output().unwrap();
     assert!(out.status.success(), "{out:?}");
     let text = String::from_utf8(out.stdout).unwrap();
-    assert!(text.contains("exported") && text.contains("complete: true"));
+    assert!(text.contains("Archived local:p") && text.contains("exported"));
     assert!(text.contains(manifest(&published(&f)[0])["snapshot"].as_str().unwrap()));
+    for token in ["schema:", "document:", "Some(", "None", "{ "] {
+        assert!(!text.contains(token), "{text}");
+    }
+    fs::remove_dir_all(f.path("problems/p")).unwrap();
+    let mut restore = f.command(&["restore"]);
+    restore.arg(&published(&f)[0]);
+    let output = restore.output().unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let text = String::from_utf8_lossy(&output.stdout);
+    assert!(text.contains("Restored local:p"), "{text}");
+    let repeated = restore.output().unwrap();
+    assert!(repeated.status.success(), "{repeated:?}");
+    assert!(
+        String::from_utf8_lossy(&repeated.stdout).contains("already restored; nothing changed"),
+        "{repeated:?}"
+    );
+    for token in [
+        "schema:",
+        "document:",
+        "already_restored",
+        "Some(",
+        "None",
+        "{ ",
+    ] {
+        assert!(!text.contains(token), "{text}");
+    }
 }
 
 #[test]
@@ -1166,7 +1192,7 @@ mod hooks {
             let (out, _) = output(c, 0);
             assert_eq!(
                 String::from_utf8_lossy(&out.stderr)
-                    .matches("network_root")
+                    .matches("the archive folder is on a network filesystem")
                     .count(),
                 1
             );

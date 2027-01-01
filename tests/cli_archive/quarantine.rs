@@ -369,7 +369,7 @@ fn quarantine_purge_preserves_newer_records_and_reports_partial_rename() {
 fn quarantine_enumeration_errors_and_empty_plans_do_not_write() {
     let f = Fixture::new();
     let before = snapshot(&f.workspace.0);
-    assert!(human(&f, &["quarantine", "ls"], 0).is_empty());
+    assert_eq!(human(&f, &["quarantine", "ls"], 0), "quarantine is empty\n");
     assert!(human(&f, &["quarantine", "purge"], 0).is_empty());
     assert_eq!(snapshot(&f.workspace.0), before);
     f.write(".cpforge/quarantine", b"not a directory");

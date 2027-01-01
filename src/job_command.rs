@@ -493,14 +493,17 @@ impl JobCommand for TestRunCommand {
                 .map(|entry| (entry.id.as_str(), entry))
                 .collect();
             let find = |id: &String| {
-                by_id
-                    .get(id.as_str())
-                    .copied()
-                    .ok_or_else(|| {
-                        Error::Workspace(format!(
-                            "unknown registered test id {id:?}; register candidates with cpf test register first"
-                        ))
-                    })
+                by_id.get(id.as_str()).copied().ok_or_else(|| {
+                    Error::Workspace(format!(
+                        "no test {id:?}; tests: {}",
+                        catalog
+                            .entries
+                            .iter()
+                            .map(|e| e.id.as_str())
+                            .collect::<Vec<_>>()
+                            .join(", ")
+                    ))
+                })
             };
             self.cases.iter().map(find).collect::<Result<Vec<_>, _>>()?
         };
@@ -1274,6 +1277,7 @@ fn run_job(
             } else {
                 lines.extend(command.summary(&report));
             }
+            let lines = source_diagnostics(&report, lines);
             let writer = progress.expect("stderr writer");
             let finished = if kind == JobKind::Run {
                 writer.finish_raw_lines(&lines)
@@ -2347,6 +2351,23 @@ pub(crate) fn cache_summary(report: &FinalizedReport) -> Vec<String> {
         }
     }
     lines
+}
+
+pub(crate) fn source_diagnostics(report: &FinalizedReport, lines: Vec<String>) -> Vec<String> {
+    let data = report.data();
+    let Some(problem) = &data.problem else {
+        return lines;
+    };
+    if data.result.verdict != JobVerdict::BuildFailed {
+        return lines;
+    }
+    let captured = data.job.dir.join("inputs").join("src");
+    lines
+        .into_iter()
+        .map(|line| {
+            crate::human::source_diagnostic(&line, &captured, &problem.dir, &data.workspace)
+        })
+        .collect()
 }
 
 pub(crate) fn build_summary(report: &FinalizedReport) -> Vec<String> {

@@ -571,11 +571,12 @@ pub(crate) fn human(results: &search::Results) -> String {
             );
         }
     }
-    if results.snapshots.is_empty() {
-        output.push_str("no matches\n");
-    }
     if results.no_roots {
-        output.push_str("no roots are configured\n");
+        output.push_str(
+            "no archive folders are configured; pass --root <dir> or set archive.roots\n",
+        );
+    } else if results.snapshots.is_empty() {
+        output.push_str("no matches\n");
     }
     for finding in &results.findings {
         let _ = writeln!(

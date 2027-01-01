@@ -466,7 +466,7 @@ pub fn document_until(
                     return Err(stderr
                         .back()
                         .cloned()
-                        .unwrap_or_else(|| format!("cpf exited {code:?}")));
+                        .unwrap_or_else(|| format!("cpf {}", crate::human::process_exit(code))));
                 }
                 return Ok(bytes);
             }

@@ -293,7 +293,10 @@ fn preflight(
         &selected.identity.to_string(),
         problem_url(&selected.dir).as_deref(),
     );
-    crate::stderrln!("submission {} (source_copy, untested)", outcome.manifest.id);
+    crate::stderrln!(
+        "Prepared {} (copy of source, not tested)",
+        selected.identity
+    );
     crate::stderrln!(
         "{}",
         primary_file_line(
@@ -348,7 +351,7 @@ fn primary_file_line(path: &Path, primary: Option<&str>, files: &[records::File]
     let suffix = primary
         .and_then(|primary| files.iter().find(|file| file.path == primary))
         .map_or_else(String::new, |file| file_size_suffix(file.bytes));
-    format!("path: {}{suffix}", path.display())
+    format!("path: {}{suffix}", crate::human::path(path))
 }
 
 /// Published artifacts are listed in manifest order, relative to the primary.
@@ -367,7 +370,7 @@ fn other_file_lines(path: &Path, primary: Option<&str>, files: &[records::File])
         .map(|file| {
             format!(
                 "also: {}{}",
-                records::relative(files_dir, &file.path).display(),
+                crate::human::path(&records::relative(files_dir, &file.path)),
                 file_size_suffix(file.bytes)
             )
         })
@@ -376,7 +379,7 @@ fn other_file_lines(path: &Path, primary: Option<&str>, files: &[records::File])
     if remaining != 0 {
         lines.push(format!(
             "also: … and {remaining} more files in {}",
-            files_dir.display()
+            crate::human::path(files_dir)
         ));
     }
     lines

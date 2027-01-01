@@ -53,15 +53,32 @@ impl Failure {
     }
     /// Human context for a problem failure; machine class/reason stay unchanged.
     pub(crate) fn for_problem(&self, identity: &str) -> String {
-        let mut message = self.to_string();
+        let mut message = self.human();
         if self.class == "unsupported" && self.reason == "no_parser" {
             let site = identity.split_once(':').map_or(identity, |(site, _)| site);
             message.push_str(&format!(" (cpf cannot read {site} pages yet)"));
         }
         message
     }
+    pub fn human(&self) -> String {
+        if self.class == "offline_miss" {
+            return crate::human::human(self.class);
+        }
+        if self.class == "unsupported" && self.reason == "url" {
+            return "cpf cannot fetch this URL; see `cpf fetch --help` for supported sites".into();
+        }
+        if self.reason.is_empty() {
+            crate::human::human(self.class)
+        } else {
+            format!(
+                "{}: {}",
+                crate::human::human(self.class),
+                crate::human::human(self.reason)
+            )
+        }
+    }
     pub fn into_error(self) -> crate::error::Error {
-        let mut message = self.to_string();
+        let mut message = self.human();
         if self.class == "unsupported" && self.reason == "collection" {
             message.push_str(
                 "; open one of its numbered contests instead, e.g. https://cses.fi/<c>/list/",

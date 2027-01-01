@@ -62,6 +62,7 @@ CHIP = r"(?: OK  | WA  | RE  | TLE | MLE | OLE | PE  | SC  | CE  | ERR )"
 SPINNER = r"[|/\\\-⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏]"
 GAUGE = r"[#\-▰▱]{8}"
 ISO_TIMESTAMP = r"\b[0-9]{4}-[0-9]{2}-[0-9]{2}[T ][0-9]{2}:[0-9]{2}:[0-9]{2}(?:\.[0-9]+)?(?:Z|[+-][0-9]{2}:[0-9]{2})? *"
+SHORT_TIMESTAMP = r"\b[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2} UTC *"
 HISTORY_JOB = r"(?P<value>[0-9]{17}-[0-9a-f]{6,16})(?= +[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}:[0-9]{2})"
 
 
@@ -69,6 +70,10 @@ def fixed_timestamp(match):
     # Include the following padding: tab-aligned columns must not move when
     # the printed timestamp has a different fractional-second precision.
     return "2026-12-22T12:00:00Z".ljust(len(match[0]))[:len(match[0])]
+
+
+def fixed_short_timestamp(match):
+    return "2026-12-22 12:00 UTC".ljust(len(match[0]))[:len(match[0])]
 
 
 def fixed_job(index):
@@ -91,6 +96,7 @@ SUBSTITUTIONS = (
     ("job ids", r"(?<![0-9])[0-9]{17}-[0-9a-f]{16}(?![0-9a-f])", JOB),
     ("failure epochs", r"\bf-(?P<value>[0-9a-f]{32})(?![0-9a-f])", FAILURE_EPOCH),
     ("ISO timestamps", ISO_TIMESTAMP, fixed_timestamp),
+    ("compact UTC timestamps", SHORT_TIMESTAMP, fixed_short_timestamp),
     ("clipped history job ids", HISTORY_JOB, lambda m: JOB[:len(m['value'])]),
     ("UI short job ids", r"(?<=job )[0-9a-f]{6}\b", JOB[-6:]),
     ("comparison job ids", r"\b[0-9a-f]{6} -> [0-9a-f]{6}\b", "8fa2c1 -> 8fa2c2"),
@@ -250,9 +256,10 @@ def render(screen, title, *, metrics=True, replacements=(), job_ids=(), trim=Fal
     # Command listings can wrap an ISO timestamp across PTY rows. Match it
     # across cells before processing individual rows, retaining column widths.
     text = ''.join(cell.data[:1] or ' ' for cell in cells)
-    for match in re.finditer(ISO_TIMESTAMP, text):
-        for i, char in enumerate(fixed_timestamp(match), match.start()):
-            cells[i] = cells[i]._replace(data=char)
+    for pattern, replacement in ((ISO_TIMESTAMP, fixed_timestamp), (SHORT_TIMESTAMP, fixed_short_timestamp)):
+        for match in re.finditer(pattern, text):
+            for i, char in enumerate(replacement(match), match.start()):
+                cells[i] = cells[i]._replace(data=char)
     _OFFSET_STEP[0] = 0
     rows = [normalise_cells(cells[y * screen.columns:(y + 1) * screen.columns],
                             replacements, metrics=metrics, job_ids=job_ids)

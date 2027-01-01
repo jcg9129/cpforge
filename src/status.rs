@@ -225,7 +225,7 @@ fn human(status: &ProblemStatus, output: &mut String) {
         let _ = writeln!(output, "  invalid {}: {}", finding.field, finding.reason);
     }
     for path in &status.missing {
-        let _ = writeln!(output, "  missing registered file: {}", path.display());
+        let _ = writeln!(output, "  missing: {}", path.display());
     }
     for path in &status.untracked {
         let _ = writeln!(output, "  untracked: {}", path.display());
@@ -245,15 +245,15 @@ fn human(status: &ProblemStatus, output: &mut String) {
             let _ = writeln!(
                 output,
                 "; last completed run: {} at {}",
-                fact.verdict.wire_token(),
-                fact.finished_at
+                crate::human::human(fact.verdict.wire_token()),
+                crate::human::date(&fact.finished_at)
             );
         }
         None => {
             let reason = if status.fact_state == "missing" {
-                "no fact".to_owned()
+                "never tested".to_owned()
             } else {
-                format!("fact {}", status.fact_state.replace('_', " "))
+                format!("last run {}", status.fact_state.replace('_', " "))
             };
             let _ = writeln!(output, " ({reason})");
         }
@@ -271,9 +271,14 @@ fn human(status: &ProblemStatus, output: &mut String) {
     if let (Some(id), Some(mode), Some(tested)) = (&submit.id, &submit.mode, submit.tested) {
         let _ = writeln!(
             output,
-            "  submission: {id} ({mode}, {}), {}{detail}",
+            "  submission: {id} ({}, {}), {}{detail}",
+            crate::human::human(mode),
             if tested { "tested" } else { "untested" },
-            submit.state
+            if submit.state == "current" {
+                "up to date"
+            } else {
+                submit.state
+            }
         );
     } else {
         let _ = writeln!(output, "  submission: {}", submit.state);
@@ -286,8 +291,8 @@ fn human(status: &ProblemStatus, output: &mut String) {
             let _ = writeln!(
                 output,
                 "  fetch: {} at {}{}{}",
-                attempt.outcome,
-                attempt.attempted_at,
+                crate::human::human(&attempt.outcome),
+                crate::human::date(&attempt.attempted_at),
                 attempt
                     .txn
                     .as_ref()
@@ -295,11 +300,27 @@ fn human(status: &ProblemStatus, output: &mut String) {
                 if attempt.recovered { "; recovered" } else { "" }
             );
         } else {
-            let _ = writeln!(output, "  fetch: {}", fetch.record);
+            let _ = writeln!(output, "  fetch: {}", crate::human::human(fetch.record));
         }
     }
     for message in &status.diagnostics {
-        let _ = writeln!(output, "  note: {message}");
+        let _ = writeln!(
+            output,
+            "  note: {}",
+            message
+                .replace(
+                    "target not fingerprintable:",
+                    "could not check for changes:"
+                )
+                .replace(
+                    "current judge not fingerprintable:",
+                    "could not check the judge for changes:"
+                )
+                .replace(
+                    "current inputs not fingerprintable:",
+                    "could not check for changes:"
+                )
+        );
     }
 }
 
