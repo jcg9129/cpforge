@@ -762,7 +762,8 @@ fn debug_report_renders_marker_and_sanitizer_reason() {
         "../report/wire/fixtures/debug_report.json"
     ))
     .unwrap();
-    let report = super::documents::Report::parse(&value).unwrap();
+    let mut report = super::documents::Report::parse(&value).unwrap();
+    report.tests[0].run.memory = "33554432 bytes (root, observed)".into();
     assert!(report.summary.contains("[debug]"));
     assert!(
         report.tests[0]
@@ -782,6 +783,8 @@ fn debug_report_renders_marker_and_sanitizer_reason() {
     let text = super::test_support::buffer_text(terminal.backend().buffer());
     assert!(text.contains("[debug]"), "{text}");
     assert!(text.contains("heap-buffer-overflow"), "{text}");
+    assert!(text.contains("32 MiB"), "{text}");
+    assert!(!text.contains("33554432 bytes"), "{text}");
     state.screen = Screen::Transcript;
     terminal
         .draw(|frame| super::view::view(&mut state, frame))

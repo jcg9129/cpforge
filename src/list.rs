@@ -192,14 +192,14 @@ fn inspect(args: &ListArgs, config: Option<PathBuf>) -> Result<(Vec<u8>, String)
             "PROBLEM\tSTATUS\tTAGS\tTITLE\tCREATED\tUPDATED\tSOLVED\tARCHIVED\tCONTESTS\n",
         );
     }
-    if args.contests && !contests.is_empty() {
-        output.push_str("CONTEST\tIDENTITY\tTAGS\tPROBLEMS\tSTATUS\n");
-    }
     for problem in &selected {
         output.push_str(&problem_row_with_fetch(problem, &contests, true));
     }
 
     if args.contests {
+        if !contests.is_empty() {
+            output.push_str("CONTEST\tIDENTITY\tTAGS\tPROBLEMS\tSTATUS\n");
+        }
         for contest in &contests {
             let (counts, unresolved, invalid) = read::counts(contest, &problems);
             let mut summary = counts
@@ -218,9 +218,17 @@ fn inspect(args: &ListArgs, config: Option<PathBuf>) -> Result<(Vec<u8>, String)
                 "{}\t{}\t{}\t{}\t{}",
                 contest.name,
                 contest.identity().unwrap_or("local"),
-                if tags.is_empty() { "-".into() } else { tags.join(", ") },
+                if tags.is_empty() {
+                    "-".into()
+                } else {
+                    tags.join(", ")
+                },
                 contest.members().len(),
-                if summary.is_empty() { "-".into() } else { summary.join(", ") }
+                if summary.is_empty() {
+                    "-".into()
+                } else {
+                    summary.join(", ")
+                }
             );
         }
     }
@@ -244,7 +252,10 @@ fn inspect(args: &ListArgs, config: Option<PathBuf>) -> Result<(Vec<u8>, String)
 }
 
 fn aligned_table(text: &str) -> String {
-    let rows = text.lines().map(|line| line.split('\t').collect::<Vec<_>>()).collect::<Vec<_>>();
+    let rows = text
+        .lines()
+        .map(|line| line.split('\t').collect::<Vec<_>>())
+        .collect::<Vec<_>>();
     let mut widths = Vec::<usize>::new();
     for row in &rows {
         widths.resize(widths.len().max(row.len()), 0);

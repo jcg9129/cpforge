@@ -430,7 +430,7 @@ fn apply_problem(
     // History conflicts are checked even when the snapshot has no history.
     let history_done = into.is_some() || already_history(guard, source, dir, &identity)?;
     for finding in &source.findings {
-        eprintln!("cpf: {finding}");
+        eprintln!("cpf: {}", crate::human::finding(finding));
     }
     let mut findings = source.findings.clone();
     if into.is_some() {

@@ -2232,7 +2232,7 @@ layers 0–2 (no problem layer). It refuses with 7 only when the effective
 `status.values` cannot be determined: a diagnostic at `status.values`, or
 a layer that is invalid as a whole (configuration contract §3.2). Other
 diagnostics (a broken language, say) are printed as warnings and do not
-block marking. A status not in the vocabulary → 7, naming the vocabulary.
+block marking. A status not in the vocabulary → 2 (a usage error), naming the vocabulary.
 `tag` and `untag` read no configuration.
 
 **Transaction**, one per invocation:
@@ -2401,7 +2401,7 @@ One grammar, parsed by one function, shared by `cpf ls`, `cpf status` and
 - Filter values are checked by grammar only, before discovery, config or
   the lock; a violation → 2. A status outside the current vocabulary remains
   a legitimate stored value. `ls --status` checks the built-in plus configured
-  vocabulary, as `mark` does: an unknown value → 7, listing valid values.
+  vocabulary, as `mark` does: an unknown value → 2, listing valid values.
   `status` and `search` may still filter historical stored values.
 - `--contest <c>` naming a contest that does not exist, or whose
   `contest.toml` is not `valid` → 8, naming it.

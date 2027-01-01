@@ -1981,7 +1981,9 @@ fn selection_failures_create_no_workspace_records() {
         assert_eq!(doc["class"], "site");
         let message = doc["error"]["message"].as_str().unwrap();
         assert!(
-            message.contains(if requests == 0 {
+            message.contains(if url.contains('@') {
+                "unsupported: userinfo"
+            } else if requests == 0 {
                 "cpf cannot fetch this URL"
             } else {
                 "not found"

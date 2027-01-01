@@ -230,6 +230,14 @@ pub enum SelectionError {
 }
 
 impl SelectionError {
+    pub(crate) fn is_not_found(&self) -> bool {
+        match self {
+            Self::NotFound { .. } => true,
+            Self::Context { cause, .. } => cause.is_not_found(),
+            _ => false,
+        }
+    }
+
     pub(crate) fn is_ambiguous(&self) -> bool {
         match self {
             Self::Ambiguous { .. } => true,
@@ -297,7 +305,8 @@ impl fmt::Display for SelectionError {
                 write!(f, "; {detail}")
             }
             Self::State { path, reason } => {
-                write!(f, "{} is {}", crate::human::path(path), reason.replace("too_new:", "from a newer cpf version:"))
+                let separator = if reason.starts_with("the ") { ": " } else { " is " };
+                write!(f, "{}{separator}{}", crate::human::path(path), reason.replace("too_new:", "from a newer cpf version:"))
             }
             Self::NoSelection { empty: true } => f.write_str("no problems in this workspace yet; create one with cpf add <name>, or fetch one with cpf fetch <url> --switch"),
             Self::NoSelection { empty: false } => f.write_str("no problem selected; use cpf switch <ref>, --problem <ref>, or fetch with --switch"),
@@ -661,10 +670,16 @@ fn read_contest_at(
     let dir = directory.join(name.as_str());
     let metadata = fs::symlink_metadata(&dir).map_err(|error| StorageError::io(&dir, error))?;
     if storage::is_link(&metadata) {
-        return Err(invalid(format!("the path contains a symbolic link: {}", crate::human::path(&dir))));
+        return Err(invalid(format!(
+            "the path contains a symbolic link: {}",
+            crate::human::path(&dir)
+        )));
     }
     if !metadata.is_dir() {
-        return Err(invalid(format!("the path is not a directory: {}", crate::human::path(&dir))));
+        return Err(invalid(format!(
+            "the path is not a directory: {}",
+            crate::human::path(&dir)
+        )));
     }
     let path = dir.join("contest.toml");
     let document = record_result(storage::read_user_record(&path, 1, |document| {

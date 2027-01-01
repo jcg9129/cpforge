@@ -539,7 +539,9 @@ metrics = false
 
 [[capture]]
 id = "site-debug"
-columns = 110
+# Keep the config origin's temporary root on one row so the exact path
+# substitution can match it after terminal emulation.
+columns = 120
 lines = 30
 setup = "sites"
 cwd = "."

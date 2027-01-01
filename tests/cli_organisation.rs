@@ -1686,7 +1686,14 @@ fn contest_counts_are_derived_and_contest_filters_use_contest_fields() {
     let human = workspace.unchanged(&["ls", "--contests"], 0);
     let text = String::from_utf8_lossy(&human.stdout);
     assert!(text.contains("new 1, solved 2, invalid 1, unresolved 1"));
-    assert!(text.contains("Rated\t5\t"));
+    assert!(
+        text.lines().any(|line| line
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .windows(2)
+            .any(|cells| cells == ["Rated", "5"])),
+        "{text}"
+    );
     workspace.run(&["mark", "a", "solved"], 0);
     let doc = document(&workspace.unchanged(&["ls", "--contests", "--json"], 0));
     assert_eq!(

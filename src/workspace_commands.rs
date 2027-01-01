@@ -138,7 +138,7 @@ pub(crate) fn clean(apply: bool) -> Result<ExitCode, Error> {
         for (path, error) in warning.paths.iter().zip(&warning.errors) {
             crate::stderrln!(
                 "cpf: warning: leftover recovery incomplete at {}: {error}",
-                crate::human::path(&path)
+                crate::human::path(path)
             );
         }
     }
@@ -151,7 +151,10 @@ pub(crate) fn clean(apply: bool) -> Result<ExitCode, Error> {
             )));
         }
         Err(error) if error.kind() != io::ErrorKind::NotFound => {
-            return Err(Error::Workspace(format!("{}: {error}", crate::human::path(&runs))));
+            return Err(Error::Workspace(format!(
+                "{}: {error}",
+                crate::human::path(&runs)
+            )));
         }
         _ => {}
     }
@@ -159,7 +162,12 @@ pub(crate) fn clean(apply: bool) -> Result<ExitCode, Error> {
     let cache_exists = match fs::symlink_metadata(&cache) {
         Ok(_) => true,
         Err(error) if error.kind() == io::ErrorKind::NotFound => false,
-        Err(error) => return Err(Error::Workspace(format!("{}: {error}", crate::human::path(&cache)))),
+        Err(error) => {
+            return Err(Error::Workspace(format!(
+                "{}: {error}",
+                crate::human::path(&cache)
+            )));
+        }
     };
     let leftovers = reclaim_leftovers(&runs);
     let mut partial = false;
@@ -182,7 +190,10 @@ pub(crate) fn clean(apply: bool) -> Result<ExitCode, Error> {
                 match stage_cache(&guard, &child) {
                     Ok(target) => cache_reclaims.push((name, target)),
                     Err(error) => {
-                        crate::stderrln!("cpf: warning: {} not removed: {error}", crate::human::path(&child));
+                        crate::stderrln!(
+                            "cpf: warning: {} not removed: {error}",
+                            crate::human::path(&child)
+                        );
                         partial = true;
                     }
                 }
@@ -207,7 +218,7 @@ pub(crate) fn clean(apply: bool) -> Result<ExitCode, Error> {
     for (path, error) in &report.failed_probes {
         crate::stderrln!(
             "cpf: warning: kept {}: lease cannot be probed: {error}",
-            crate::human::path(&path)
+            crate::human::path(path)
         );
     }
     for failure in &report.failed_renames {
@@ -218,7 +229,7 @@ pub(crate) fn clean(apply: bool) -> Result<ExitCode, Error> {
         );
     }
     for (path, error) in &report.usage.errors {
-        crate::stderrln!("cpf: warning: {}: {error}", crate::human::path(&path));
+        crate::stderrln!("cpf: warning: {}: {error}", crate::human::path(path));
     }
     for skipped in &report.usage.skipped {
         crate::stderrln!(
@@ -230,7 +241,7 @@ pub(crate) fn clean(apply: bool) -> Result<ExitCode, Error> {
     for path in &report.non_job_entries {
         crate::stderrln!(
             "cpf: warning: unexpected entry kept: {}",
-            crate::human::path(&path)
+            crate::human::path(path)
         );
     }
     partial |= !report.failed_renames.is_empty();
@@ -321,7 +332,7 @@ pub(crate) fn clean(apply: bool) -> Result<ExitCode, Error> {
             || !reclaimed.walk.errors.is_empty()
             || !reclaimed.walk.skipped.is_empty();
         for (path, detail) in &reclaimed.external {
-            let _ = writeln!(output, "{detail}: {}", crate::human::path(&path));
+            let _ = writeln!(output, "{detail}: {}", crate::human::path(path));
         }
         for error in reclaimed.errors {
             crate::stderrln!("cpf: warning: {error}");
@@ -514,7 +525,7 @@ pub(crate) fn recovery_warnings(guard: &WorkspaceGuard<'_>) {
         for (path, error) in warning.paths.iter().zip(&warning.errors) {
             crate::stderrln!(
                 "cpf: warning: leftover recovery incomplete at {}: {error}",
-                crate::human::path(&path)
+                crate::human::path(path)
             );
         }
     }

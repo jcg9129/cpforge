@@ -349,6 +349,10 @@ cpf test [--case <id>]... [--profile <name>] [--deadline <duration>]
 cpf run [--profile <name>] [--deadline <duration>] [--cache] [--no-cache]
 ```
 
+Compiler diagnostics in human output map an exact captured source-root prefix
+back to the user's source folder, relative to the workspace. Captured output
+and report documents keep the original compiler text.
+
 `build` compiles the selected solution. `test` builds and judges enabled
 catalog tests in order; `--case` runs exactly the named ids in supplied
 order, including disabled tests on ordinary batch/interactive problems.
@@ -2745,6 +2749,7 @@ missing or not an archive root is reported, never skipped silently; a
 configuration error only makes `archive.roots` unavailable (reported):
 archive configuration errors do not exit 7. An unknown `ls --status` value
 is refused with the valid values, as for `cpf mark` (exit 2).
+Without archive roots, the listing suggests `--root <dir>` or `archive.roots`.
 There is no timeout for a slow network root:
 Ctrl-C prints what was found so far (see "Interrupting jobs"). Archive
 reads take no lock and write nothing. Listings use the frozen summary,
@@ -3546,7 +3551,8 @@ document. Plans of unchanged inputs have the same binding hash.
 `--apply --plan <hash>` compares a fresh plan before acquiring the archive-root
 lock: a mismatch prints the fresh human plan on stderr and says `the archive plan changed; review the new plan and apply it again` (8),
 with nothing written. Apply writes the `archive` JSON document; a refusal before
-publication writes an `error` document. Human output names the snapshot and outcome.
+publication writes an `error` document. Human output names the snapshot and
+outcome, including `Archived contest <name>` for a contest snapshot.
 
 Publication copies and hashes kept files into root-local staging, then checks
 all source names, kinds and sizes, including discarded entries. A changed file
@@ -3716,7 +3722,9 @@ submission data produces `submit_not_restored`. External programs and paths
 are reported as data: full paths have an existence check, while programs and
 truncated summaries have `exists: null`.
 
-A matching destination reports `already_restored` (0). Later fetch history
+A matching destination prints `already restored; nothing changed` (0); the
+JSON finding remains `already_restored`. Contest results include
+`Restored contest <name>`. Later fetch history
 records of the same identity are allowed; `status.toml` may have changed or
 be malformed. Missing or changed snapshot history records, a fetch journal,
 foreign history or other destination contents refuse restore (8). A problem

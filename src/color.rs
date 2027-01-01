@@ -197,11 +197,9 @@ fn format_clap_error(
     use clap::error::{ContextKind, ContextValue, ErrorKind};
 
     let mut command = clap_command();
-    // Parser errors already carry their own usage and suggestions. Keep their
-    // existing rendering; only cpf's raw errors need an invocation context.
-    if error.context().next().is_some() {
-        return (error.format(&mut command), None);
-    }
+    // Keep the parser's usage and suggestions, but qualify its help footer
+    // with the selected subcommand, including for an unknown flag.
+    let parser_context = error.context().next().is_some();
     command.build();
     let matches = command
         .clone()
@@ -224,6 +222,9 @@ fn format_clap_error(
         .unwrap_or(selected.get_name())
         .to_owned();
     let hint = is_subcommand.then(|| format!("{bin} --help"));
+    if parser_context {
+        return (error.format(&mut command), hint);
+    }
     // render_usage alone treats conditional requirements as optional. Use the
     // parser's missing-argument usage, including requirements such as fetch's
     // reference (required unless --history), when the command has any.

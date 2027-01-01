@@ -206,7 +206,11 @@ pub(crate) fn vocabulary(
         )));
     }
     for diagnostic in loaded.diagnostics() {
-        crate::stderrln!("cpf: {}", crate::human::diagnostic(diagnostic));
+        // Unrelated configuration errors do not block metadata edits. Present
+        // them as warnings while retaining their original severity in config.
+        let mut warning = diagnostic.clone();
+        warning.severity = Severity::Warning;
+        crate::stderrln!("cpf: {}", crate::human::diagnostic(&warning));
     }
     let mut values: Vec<_> = BUILT_INS.into_iter().map(str::to_owned).collect();
     if let Some(custom) = loaded

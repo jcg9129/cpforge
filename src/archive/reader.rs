@@ -582,9 +582,9 @@ pub(crate) fn human(results: &search::Results) -> String {
         let _ = writeln!(
             output,
             "{}: {}: {}",
-            finding.path.display(),
-            finding.kind,
-            finding.message
+            crate::human::path(&finding.path),
+            crate::human::human(finding.kind),
+            crate::human::diagnostic_paths(&finding.message)
         );
     }
     output

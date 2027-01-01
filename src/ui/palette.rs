@@ -656,8 +656,8 @@ fn result_lines(palette: &Palette) -> Box<dyn Iterator<Item = Line<'static>> + '
         })));
     };
     let header = Line::from(format!(
-        "Exit {:?}{}",
-        result.code,
+        "cpf {}{}",
+        crate::human::process_exit(result.code),
         result
             .error
             .as_ref()
@@ -1239,6 +1239,40 @@ mod tests {
                 .collect::<String>();
             assert!(text.contains("Command palette"));
             assert!(text.contains(r"\x1B\xFF"));
+        }
+    }
+
+    #[test]
+    fn command_result_renders_exit_status_without_rust_values() {
+        for (code, expected) in [
+            (Some(8), "cpf exited with code 8"),
+            (None, "cpf was terminated"),
+        ] {
+            let palette = Palette {
+                result: Some(Box::new(Captured {
+                    code,
+                    ..Captured::default()
+                })),
+                ..Palette::default()
+            };
+            let mut terminal =
+                ratatui::Terminal::new(ratatui::backend::TestBackend::new(80, 24)).unwrap();
+            terminal
+                .draw(|frame| {
+                    result_view(
+                        &palette,
+                        frame,
+                        frame.area(),
+                        Theme::new(true),
+                        &Default::default(),
+                    )
+                })
+                .unwrap();
+            let text = super::super::test_support::buffer_text(terminal.backend().buffer());
+            assert!(text.contains(expected), "{text}");
+            for forbidden in ["Some(", "None", "{ "] {
+                assert!(!text.contains(forbidden), "{text}");
+            }
         }
     }
 }

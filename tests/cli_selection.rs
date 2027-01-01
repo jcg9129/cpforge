@@ -329,7 +329,7 @@ fn invalid_state_is_refused_byte_identically_only_when_needed_by_current() {
         ("schema = 1\ncurrent_problem = 'other:A'\n", "malformed"),
         (
             "schema = 2\ncurrent_problem = []\nunknown = true\n",
-            "too_new",
+            "newer cpf version",
         ),
     ] {
         workspace.state(text);
@@ -1140,7 +1140,10 @@ fn contest_classification_precedes_label_lookup_and_binding_is_never_corrected()
             "schema = 1\n[[problem]]\nid = 'cses:1068'\nlabel = 'A'\n[[problem]]\nid = 'cses:1068'\nlabel = 'B'\n",
             "malformed",
         ),
-        ("schema = 2\n[contest]\nid = []\nproblem = 5\n", "newer cpf version"),
+        (
+            "schema = 2\n[contest]\nid = []\nproblem = 5\n",
+            "newer cpf version",
+        ),
         (
             "schema = 1\n[[problem]]\nid = 'cses:0'\nlabel = 'A'\n",
             "malformed",
@@ -1256,7 +1259,7 @@ fn status_and_fsck_report_remote_binding_mismatches_and_keep_records() {
         &workspace.run("", &["status", "contest:atcoder-abc400"]),
         8,
         &[
-            "the problem identity does not match its folder",
+            "the contest identity does not match its folder",
             "contest.toml",
         ],
     );
@@ -1265,7 +1268,8 @@ fn status_and_fsck_report_remote_binding_mismatches_and_keep_records() {
     assert!(
         String::from_utf8_lossy(&output.stdout)
             .lines()
-            .any(|line| line.contains("contest.toml") && line.contains("the contest identity does not match its folder")),
+            .any(|line| line.contains("contest.toml")
+                && line.contains("the contest identity does not match its folder")),
         "{output:?}"
     );
     assert!(
@@ -1412,7 +1416,11 @@ fn linked_contest_entries_are_refused() {
         vec!["switch", "l/A"],
         vec!["status", "l/A"],
     ] {
-        failure(&workspace.run("", &args), 8, &["l/A", "the path contains a symbolic link"]);
+        failure(
+            &workspace.run("", &args),
+            8,
+            &["l/A", "the path contains a symbolic link"],
+        );
     }
     // Remove the link explicitly; never let fixture cleanup traverse a junction.
     #[cfg(unix)]
@@ -1665,16 +1673,23 @@ fn selection_messages_distinguish_empty_workspace_and_unselected_problems() {
 #[test]
 fn lookup_errors_name_positional_flag_and_saved_selection_sources() {
     let w = Workspace::new();
-    for args in [
-        vec!["notes", "nope"],
-        vec!["edit", "nope", "--path"],
-        vec!["archive", "nope"],
-        vec!["fetch", "nope", "--offline"],
-    ] {
+    for args in [vec!["notes", "nope"], vec!["edit", "nope", "--path"]] {
         let output = w.run("", &args);
         let text = String::from_utf8_lossy(&output.stderr);
         assert!(text.contains("argument \"nope\""), "{args:?}: {text}");
         assert!(!text.contains("--problem flag"), "{text}");
+    }
+    for (args, expected) in [
+        (
+            vec!["archive", "nope"],
+            "no problem \"nope\" (see cpf ls); to archive a contest use contest:nope",
+        ),
+        (
+            vec!["fetch", "nope", "--offline"],
+            "\"nope\" is not a URL or an existing problem; see cpf fetch --help",
+        ),
+    ] {
+        failure(&w.run("", &args), 8, &[expected]);
     }
     let output = w.run("", &["--problem", "nope", "notes"]);
     assert!(

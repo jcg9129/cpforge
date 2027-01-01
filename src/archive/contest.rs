@@ -1114,7 +1114,14 @@ pub(super) fn run(
         let plan = plan_contest(args, config.clone())?;
         if args.apply && args.plan.as_ref().is_some_and(|p| p != &plan.snapshot.plan) {
             if !args.json {
-                eprint!("{}", String::from_utf8_lossy(&super::human_plan(&plan.document, args, config.as_deref())));
+                eprint!(
+                    "{}",
+                    String::from_utf8_lossy(&super::human_plan(
+                        &plan.document,
+                        args,
+                        config.as_deref()
+                    ))
+                );
             }
             return Err(Error::Workspace(crate::human::human("plan_changed")));
         }

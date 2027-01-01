@@ -415,7 +415,16 @@ fn resolve(root: &Path, cwd: &Path, operand: &str) -> Result<Resolved, Error> {
     let document = if let Some(contest) = operand.strip_prefix("contest:") {
         selection::read_contest(root, contest)?
     } else {
-        let selected = selection::resolve_argument(root, cwd, (operand != ".").then_some(operand))?;
+        let selected = selection::resolve_argument(root, cwd, (operand != ".").then_some(operand))
+            .map_err(|error| {
+                if error.is_not_found() {
+                    Error::Workspace(format!(
+                        "{operand:?} is not a URL or an existing problem; see cpf fetch --help"
+                    ))
+                } else {
+                    error.into()
+                }
+            })?;
         if matches!(selected.identity, crate::names::ProblemIdentity::Local(_)) {
             return Err(Error::Workspace("a local problem cannot be fetched".into()));
         }

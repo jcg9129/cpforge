@@ -1338,7 +1338,7 @@ fn existing_snapshots_are_reported_without_applying_conflict_policy() {
             }
             let out = f.unchanged(c, 0);
             let stderr = String::from_utf8(out.stderr).unwrap();
-            assert_eq!(stderr.matches("existing_snapshot:").count(), 2, "{stderr}");
+            assert_eq!(stderr.matches("existing snapshot:").count(), 2, "{stderr}");
             assert!(
                 stderr.find(newer).unwrap() < stderr.find(older).unwrap(),
                 "{stderr}"
@@ -1382,9 +1382,9 @@ fn existing_snapshots_are_reported_without_applying_conflict_policy() {
         c.arg("--to").arg(&f.archive.0);
         let out = f.unchanged(c, 0);
         let stderr = String::from_utf8(out.stderr).unwrap();
-        assert_eq!(stderr.matches("existing_snapshot:").count(), 1, "{stderr}");
+        assert_eq!(stderr.matches("existing snapshot:").count(), 1, "{stderr}");
         assert!(
-            stderr.contains("snapshot_invalid:") && stderr.contains(newer),
+            stderr.contains("snapshot invalid:") && stderr.contains(newer),
             "{stderr}"
         );
     }

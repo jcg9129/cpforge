@@ -322,8 +322,14 @@ fn human(status: &ProblemStatus, output: &mut String) {
                 )
                 .replace("fetch_incomplete:", "download is unfinished:")
                 .replace("history_blocked:", "could not read download history:")
-                .replace("fetch_inconsistent", "download records disagree; run cpf fsck")
-                .replace("invalid [files] created entry:", "could not check a file listed in [files].created:")
+                .replace(
+                    "fetch_inconsistent",
+                    "download records disagree; run cpf fsck"
+                )
+                .replace(
+                    "invalid [files] created entry:",
+                    "could not check a file listed in [files].created:"
+                )
         );
     }
 }

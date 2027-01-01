@@ -30,6 +30,17 @@ pub enum Kind {
     Duration,
     List,
 }
+impl Kind {
+    fn label(&self) -> &'static str {
+        match self {
+            Self::Text => "text",
+            Self::Choice(_) => "choice",
+            Self::Flag => "toggle",
+            Self::Duration => "duration",
+            Self::List => "list",
+        }
+    }
+}
 #[derive(Debug)]
 pub struct Field {
     pub arg: Arg,
@@ -574,9 +585,9 @@ pub fn view(
     );
     if !form.reviewing {
         text.push_str(&format!(
-            "{} ({:?}): {}{}\n{}\n{}\n",
+            "{} ({}): {}{}\n{}\n{}\n",
             field.arg.get_id(),
-            field.kind,
+            field.kind.label(),
             doc::clean(&field.value),
             if field.present && field.value.is_empty() {
                 "[enabled without value]"
@@ -780,6 +791,7 @@ mod tests {
                     .collect::<String>();
                 assert!(text.contains("Final argv"));
                 assert!(text.contains("--color never"));
+                assert!(!text.contains("Choice(["), "{text}");
             }
             let mut invalid = Form::new("stress").unwrap();
             set(&mut invalid, "time", "forever");

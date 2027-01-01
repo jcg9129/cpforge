@@ -400,12 +400,17 @@ pub(super) fn apply(plan: &mut SnapshotPlan) -> Result<(Value, ExitCode), Error>
         .acquire_with_options("archive snapshot", options())
         .map_err(storage_error)?;
     if let Some(warning) = guard.recovery_warning() {
-        eprintln!("cpf: {warning:?}");
+        for (path, error) in warning.paths.iter().zip(&warning.errors) {
+            eprintln!(
+                "cpf: warning: archive recovery is incomplete at {}: {error}",
+                crate::human::path(path)
+            );
+        }
     }
     guard.check_layout(&plan.layout).map_err(storage_error)?;
     let (existing, findings) = snapshots::discover(&plan.root, &plan.layout, &plan.identity)?;
     for finding in findings {
-        eprintln!("cpf: {finding}");
+        eprintln!("cpf: {}", crate::human::finding(&finding));
     }
     if let Some(newest) = existing.first() {
         if plan.on_existing == "reuse-identical" && equivalent(plan, newest) {
@@ -480,9 +485,21 @@ pub(super) fn apply(plan: &mut SnapshotPlan) -> Result<(Value, ExitCode), Error>
 
 pub(super) fn discard(guard: &ArchiveRootGuard<'_>, sid: &str) {
     match guard.discard_stage(sid) {
-        Err(error) => eprintln!("cpf: RecoveryIncomplete: {error}"),
+        Err(error) => eprintln!("cpf: warning: snapshot staging cleanup is incomplete: {error}"),
         Ok(report) if !report.errors.is_empty() || !report.skipped.is_empty() => {
-            eprintln!("cpf: RecoveryIncomplete: snapshot staging cleanup: {report:?}")
+            for (path, error) in report.errors {
+                eprintln!(
+                    "cpf: warning: snapshot staging cleanup is incomplete at {}: {error}",
+                    crate::human::path(&path)
+                );
+            }
+            for skipped in report.skipped {
+                eprintln!(
+                    "cpf: warning: snapshot staging cleanup skipped {}: {}",
+                    crate::human::path(&skipped.path),
+                    crate::human::skip_reason(skipped.reason)
+                );
+            }
         }
         Ok(_) => {}
     }

@@ -8,6 +8,25 @@ fn cpf(args: &[&str]) -> Output {
 }
 
 #[test]
+fn unknown_flags_keep_real_suggestions_and_name_the_subcommand_help() {
+    for flag in ["--verbos", "--jsonn"] {
+        let output = cpf(&["--color", "never", "test", flag]);
+        assert_eq!(output.status.code(), Some(2), "{output:?}");
+        assert!(output.stdout.is_empty(), "{output:?}");
+        let text = String::from_utf8_lossy(&output.stderr);
+        assert!(text.contains("'cpf test --help'"), "{text}");
+        if flag == "--jsonn" {
+            assert!(text.contains("similar argument exists: '--json'"), "{text}");
+        }
+        // cpf has no --verbose flag to suggest for --verbos.
+        assert!(
+            !text.contains("similar argument exists: '--verbose'"),
+            "{text}"
+        );
+    }
+}
+
+#[test]
 fn help_succeeds() {
     for flag in ["--help", "-h"] {
         let output = cpf(&[flag]);

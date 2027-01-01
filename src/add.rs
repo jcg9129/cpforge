@@ -42,7 +42,7 @@ pub(crate) fn add(
         for (path, error) in warning.paths.iter().zip(&warning.errors) {
             report.warnings.push(format!(
                 "leftover recovery incomplete at {}: {error}",
-                crate::human::path(&path)
+                crate::human::path(path)
             ));
         }
     }
@@ -501,9 +501,10 @@ fn clean_stage(guard: &WorkspaceGuard<'_>, stage: &Path, report: &mut Report) {
         Ok(walk) if walk.errors.is_empty() && walk.skipped.is_empty() => {}
         Ok(walk) => {
             for (path, error) in walk.errors {
-                report
-                    .warnings
-                    .push(format!("cleanup pending: {}: {error}", crate::human::path(&path)));
+                report.warnings.push(format!(
+                    "cleanup pending: {}: {error}",
+                    crate::human::path(&path)
+                ));
             }
             for skipped in walk.skipped {
                 report.warnings.push(format!(
@@ -530,21 +531,22 @@ fn read_template(path: &Path) -> Result<Vec<u8>, Error> {
         // Never block on a FIFO named as the template.
         options.custom_flags(libc::O_NONBLOCK | libc::O_CLOEXEC);
     }
-    let mut file = options
-        .open(path)
-        .map_err(|error| Error::Config(format!("template {}: {error}", crate::human::path(&path))))?;
-    let metadata = file
-        .metadata()
-        .map_err(|error| Error::Config(format!("template {}: {error}", crate::human::path(&path))))?;
+    let mut file = options.open(path).map_err(|error| {
+        Error::Config(format!("template {}: {error}", crate::human::path(path)))
+    })?;
+    let metadata = file.metadata().map_err(|error| {
+        Error::Config(format!("template {}: {error}", crate::human::path(path)))
+    })?;
     if !metadata.is_file() {
         return Err(Error::Config(format!(
             "template {} is not a regular file",
-            crate::human::path(&path)
+            crate::human::path(path)
         )));
     }
     let mut bytes = Vec::new();
-    file.read_to_end(&mut bytes)
-        .map_err(|error| Error::Config(format!("template {}: {error}", crate::human::path(&path))))?;
+    file.read_to_end(&mut bytes).map_err(|error| {
+        Error::Config(format!("template {}: {error}", crate::human::path(path)))
+    })?;
     Ok(bytes)
 }
 

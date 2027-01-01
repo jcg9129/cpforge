@@ -308,8 +308,21 @@ fn plan(
     let guard = lock.acquire("archive plan")?;
     crate::workspace_commands::recovery_warnings(&guard);
     let root = guard.root().to_path_buf();
-    let selected =
-        selection::resolve_argument(&root, &cwd, args.target.as_deref().filter(|t| *t != "."))?;
+    let selected = selection::resolve_argument(
+        &root,
+        &cwd,
+        args.target.as_deref().filter(|t| *t != "."),
+    )
+    .map_err(|error| {
+        if error.is_not_found() {
+            if let Some(target) = args.target.as_deref().filter(|t| !t.contains([':', '/'])) {
+                return Error::Workspace(format!(
+                    "no problem {target:?} (see cpf ls); to archive a contest use contest:{target}"
+                ));
+            }
+        }
+        error.into()
+    })?;
     let identity = selected.identity.to_string();
     if identity.len() > 256 {
         return Err(Error::Workspace("identity_too_long".into()));
@@ -726,7 +739,7 @@ pub(crate) fn run(
             }
             let mut planned = plan(&args, config.clone(), None)?;
             for finding in &planned.snapshot_findings {
-                eprintln!("cpf: {finding}");
+                eprintln!("cpf: {}", crate::human::finding(finding));
             }
             if args.apply
                 && args
@@ -734,12 +747,19 @@ pub(crate) fn run(
                     .as_ref()
                     .is_some_and(|hash| hash != &planned.snapshot.plan)
             {
-                eprint!("{}", String::from_utf8_lossy(&human_plan(&planned.document, &args, config.as_deref())));
+                eprint!(
+                    "{}",
+                    String::from_utf8_lossy(&human_plan(
+                        &planned.document,
+                        &args,
+                        config.as_deref()
+                    ))
+                );
                 return Err(Error::Workspace(crate::human::human("plan_changed")));
             }
             let (value, exit) = if args.apply {
                 for warning in publish::warnings(&planned.document) {
-                    eprintln!("cpf: {}", crate::human::human(warning));
+                    eprintln!("cpf: {}", crate::human::finding(warning));
                 }
                 publish::apply(&mut planned.snapshot)?
             } else {
@@ -818,7 +838,11 @@ fn human_plan(document: &Value, args: &crate::cli::ArchiveArgs, config: Option<&
         v["target"]["identity"].as_str().unwrap_or("?").to_owned()
     };
     let quote = |word: &str| {
-        if !word.is_empty() && word.bytes().all(|b| b.is_ascii_alphanumeric() || b"-_.:/".contains(&b)) {
+        if !word.is_empty()
+            && word
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b"-_.:/".contains(&b))
+        {
             word.to_owned()
         } else {
             format!("'{}'", word.replace('\'', "'\"'\"'"))
@@ -826,7 +850,10 @@ fn human_plan(document: &Value, args: &crate::cli::ArchiveArgs, config: Option<&
     };
     let mut command = String::from("Apply with: cpf");
     if let Some(config) = config {
-        command.push_str(&format!(" --config {}", quote(&config.display().to_string())));
+        command.push_str(&format!(
+            " --config {}",
+            quote(&config.display().to_string())
+        ));
     }
     command.push_str(&format!(" archive {}", quote(&target)));
     for (flag, value) in [
@@ -839,7 +866,10 @@ fn human_plan(document: &Value, args: &crate::cli::ArchiveArgs, config: Option<&
             command.push_str(&format!(" --{flag} {}", quote(&value)));
         }
     }
-    command.push_str(&format!(" --apply --plan {}\n", v["plan"].as_str().unwrap_or("?")));
+    command.push_str(&format!(
+        " --apply --plan {}\n",
+        v["plan"].as_str().unwrap_or("?")
+    ));
     out.extend(command.as_bytes());
     out
 }
@@ -852,6 +882,25 @@ fn human(document: &Value) -> Vec<u8> {
         wire::decode_native(&serde_json::to_vec(v).expect("native path"))
             .map(PathBuf::from)
             .ok()
+    };
+    let snapshot_line = |out: &mut String, snapshot: &serde_json::Value| {
+        if let Some(id) = snapshot["id"].as_str() {
+            let state = if snapshot["complete"] == true {
+                "complete"
+            } else {
+                "incomplete"
+            };
+            let snapshot = native_path(&snapshot["root"])
+                .map(|root| root.join(snapshot["path"].as_str().unwrap_or(id)));
+            let _ = writeln!(
+                out,
+                "  snapshot: {} ({state})",
+                snapshot
+                    .as_deref()
+                    .map(crate::human::path)
+                    .unwrap_or_else(|| id.into())
+            );
+        }
     };
     let mut out = String::new();
     match v["document"].as_str().unwrap_or("") {
@@ -928,23 +977,7 @@ fn human(document: &Value) -> Vec<u8> {
         "archive" => {
             for problem in v["problems"].as_array().into_iter().flatten() {
                 let _ = writeln!(out, "Archived {}", text(&problem["problem"]));
-                if let Some(id) = problem["snapshot"]["id"].as_str() {
-                    let state = if problem["snapshot"]["complete"] == true {
-                        "complete"
-                    } else {
-                        "incomplete"
-                    };
-                    let snapshot = native_path(&problem["snapshot"]["root"])
-                        .map(|root| root.join(problem["snapshot"]["path"].as_str().unwrap_or(id)));
-                    let _ = writeln!(
-                        out,
-                        "  snapshot: {} ({state})",
-                        snapshot
-                            .as_deref()
-                            .map(crate::human::path)
-                            .unwrap_or_else(|| id.into())
-                    );
-                }
+                snapshot_line(&mut out, &problem["snapshot"]);
                 for key in ["retirement", "reason"] {
                     if let Some(value) = problem[key].as_str() {
                         let _ = writeln!(out, "  {}", crate::human::human(value));
@@ -980,7 +1013,20 @@ fn human(document: &Value) -> Vec<u8> {
                     }
                 }
             }
-            if v["problems"].as_array().is_none_or(Vec::is_empty) {
+            if let Some(contest) = v["contest"]["contest"].as_str() {
+                let _ = writeln!(out, "Archived contest {contest}");
+                snapshot_line(&mut out, &v["contest"]["snapshot"]);
+                let _ = writeln!(
+                    out,
+                    "  contest directory: {}",
+                    if v["contest"]["retired"] == true {
+                        "retired"
+                    } else {
+                        "kept"
+                    }
+                );
+            }
+            if out.is_empty() {
                 out.push_str("Archive recovery finished.\n");
             }
         }
@@ -998,7 +1044,7 @@ fn human(document: &Value) -> Vec<u8> {
                     crate::human::human(&text(&problem["history"]))
                 );
             }
-            if let Some(contest) = v["contest"]["identity"].as_str() {
+            if let Some(contest) = v["contest"].as_str() {
                 let _ = writeln!(out, "Restored contest {contest}");
             }
             for omission in v["omissions"].as_array().into_iter().flatten() {
@@ -1028,7 +1074,7 @@ fn human(document: &Value) -> Vec<u8> {
     for key in ["warnings", "findings"] {
         for warning in v[key].as_array().into_iter().flatten() {
             if let Some(warning) = warning.as_str() {
-                let _ = writeln!(out, "  note: {}", crate::human::human(warning));
+                let _ = writeln!(out, "  note: {}", crate::human::finding(warning));
             }
         }
     }

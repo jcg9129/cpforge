@@ -381,8 +381,8 @@ fn command_loaded(picker: &mut Picker, name: &str, loaded: super::palette::Loade
     picker.note = match loaded.result {
         Ok(captured) => captured.error.clone().unwrap_or_else(|| {
             format!(
-                "{name}: exit {:?} · {}",
-                captured.code,
+                "{name}: cpf {} · {}",
+                crate::human::process_exit(captured.code),
                 clean(&String::from_utf8_lossy(&captured.stdout))
             )
         }),
@@ -394,6 +394,36 @@ fn command_loaded(picker: &mut Picker, name: &str, loaded: super::palette::Loade
 mod tests {
     use super::*;
     use ratatui::{Terminal, backend::TestBackend};
+
+    #[test]
+    fn completed_command_note_renders_a_plain_exit_status() {
+        for (code, expected) in [
+            (Some(3), "cpf exited with code 3"),
+            (None, "cpf was terminated"),
+        ] {
+            let mut picker = picker();
+            command_loaded(
+                &mut picker,
+                "hello",
+                super::super::palette::Loaded {
+                    epoch: 0,
+                    plan: false,
+                    result: Ok(Box::new(super::super::runner::Captured {
+                        code,
+                        ..Default::default()
+                    })),
+                },
+            );
+            let mut terminal = Terminal::new(TestBackend::new(100, 20)).unwrap();
+            terminal
+                .draw(|frame| picker.draw(frame, Theme::new(true)))
+                .unwrap();
+            let text = super::super::test_support::buffer_text(terminal.backend().buffer());
+            assert!(text.contains(expected), "{text}");
+            assert!(!text.contains("Some("), "{text}");
+            assert!(!text.contains("None"), "{text}");
+        }
+    }
 
     #[test]
     fn configured_selection_reaches_problem_picker_cells() {

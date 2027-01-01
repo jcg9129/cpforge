@@ -13,11 +13,10 @@ pub fn workspace_path(root: &Path, path: &Path) -> String {
     }
 }
 pub fn path(path: &Path) -> String {
-    workspace_root()
-        .map_or_else(
-            || path.display().to_string(),
-            |root| workspace_path(&root, path),
-        )
+    workspace_root().map_or_else(
+        || path.display().to_string(),
+        |root| workspace_path(&root, path),
+    )
 }
 fn workspace_root() -> Option<std::path::PathBuf> {
     let cwd = std::env::current_dir().ok()?;
@@ -25,10 +24,23 @@ fn workspace_root() -> Option<std::path::PathBuf> {
 }
 /// Relativize paths embedded in cpf's diagnostics, preserving filenames and user text.
 pub fn diagnostic_paths(text: &str) -> String {
-    workspace_root().map_or_else(
-        || text.into(),
-        |root| replace_path_prefix(text, &root, ""),
-    )
+    workspace_root().map_or_else(|| text.into(), |root| replace_path_prefix(text, &root, ""))
+}
+/// A finding may have a wire classification followed by a path or user text.
+/// Translate that classification alone so underscores in filenames survive.
+pub fn finding(message: &str) -> String {
+    let (kind, detail) = message.split_once(": ").unwrap_or((message, ""));
+    let mut text =
+        if kind.contains('_') && kind.bytes().all(|b| b.is_ascii_lowercase() || b == b'_') {
+            human(kind)
+        } else {
+            kind.to_owned()
+        };
+    if !detail.is_empty() {
+        text.push_str(": ");
+        text.push_str(detail);
+    }
+    diagnostic_paths(&text)
 }
 pub fn collision_reason(reason: crate::names::CollisionReason) -> &'static str {
     use crate::names::CollisionReason;
@@ -138,7 +150,7 @@ fn diagnostic_text(d: &crate::config::Diagnostic, include_severity: bool) -> Str
     } else {
         String::new()
     };
-    let mut text = format!("{severity}{prefix}{key}{}", d.message);
+    let mut text = format!("{severity}{prefix}{key}{}", diagnostic_paths(&d.message));
     if let Some(other) = &d.second_origin {
         text.push_str(&format!(" (defined in {}", path(&other.file)));
         if let Some(line) = other.line {
@@ -386,6 +398,22 @@ pub fn chip(token: &str) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn finding_classification_does_not_rewrite_paths_or_user_text() {
+        assert_eq!(
+            finding("snapshot_invalid: /archive/my_folder/p-1: bad_key"),
+            "snapshot invalid: /archive/my_folder/p-1: bad_key"
+        );
+        assert_eq!(
+            finding("/archive/my_folder: not readable"),
+            "/archive/my_folder: not readable"
+        );
+        assert_eq!(
+            finding("already_restored"),
+            "already restored; nothing changed"
+        );
+    }
 
     #[test]
     fn paths_are_relative_only_inside_the_workspace_and_source_mapping_is_exact() {

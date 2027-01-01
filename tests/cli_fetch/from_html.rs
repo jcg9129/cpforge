@@ -209,7 +209,7 @@ fn every_other_adapter_refuses_without_reading_or_writing() {
         ],
         12,
     );
-    assert!(String::from_utf8_lossy(&output.stderr).contains("no_parser"));
+    assert!(String::from_utf8_lossy(&output.stderr).contains("no parser"));
     assert_eq!(tree(&f.0.0), before);
 }
 

@@ -600,7 +600,8 @@ mod execution {
         assert_eq!(raw(&report)["coverage"]["kind"], "skipped");
         assert_eq!(raw(&report)["coverage"]["reason"], "build_not_succeeded");
         assert!(raw(&report)["run"].is_null());
-        assert!(fs::metadata(dir.join("r00000/out/stderr")).unwrap().len() > 0);
+        let captured = fs::read_to_string(dir.join("r00000/out/stderr")).unwrap();
+        assert!(captured.contains("inputs/src/main.cpp"), "{captured}");
     }
 
     #[test]
