@@ -548,8 +548,9 @@ impl JobCommand for TestRunCommand {
             .as_ref()
             .is_some_and(|t| t.debug.is_some())
         {
+            // Debug builds exist only on Linux and macOS.
+            #[cfg(any(target_os = "linux", target_os = "macos"))]
             for test in &data.tests {
-                #[cfg(any(target_os = "linux", target_os = "macos"))]
                 if let (Some(target), Some(check)) = (
                     &data.target,
                     data.details.target.as_ref().and_then(|t| t.check.as_ref()),

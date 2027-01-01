@@ -190,9 +190,9 @@ fn strict_pause_threshold_and_explicit_gap_markers() {
     let data = Data::parse(&meta, &events, raw, false);
     assert_valid(&data);
     assert!(
-        data.rows
-            .iter()
-            .any(|r| matches!(&r.kind, Kind::Marker(s) if s.contains("3 records / 0 bytes dropped")))
+        data.rows.iter().any(
+            |r| matches!(&r.kind, Kind::Marker(s) if s.contains("3 records / 0 bytes dropped"))
+        )
     );
 }
 
