@@ -517,12 +517,18 @@ pub fn plan(bytes: &[u8]) -> doc::Result<Output> {
     }
     let irreversible = value["problems"].as_array().is_some_and(|problems| {
         problems.iter().any(|p| {
-            p["cleanup"] == "delete"
-                && p["omissions"]
-                    .as_array()
-                    .is_some_and(|omissions| !omissions.is_empty())
+            p["decision"] == "retire"
+                && p["omissions"].as_array().is_some_and(|omissions| {
+                    omissions.iter().any(|o| {
+                        o["what"] == "submit" && o["count"].as_u64().is_some_and(|n| n > 0)
+                    })
+                })
         })
     });
+    lines.push("Cleanup: changed files go to quarantine; discarded problem files go to quarantine when deleting".into());
+    if irreversible {
+        lines.push("Delete omitted submission versions in .cpforge/submit/; their bytes are not in the snapshot".into());
+    }
     Ok(Output {
         irreversible,
         lines,
@@ -900,9 +906,9 @@ pub fn loaded(state: &mut State, loaded: Loaded) -> Vec<Effect> {
                         },
                         state.flows.lines.clone(),
                         if output.irreversible {
-                            "Cannot be undone: omitted files will be deleted"
+                            "Cannot be undone: omitted submission versions will be deleted"
                         } else {
-                            "Undo: cpf restore <snapshot> (snapshot ID is shown after Apply)"
+                            "Undo: cpf restore <snapshot>; omitted files remain in trash/quarantine"
                         }
                         .into(),
                         if output.irreversible {
@@ -1133,7 +1139,7 @@ mod tests {
     }
 
     #[test]
-    fn delete_cleanup_requires_yes_only_when_snapshot_omits_files() {
+    fn archive_requires_yes_for_omitted_submission_versions_not_quarantined_notes() {
         let fixtures: serde_json::Value = serde_json::from_slice(include_bytes!(
             "../report/wire/fixtures/archive_plan_documents.json"
         ))
@@ -1141,7 +1147,20 @@ mod tests {
         let mut state = State::new(true);
         open(&mut state, "archive");
         state.flows.form = None;
-        let output = plan(&serde_json::to_vec(&fixtures[1]).unwrap()).unwrap();
+        assert!(
+            !plan(&serde_json::to_vec(&fixtures[1]).unwrap())
+                .unwrap()
+                .irreversible
+        );
+        let mut fixture = fixtures[1].clone();
+        fixture["problems"][0]["decision"] = "retire".into();
+        assert!(
+            !plan(&serde_json::to_vec(&fixture).unwrap())
+                .unwrap()
+                .irreversible
+        );
+        fixture["problems"][0]["omissions"][0]["what"] = "submit".into();
+        let output = plan(&serde_json::to_vec(&fixture).unwrap()).unwrap();
         assert!(output.irreversible);
         let epoch = state.flows.epoch;
         loaded(
@@ -1164,7 +1183,7 @@ mod tests {
             review
                 .lines
                 .iter()
-                .any(|line| line.contains("Not in snapshot: 1 notes files"))
+                .any(|line| line.contains("Not in snapshot: 1 submit files"))
         );
         super::super::confirmation::answer(&mut state, true);
         assert!(!state.flows.running);

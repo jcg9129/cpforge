@@ -107,7 +107,11 @@ pub(in crate::archive) fn bytes(path: &Path, limit: usize) -> Result<Option<Vec<
         Err(e) => Err(io(path, e)),
     }
 }
-pub(super) fn json(path: &Path, kind: &str, limit: usize) -> Result<Option<Json>, Error> {
+pub(in crate::archive) fn json(
+    path: &Path,
+    kind: &str,
+    limit: usize,
+) -> Result<Option<Json>, Error> {
     let Some(bytes) = bytes(path, limit)? else {
         return Ok(None);
     };

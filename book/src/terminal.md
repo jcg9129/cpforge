@@ -353,7 +353,7 @@ Apply refuses and asks you to open the action again to plan again.
 
 | Action / palette command | Confirmation | Undo / reason |
 |---|---|---|
-| Archive (`archive --apply`, including resume/close) | Apply/Cancel; exact `yes` if delete cleanup discards files outside the snapshot | `cpf restore <snapshot>`; omitted deleted bytes cannot be restored |
+| Archive (`archive --apply`, including resume/close) | Apply/Cancel; exact `yes` if retirement/resume deletes omitted submission versions | `cpf restore <snapshot>`; discarded problem files remain in trash/quarantine. Omitted submission versions have no snapshot copy |
 | Restore | Apply/Cancel | Archive the restored copy; existing destinations are refused |
 | Fetch, including selected contest tasks | Apply/Cancel; exact `yes` if an existing Library Checker `checker.cpp` or oj.uz `attachments.zip` may be replaced | Earlier sample revisions and edited samples remain; register/enable them again. Old downloaded root-asset bytes have no local undo |
 | Force-kill (repeat Cancel), quit or close a work tab with a running/queued job | Apply/Cancel | Open the tab and rerun the job; partial output may remain |
@@ -375,6 +375,12 @@ Every UI action descriptor has an explicit confirmation class. The current
 CLI has no snapshot-pruning command and no command that removes test files or
 a tag database; untag edits reversible tag membership. Automatically rebuilt
 cache contents are recoverable; historical job outputs are not.
+Archive delete cleanup quarantines discarded problem files, so omitted notes
+or samples do not require `yes`. Submission versions in `.cpforge/submit/`
+are omitted by default and are deleted when retiring a problem; include them
+in the archive keep profile to retain a snapshot copy. Resume reviews those
+remaining files too. A new fetched root asset or a changed resume inventory
+after review refuses Apply and asks you to plan again.
 
 ## Fetch problems
 

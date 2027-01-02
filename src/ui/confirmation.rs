@@ -44,10 +44,22 @@ pub struct Confirmation {
     pub workspace: String,
     pub job: String,
     pub started: Option<std::time::Instant>,
+    pub stress_job: bool,
     pub pending: Pending,
 }
 pub fn workspace(state: &State) -> String {
-    format!("{:?}", state.problems)
+    let layout = state.palette.cwd.as_deref().and_then(|cwd| {
+        let root = crate::workspace::find_root(cwd).ok()?;
+        crate::workspace::layout::Layout::read(&root).ok()
+    });
+    format!("{:?}:{:?}:{layout:?}", state.palette.cwd, state.problems)
+}
+fn job(state: &State) -> (&str, Option<std::time::Instant>) {
+    if state.stress.running {
+        (&state.stress.live.job, state.stress.live.started)
+    } else {
+        (&state.live.job, state.live.started)
+    }
 }
 /// Resolve presentation paths using the workspace's recorded layout, rather
 /// than treating a durable identity/key as a relative directory.
@@ -83,8 +95,9 @@ impl Confirmation {
             scroll: 0,
             screen: state.screen,
             workspace: workspace(state),
-            job: state.live.job.clone(),
-            started: state.live.started,
+            job: job(state).0.into(),
+            started: job(state).1,
+            stress_job: state.stress.running,
             pending,
         }
     }
@@ -128,8 +141,9 @@ pub fn answer(state: &mut State, apply: bool) -> Vec<Effect> {
         || confirm.workspace != workspace(state)
         || (matches!(confirm.pending, Pending::Action(_))
             && (!state.active
-                || confirm.job != state.live.job
-                || confirm.started != state.live.started));
+                || confirm.job != job(state).0
+                || confirm.started != job(state).1
+                || confirm.stress_job != state.stress.running));
     if stale {
         cancel(state);
         state.note =
@@ -172,7 +186,7 @@ pub fn action(state: &mut State, action: Action) -> Vec<Effect> {
     };
     state.flows.archive = Some(Confirmation::new(
         state,
-        format!("{title} {}", state.live.job),
+        format!("{title} {}", job(state).0),
         vec!["Terminate the running job; partial output may be retained in .cpforge/runs/".into()],
         "Undo: run the job again".into(),
         Class::Recoverable,
@@ -510,6 +524,30 @@ mod tests {
         assert!(press(&mut state, KeyCode::Enter).is_empty());
         assert_eq!(state.live.cancels, 0);
         assert!(state.note.contains("nothing changed"));
+    }
+    #[test]
+    fn force_kill_captures_the_stress_job_instead_of_the_previous_test_job() {
+        for replaced in [false, true] {
+            let mut state = State::new(true);
+            state.active = true;
+            state.live.job = "previous-test".into();
+            state.stress.running = true;
+            state.stress.live.job = "current-stress".into();
+            state.stress.live.started = Some(std::time::Instant::now());
+            action(&mut state, Action::CancelJob);
+            let confirm = state.flows.archive.as_ref().unwrap();
+            assert!(confirm.title.contains("current-stress"));
+            assert_eq!(confirm.started, state.stress.live.started);
+            if replaced {
+                state.stress.live.job = "replacement-stress".into();
+            }
+            let effects = press(&mut state, KeyCode::Enter);
+            assert_eq!(matches!(effects.as_slice(), [Effect::Cancel]), !replaced);
+            assert_eq!(state.live.cancels, u32::from(!replaced));
+            if replaced {
+                assert!(state.note.contains("plan again"));
+            }
+        }
     }
     #[test]
     fn registry_has_an_explicit_class_for_every_action() {

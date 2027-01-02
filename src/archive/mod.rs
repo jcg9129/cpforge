@@ -10,6 +10,8 @@ mod publish;
 pub(crate) mod quarantine;
 pub(crate) mod reader;
 mod recover;
+#[cfg(feature = "ui")]
+pub(crate) use recover::omitted_submissions;
 pub(crate) mod restore;
 pub(crate) mod retire;
 mod settings;

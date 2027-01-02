@@ -310,6 +310,7 @@ class Terminal:
 
         self.screen = pyte.Screen(columns, lines)
         self.stream = pyte.ByteStream(self.screen)
+        self.raw = bytearray()
         self.pid, self.fd = pty.fork()
         if self.pid == 0:
             try:
@@ -336,6 +337,7 @@ class Terminal:
             if not data:
                 self.eof = True
             else:
+                self.raw.extend(data)
                 self.stream.feed(data)
                 self.last_data = time.monotonic()
                 if b"\x1b[6n" in data:
@@ -373,7 +375,7 @@ class Terminal:
                     self.read(0.2)
                     self.send("q")
                     self.read(0.2)
-                    if self.status is None and "Enter confirms" in "\n".join(self.screen.display):
+                    if self.status is None and "[ Apply ]" in "\n".join(self.screen.display):
                         self.send("\r")
             deadline = time.monotonic() + 5
             while self.status is None and time.monotonic() < deadline:
@@ -673,6 +675,12 @@ def generate(item, cpf, destination):
                 if terminal.status != item.get("exit", 0):
                     raise RuntimeError(f"{item['id']}: expected exit {item.get('exit', 0)}, got {terminal.status}")
             screen = copy.deepcopy(terminal.screen)
+            if not item.get("steps"):
+                # CLI diagnostics may wrap a temporary path across rows. Apply
+                # this exact allowlisted prefix before emulation so its length
+                # cannot change wrapping or leave a random suffix on the next
+                # row. UI frames retain their original pane geometry.
+                screen = command_screen(terminal.raw, item["columns"], item["lines"], root)
             jobs = sorted(path.name for path in (work / '.cpforge/runs').glob('*')
                           if re.fullmatch(r'[0-9]{17}-[0-9a-f]{16}', path.name))
             job_ids = [(job, fixed_job(index))
@@ -685,6 +693,15 @@ def generate(item, cpf, destination):
                                           terminal=item.get("terminal", "dark")), encoding="utf-8")
         finally:
             terminal.close(ui=bool(item.get("steps")))
+
+
+def command_screen(raw, columns, lines, root):
+    import pyte
+
+    screen = pyte.Screen(columns, lines)
+    stream = pyte.ByteStream(screen)
+    stream.feed(bytes(raw).replace(os.fsencode(root), b"/tmp/cpf-demo"))
+    return screen
 
 
 def screen_text(svg):

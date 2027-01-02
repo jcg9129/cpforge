@@ -2,6 +2,79 @@
 use super::*;
 use storage::job;
 
+/// Remaining submission files that resume may delete without a snapshot copy.
+/// Closing transactions preserve their leftovers; resumed contest runs derive
+/// cleanup authority from the snapshot and quarantine unrecorded content.
+#[cfg(feature = "ui")]
+pub(crate) fn omitted_submissions(
+    workspace: &Path,
+    selected: Option<&str>,
+) -> Result<Vec<String>, Error> {
+    let lock = storage::WorkspaceLock::new(workspace)?;
+    let guard = lock.inspect("archive resume review")?;
+    let parent = guard.check_path(workspace.join(".cpforge/archive"))?;
+    let paths = if let Some(txn) = selected {
+        job::JobId::parse(txn).map_err(|e| Error::Workspace(e.to_string()))?;
+        vec![parent.join(txn)]
+    } else {
+        list(&parent)?
+    };
+    let mut omitted = Vec::new();
+    for path in paths {
+        guard.check_path(&path)?;
+        let Record::Valid(journal) = retire::read(&guard.check_path(path.join("journal.toml"))?)
+        else {
+            continue;
+        };
+        if journal.kind != "problem"
+            || journal.phase != "retired"
+            || path
+                .join("closing")
+                .try_exists()
+                .map_err(|e| io(&path, e))?
+        {
+            continue;
+        }
+        let Some(plan) = cleanup::replay::json(
+            &guard.check_path(path.join("plan.json"))?,
+            "archive_plan_inventory",
+            1_048_576 + 20_000 * 1600,
+        )?
+        else {
+            return Err(Error::Workspace(
+                "archive resume inventory missing; plan again".into(),
+            ));
+        };
+        for entry in plan["entries"]
+            .as_array()
+            .ok_or_else(|| Error::Workspace("invalid archive resume inventory".into()))?
+        {
+            if entry["tree"] != "submit" || entry["kind"] != "file" || entry["decision"] == "keep" {
+                continue;
+            }
+            let relative = entry["path"]
+                .as_str()
+                .ok_or_else(|| Error::Workspace("invalid submission path".into()))?;
+            if relative
+                .split('/')
+                .any(|part| crate::names::PortableComponent::new(part).is_err())
+            {
+                return Err(Error::Workspace("invalid submission path".into()));
+            }
+            let file = guard.check_path(path.join("submit").join(relative))?;
+            match fs::symlink_metadata(&file) {
+                Ok(_) => omitted.push(crate::workspace::layout::display_relative(
+                    file.strip_prefix(workspace).expect("checked path"),
+                )),
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                Err(e) => return Err(io(&file, e)),
+            }
+        }
+    }
+    omitted.sort();
+    Ok(omitted)
+}
+
 fn outcome(journal: &retire::Journal, report: &cleanup::Report) -> Value {
     obj([
         ("problem", s(&journal.identity)),

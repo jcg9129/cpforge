@@ -36,6 +36,20 @@ def normalised(text, **kwargs):
 
 
 class RendererTests(unittest.TestCase):
+    def test_command_temp_paths_are_normalized_before_wrapping(self):
+        rendered = []
+        for root in ("/tmp/cpf-docs-short", "/tmp/long-capture-directory/cpf-docs-random123"):
+            raw = f"\x1b[33mwarning: {root}/home/config.toml:7:1\x1b[0m sample 123\r\nnext line".encode()
+            value = images.command_screen(raw, 45, 5, Path(root))
+            svg = images.render(value, 'cpf config', trim=True)
+            rendered.append(svg)
+            text = ''.join(images.screen_text(svg))
+            self.assertIn('/tmp/cpf-demo/home/config.toml:7:1', text)
+            self.assertIn('sample 123', text)
+            self.assertIn('next line', text)
+            self.assertNotIn(root, text)
+        self.assertEqual(*rendered)
+
     def test_live_finished_run_time_is_fixed_and_keeps_width(self):
         for measured in ('783 ms', '696 ms'):
             line = f'│ ✓   {measured}  [build]  exit 0 | awaiting decision | build  │'
@@ -496,7 +510,7 @@ class BookTests(unittest.TestCase):
                 work = capture_root / 'demo'
                 work.mkdir()
                 return work
-            terminal = Mock(screen=screen(b'OK adaptive'), status=0)
+            terminal = Mock(screen=screen(b'OK adaptive'), raw=b'OK adaptive', status=0)
             with patch.object(images.tempfile, 'TemporaryDirectory', side_effect=local_temp), \
                     patch.object(images, 'setup', side_effect=setup), \
                     patch.object(images, 'Terminal', return_value=terminal) as command:

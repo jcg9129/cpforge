@@ -639,11 +639,12 @@ impl Shell {
             .filter(|t| t.occupied())
             .map(|t| {
                 format!(
-                    "{:?}:{:?}:{:?}:{:?}:{}:{}",
+                    "{:?}:{:?}:{:?}:{:?}:{:?}:{}:{}",
                     t.id,
                     t.state.live.job,
                     t.state.live.started,
                     t.state.stress.live.started,
+                    t.state.stress.live.job,
                     t.queued,
                     t.state.active
                 )
@@ -666,20 +667,27 @@ impl Shell {
                     "Cancel job in tab {} {} ({}) and retain partial .cpforge/runs/ output",
                     i + 1,
                     t.name(),
-                    t.state.live.job
+                    if t.state.stress.running {
+                        &t.state.stress.live.job
+                    } else {
+                        &t.state.live.job
+                    }
                 )
             })
             .collect();
         let title = match confirm {
-            Confirmation::Close(_) => "Close running work tab",
-            Confirmation::Quit => "Quit UI with running jobs",
+            Confirmation::Close(id) => {
+                let tab = self.tabs.iter().find(|t| t.id == id).expect("captured tab");
+                format!("Close running work tab {}", tab.name())
+            }
+            Confirmation::Quit => "Quit UI with running jobs".into(),
         };
         self.confirm_jobs = self.jobs_signature();
         self.confirm = Some(confirm);
         let state = self.current_state();
         state.flows.archive = Some(super::confirmation::Confirmation::new(
             state,
-            title.into(),
+            title,
             lines,
             "Undo: open the tab and run the job again".into(),
             Class::Recoverable,

@@ -181,6 +181,29 @@ fn close_and_quit_require_one_confirmation_and_cancel_every_owner() {
     assert!(runner.cancelled(2));
 }
 #[test]
+fn shell_confirmation_refuses_a_replaced_stress_job() {
+    let mut shell = shell(&["a"]);
+    let state = shell.current_state();
+    state.active = true;
+    state.stress.running = true;
+    state.stress.live.job = "original-stress".into();
+    shell.action(Action::TabClose);
+    let confirm = shell.current_state().flows.archive.as_ref().unwrap();
+    assert!(confirm.title.contains('a'));
+    assert!(
+        confirm
+            .lines
+            .iter()
+            .any(|line| line.contains("original-stress"))
+    );
+    shell.current_state().stress.live.job = "replacement-stress".into();
+    press(&mut shell, KeyCode::Enter);
+    assert_eq!(shell.tabs.len(), 1);
+    assert!(shell.current_state().note.contains("Running jobs changed"));
+    assert!(shell.current_state().flows.archive.is_none());
+    assert!(!shell.quit);
+}
+#[test]
 fn one_workspace_load_broadcasts_even_when_initiating_tab_closes() {
     let mut shell = shell(&["a", "b"]);
     assert!(shell.begin_workspace_load());

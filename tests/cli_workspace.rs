@@ -1765,6 +1765,8 @@ mod record_command_crashes {
             assert_eq!(comparison(&workspace.status()), "unchanged");
             if let Some(path) = leftover {
                 workspace.ok(&["fsck"]);
+                assert!(path.exists(), "Preview must preserve recovery leftovers");
+                workspace.ok(&["fsck", "--apply"]);
                 assert!(!path.exists());
             }
         }

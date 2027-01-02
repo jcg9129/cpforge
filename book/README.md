@@ -133,6 +133,10 @@ that capture's temporary directory. NO_COLOR is absent. PATH contains only
 the temporary cpf link and system tool directories. The capture does not
 inherit editor, proxy, hook or user-config variables.
 
+For command-output captures, the exact temporary-directory prefix is replaced
+with `/tmp/cpf-demo` before pyte emulation, so paths wrap identically even when
+`CPF_DOCS_TEMP_DIR` is long. UI frames keep their original geometry and replace
+paths after emulation. All other substitutions operate on emulated cells.
 The renderer emulates bytes with pyte, then draws SVG cells with a generic
 monospace font stack. Every glyph is drawn at its terminal column with
 `textLength` and `lengthAdjust="spacingAndGlyphs"`: one cell is exactly 9 SVG

@@ -452,6 +452,8 @@ pub struct Prepared {
     pub destructive: bool,
     pub confirm: super::confirmation::Class,
     pub plan: Option<Vec<String>>,
+    fetch_asset: Option<String>,
+    resume_omissions: Option<Vec<String>>,
 }
 /// Validate with clap before classifying: a token used as an option value can
 /// never accidentally select a destructive command or bypass its confirmation.
@@ -520,7 +522,7 @@ pub fn prepare(input: &str) -> Result<Prepared> {
             plan.push(arg.clone());
         }
         if name == "archive"
-            && command.get_one::<String>("target").is_some()
+            && matches!(cli.command.as_ref(), Some(crate::cli::Command::Archive(args)) if args.close.is_none())
             && !plan.iter().any(|s| s == "--json")
         {
             add_options(&mut plan, ["--json".into()]);
@@ -536,6 +538,8 @@ pub fn prepare(input: &str) -> Result<Prepared> {
         destructive,
         confirm,
         plan,
+        fetch_asset: None,
+        resume_omissions: None,
     })
 }
 
@@ -816,6 +820,64 @@ fn overwritten_fetch_asset(state: &State, argv: &[String]) -> Option<String> {
     ))
 }
 
+fn archive_resume(argv: &[String]) -> Option<Option<String>> {
+    let cli = crate::cli::Cli::try_parse_from(
+        std::iter::once("cpf").chain(argv.iter().map(String::as_str)),
+    )
+    .ok()?;
+    match cli.command {
+        Some(crate::cli::Command::Archive(args)) => args.resume,
+        _ => None,
+    }
+}
+fn resume_omissions(state: &State, argv: &[String]) -> Result<Option<Vec<String>>> {
+    let Some(selected) = archive_resume(argv) else {
+        return Ok(None);
+    };
+    let Some(cwd) = state.palette.cwd.as_deref() else {
+        return Ok(Some(Vec::new()));
+    };
+    let root = crate::workspace::find_root(cwd).map_err(|e| e.to_string())?;
+    crate::archive::omitted_submissions(&root, selected.as_deref())
+        .map(Some)
+        .map_err(|e| e.to_string())
+}
+
+fn resume_lines(bytes: &[u8]) -> Result<Vec<String>> {
+    let value = crate::report::wire::read::read_json(bytes).map_err(|e| e.to_string())?;
+    doc::envelope(&value, "archive")?;
+    let mut lines = Vec::new();
+    for problem in doc::array(doc::member(&value, "resumed")?)? {
+        lines.push(format!(
+            "Problem: {}",
+            doc::text(doc::member(problem, "problem")?)?
+        ));
+        if let Some(txn) = problem["txn"].as_str() {
+            crate::storage::job::JobId::parse(txn).map_err(|e| e.to_string())?;
+            lines.push(format!("Continue cleanup in .cpforge/archive/{txn}/"));
+        }
+        let cleanup = &problem["cleanup"];
+        if let Some(state) = cleanup["state"].as_str() {
+            lines.push(format!("Cleanup state: {state}"));
+        }
+        for key in ["trashed", "quarantined", "deleted", "snapshot_only"] {
+            if let Some(count) = cleanup[key].as_u64().filter(|count| *count > 0) {
+                lines.push(format!("Already {key}: {count}"));
+            }
+        }
+        if let Some(pending) = cleanup["unsettled"].as_array() {
+            for entry in pending {
+                lines.push(format!(
+                    "Pending {}: {}",
+                    doc::text(doc::member(entry, "path")?)?,
+                    doc::text(doc::member(entry, "reason")?)?
+                ));
+            }
+        }
+    }
+    Ok(lines)
+}
+
 fn plain_error(error: &str) -> String {
     error
         .trim()
@@ -854,7 +916,7 @@ fn preview_reference(
                 crate::storage::tabs::Kind::Contest => format!("contest:{}", entry.reference),
             });
         }
-        Some(Command::Tag(_) | Command::Untag(_) | Command::Archive(_)) => {
+        Some(Command::Tag(_) | Command::Untag(_) | Command::Archive(_) | Command::Fetch(_)) => {
             if let Some(contest) = reference
                 .strip_prefix("contest:")
                 .or_else(|| crate::selection::contest_url_key(reference).map(|_| reference))
@@ -1071,13 +1133,38 @@ pub fn open(state: &mut State) {
 }
 pub(super) fn execute(state: &mut State, mut prepared: Prepared) -> Vec<Effect> {
     state.dirty = true;
-    if let Ok(Some(Some(reference))) = target(&prepared.argv)
-        && let Some(identity) = state
-            .problems
-            .iter()
-            .find(|p| p.name == reference || p.id == reference)
-            .map(|p| p.id.clone())
-    {
+    if let Ok(Some(Some(reference))) = target(&prepared.argv) {
+        // Resolve aliases with the CLI's lookup rules before opening review.
+        // A displayed short name need not be unique across sites or contests.
+        let identity = if let Some(cwd) = state.palette.cwd.as_deref() {
+            let cli = crate::cli::Cli::try_parse_from(
+                std::iter::once("cpf").chain(prepared.argv.iter().map(String::as_str)),
+            )
+            .expect("prepared command");
+            let resolved = if matches!(cli.command, Some(crate::cli::Command::Fetch(_))) {
+                match crate::sites::resolve(&reference) {
+                    // URLs already identify their target, and new problems
+                    // must retain the URL for the CLI's creation path.
+                    Ok(_) => Ok(reference.clone()),
+                    Err(_) => preview_reference(&cli, cwd, &reference),
+                }
+            } else {
+                preview_reference(&cli, cwd, &reference)
+            };
+            match resolved {
+                Ok(identity) => identity,
+                Err(error) => {
+                    state.note = error;
+                    return Vec::new();
+                }
+            }
+        } else {
+            state
+                .problems
+                .iter()
+                .find(|p| p.name == reference || p.id == reference)
+                .map_or(reference, |p| p.id.clone())
+        };
         if let Err(error) = bind_target(&mut prepared.argv, &identity) {
             state.note = error;
             return Vec::new();
@@ -1089,7 +1176,8 @@ pub(super) fn execute(state: &mut State, mut prepared: Prepared) -> Vec<Effect> 
             }
         }
     }
-    if overwritten_fetch_asset(state, &prepared.argv).is_some() {
+    prepared.fetch_asset = overwritten_fetch_asset(state, &prepared.argv);
+    if prepared.fetch_asset.is_some() {
         prepared.confirm = super::confirmation::Class::Unrecoverable;
         prepared.destructive = true;
     }
@@ -1186,10 +1274,67 @@ fn review(state: &mut State, mut prepared: Prepared, mut lines: Vec<String>) -> 
     )
     .ok();
     let command = cli.as_ref().and_then(|cli| cli.command.as_ref());
+    if matches!(command, Some(crate::cli::Command::Archive(args)) if args.resume.is_some()) {
+        match state
+            .palette
+            .reviewed_plan
+            .as_deref()
+            .ok_or_else(|| "Missing resume plan".to_owned())
+            .and_then(resume_lines)
+        {
+            Ok(preview) => lines = preview,
+            Err(error) => {
+                state.note =
+                    format!("Invalid archive resume plan: {error}; nothing applied. Plan again");
+                return Vec::new();
+            }
+        }
+        lines.extend(
+            String::from_utf8_lossy(&state.palette.reviewed_stderr)
+                .lines()
+                .map(doc::clean),
+        );
+    }
+    prepared.resume_omissions = match resume_omissions(state, &prepared.argv) {
+        Ok(omissions) => omissions,
+        Err(error) => {
+            state.note =
+                format!("Cannot review archive resume: {error}; nothing applied. Plan again");
+            return Vec::new();
+        }
+    };
+    if let Some(omissions) = &prepared.resume_omissions {
+        if !omissions.is_empty() {
+            prepared.confirm = Class::Unrecoverable;
+            lines.extend(
+                omissions
+                    .iter()
+                    .map(|path| format!("Delete omitted submission: {path} (no snapshot copy)")),
+            );
+        }
+    }
     let (title, mut undo, summary) = match command {
-        Some(crate::cli::Command::Restore { snapshot, into, .. }) => (format!("Restore snapshot {snapshot}"), "Undo: archive the restored copy".into(), format!("Create restored problem / contest files{}; existing destinations are refused", into.as_ref().map_or(String::new(), |dir| format!(" in {dir}/")))),
+        Some(crate::cli::Command::Restore { snapshot, into, .. }) => {
+            let destination = into.as_deref().map_or_else(
+                || "problems/ and contests/ at the snapshot's recorded identities".into(),
+                |dir| super::confirmation::problem_path(state, &format!("local:{dir}"))
+                    .map_or_else(|| format!("problems/{dir}/"), |path| format!("{path}/")),
+            );
+            (format!("Restore snapshot {snapshot}"), "Undo: archive the restored copy".into(), format!("Create restored files under {destination}; restore stored records in .cpforge/facts/, .cpforge/fetch/ and .cpforge/submit/. Existing destinations are refused"))
+        },
         Some(crate::cli::Command::Fetch(args)) => (format!("Fetch {}", args.reference.as_deref().unwrap_or("selection")), "Undo: prior sample revisions remain in tests/; enable or register them again".into(), "Create or update problem metadata, tests.toml and tests/sample-*.in / .ans; edited samples and previous revisions are retained. Record fetch history in .cpforge/fetch/ and rebuildable HTTP cache in .cpforge/cache/".into()),
-        Some(crate::cli::Command::Archive(args)) => (format!("Archive {}", args.target.as_deref().unwrap_or("transaction")), "Undo: cpf restore <snapshot> (snapshot ID is shown after Apply)".into(), "Create a snapshot and apply the reviewed cleanup".into()),
+        Some(crate::cli::Command::Archive(args)) => {
+            let (title, summary) = if let Some(txn) = &args.close {
+                (format!("Close archive transaction {txn}"), "Preserve remaining transaction files in .cpforge/quarantine/ and close the transaction")
+            } else if let Some(txn) = &args.resume {
+                (format!("Resume archive transaction {}", txn.as_deref().unwrap_or("all")), "Continue pending archive cleanup in .cpforge/archive/; retained snapshots are unchanged")
+            } else if let Some(contest) = args.target.as_deref().and_then(|t| t.strip_prefix("contest:")) {
+                (format!("Archive contest {contest}"), "Create a snapshot and apply the reviewed cleanup")
+            } else {
+                (format!("Archive problem {}", super::format::name(args.target.as_deref().unwrap_or("selection"))), "Create a snapshot and apply the reviewed cleanup")
+            };
+            (title, "Undo: cpf restore <snapshot>; omitted problem files remain in trash/quarantine".into(), summary.into())
+        },
         Some(crate::cli::Command::Cache { .. }) => ("Clear build cache".into(), "Undo: builds recreate cache entries automatically".into(), "Remove idle build-cache entries in .cpforge/cache/builds/; busy keys are kept".into()),
         Some(crate::cli::Command::Prune) => ("Prune workspace history".into(), "Cannot be undone".into(), "Remove inactive job history in .cpforge/runs/ under configured retention; evict rebuildable build-cache entries in .cpforge/cache/builds/. Saved job reports, transcripts and inputs are lost; archive snapshots are retained".into()),
         Some(crate::cli::Command::Clean { .. }) => ("Clean workspace history and cache".into(), "Cannot be undone".into(), "Delete inactive job directories in .cpforge/runs/ and disposable .cpforge/cache/ contents; saved reports, transcripts and inputs are lost".into()),
@@ -1256,6 +1401,20 @@ fn review(state: &mut State, mut prepared: Prepared, mut lines: Vec<String>) -> 
     Vec::new()
 }
 pub(super) fn apply_reviewed(state: &mut State, prepared: Prepared) -> Vec<Effect> {
+    match resume_omissions(state, &prepared.argv) {
+        Ok(omissions) if omissions == prepared.resume_omissions => {}
+        _ => {
+            state.note =
+                "Archive resume plan changed; nothing changed. Enter the command to plan again"
+                    .into();
+            return Vec::new();
+        }
+    }
+    if prepared.fetch_asset != overwritten_fetch_asset(state, &prepared.argv) {
+        state.note =
+            "Fetch target files changed; nothing changed. Enter the command to plan again".into();
+        return Vec::new();
+    }
     if let Some(argv) = prepared.plan.clone() {
         state.palette.pending = Some(prepared);
         state.palette.rechecking = true;
@@ -1332,7 +1491,8 @@ pub fn loaded(state: &mut State, loaded: Loaded) -> Vec<Effect> {
         let prepared = state.palette.pending.take().unwrap();
         match loaded.result {
             Ok(result)
-                if result.code == Some(0)
+                if (result.code == Some(0)
+                    || result.code == Some(9) && archive_resume(&prepared.argv).is_some())
                     && result.error.is_none()
                     && !result.stdout_truncated
                     && !result.stderr_truncated =>
@@ -1351,6 +1511,12 @@ pub fn loaded(state: &mut State, loaded: Loaded) -> Vec<Effect> {
                     {
                         state.note =
                             "Plan changed; nothing changed. Enter the command to plan again".into();
+                        return Vec::new();
+                    }
+                    if resume_omissions(state, &prepared.argv).ok().as_ref()
+                        != Some(&prepared.resume_omissions)
+                    {
+                        state.note = "Archive resume plan changed; nothing changed. Enter the command to plan again".into();
                         return Vec::new();
                     }
                     return execute_unchecked(state, prepared);
@@ -2241,7 +2407,11 @@ mod tests {
                 super::super::confirmation::Class::Recoverable
             );
             super::super::confirmation::cancel(&mut state);
+            execute(&mut state, prepare(&input).unwrap());
             std::fs::write(dir.join(asset), b"previous download").unwrap();
+            assert!(press(&mut state, KeyCode::Enter).is_empty());
+            assert!(state.note.contains("plan again"));
+            assert!(!state.palette.running && state.flows.archive.is_none());
             execute(&mut state, prepare(&input).unwrap());
             let review = state.flows.archive.as_ref().unwrap();
             assert_eq!(
@@ -2255,6 +2425,22 @@ mod tests {
                 std::fs::read(dir.join(asset)).unwrap(),
                 b"previous download"
             );
+            execute(&mut state, prepare(&input).unwrap());
+            std::fs::write(
+                root.join(".cpforge/layout.toml"),
+                "schema=1\nlayout='flat'\n",
+            )
+            .unwrap();
+            for c in "yes".chars() {
+                press(&mut state, KeyCode::Char(c));
+            }
+            assert!(press(&mut state, KeyCode::Enter).is_empty());
+            assert!(state.note.contains("plan again"));
+            std::fs::write(
+                root.join(".cpforge/layout.toml"),
+                "schema=1\nlayout='site'\n",
+            )
+            .unwrap();
         }
     }
     #[test]
@@ -2282,6 +2468,11 @@ mod tests {
             ("archive .", I),
             ("archive . --apply", R),
             ("archive . --cleanup delete --apply", R),
+            ("archive --resume --apply", R),
+            (
+                "archive --close 20261123101500123-0123456789abcdef --apply",
+                R,
+            ),
             ("quarantine ls", I),
             ("quarantine purge", I),
             ("quarantine purge --apply", U),
@@ -2581,6 +2772,155 @@ mod tests {
         );
         assert!(state.note.contains("Plan changed"));
         assert!(!state.palette.running);
+    }
+    #[test]
+    fn archive_resume_reviews_partial_previews_and_checks_omitted_submissions_again() {
+        const TXN: &str = "20261123101500123-0123456789abcdef";
+        for (keep, stale) in [(true, false), (false, false), (false, true)] {
+            let dir = completion_support::workspace();
+            let transaction = format!(".cpforge/archive/{TXN}");
+            completion_support::write(
+                &dir.0,
+                &format!("{transaction}/journal.toml"),
+                &format!(
+                    "schema=1\nkind='problem'\ntxn='{TXN}'\nphase='retired'\nidentity='local:alpha'\ndir='alpha'\nsnapshot='p-20261123T101500000Z-0123456789abcdef'\nsnapshot_path='{}'\nmanifest_sha256='{}'\ncleanup='quarantine'\nsource_object='unix:1:2'\nclear_selection=false\n",
+                    dir.path("snapshot").display(),
+                    "a".repeat(64)
+                ),
+            );
+            let inventory = serde_json::json!({
+                "schema": 1, "document": "archive_plan_inventory", "platform": "unix",
+                "entries": [{"tree":"submit", "kind":"file", "path":"version/source.cpp", "decision": if keep { "keep" } else { "omit" }}]
+            });
+            completion_support::write(
+                &dir.0,
+                &format!("{transaction}/plan.json"),
+                &inventory.to_string(),
+            );
+            let source = format!("{transaction}/submit/version/source.cpp");
+            completion_support::write(&dir.0, &source, "saved submission");
+            completion_support::write(&dir.0, ".cpforge/staging/review-leftover/input", "preserve");
+            let mut state = State::new(true);
+            state.palette.cwd = Some(dir.0.clone());
+            let prepared = prepare(&format!("archive --resume {TXN} --apply")).unwrap();
+            assert!(!prepared.argv.iter().any(|arg| arg == "--json"));
+            assert!(
+                prepared
+                    .plan
+                    .as_ref()
+                    .unwrap()
+                    .iter()
+                    .any(|arg| arg == "--json")
+            );
+            execute(&mut state, prepared);
+            let complete = |state: &mut State| {
+                let epoch = state.palette.epoch;
+                loaded(
+                    state,
+                    Loaded {
+                        epoch,
+                        plan: true,
+                        result: Ok(Box::new(Captured {
+                            code: Some(9),
+                            stdout: serde_json::to_vec(&serde_json::json!({
+                                "schema": 1, "document": "archive", "platform": "unix",
+                                "resumed": [{"problem": "local:alpha", "txn": TXN,
+                                    "cleanup": {"state": "incomplete", "unsettled": []}}]
+                            }))
+                            .unwrap(),
+                            ..Captured::default()
+                        })),
+                    },
+                )
+            };
+            complete(&mut state);
+            let confirm = state.flows.archive.as_ref().unwrap();
+            assert!(confirm.title.contains(TXN));
+            assert_eq!(
+                confirm.class == super::super::confirmation::Class::Unrecoverable,
+                !keep
+            );
+            if !keep {
+                assert!(confirm.lines.iter().any(|line| line.contains(&source)));
+                for c in "yes".chars() {
+                    press(&mut state, KeyCode::Char(c));
+                }
+            }
+            if stale {
+                std::fs::rename(dir.path(&source), dir.path(format!("{source}.moved"))).unwrap();
+                assert!(press(&mut state, KeyCode::Enter).is_empty());
+                assert!(state.note.contains("plan again"));
+                assert!(!state.palette.running);
+            } else {
+                assert!(matches!(
+                    press(&mut state, KeyCode::Enter).as_slice(),
+                    [Effect::Palette(Work { plan: true, .. })]
+                ));
+                assert!(matches!(
+                    complete(&mut state).as_slice(),
+                    [Effect::Palette(Work { plan: false, .. })]
+                ));
+                assert_eq!(
+                    std::fs::read(dir.path(&source)).unwrap(),
+                    b"saved submission"
+                );
+            }
+            assert_eq!(
+                std::fs::read(dir.path(".cpforge/staging/review-leftover/input")).unwrap(),
+                b"preserve"
+            );
+        }
+    }
+    #[test]
+    fn archive_resume_json_is_plain_in_review_and_keeps_json_for_execution() {
+        let fixtures: serde_json::Value = serde_json::from_slice(include_bytes!(
+            "../report/wire/fixtures/archive_documents.json"
+        ))
+        .unwrap();
+        let mut state = State::new(true);
+        execute(
+            &mut state,
+            prepare("archive --resume --apply --json").unwrap(),
+        );
+        let epoch = state.palette.epoch;
+        loaded(
+            &mut state,
+            Loaded {
+                epoch,
+                plan: true,
+                result: Ok(Box::new(Captured {
+                    code: Some(9),
+                    stdout: serde_json::to_vec(&fixtures[1]).unwrap(),
+                    stderr: b"Pending cleanup\n".to_vec(),
+                    ..Captured::default()
+                })),
+            },
+        );
+        let confirm = state.flows.archive.as_ref().unwrap();
+        assert!(confirm.lines.iter().any(|line| line == "Problem: local:p"));
+        assert!(
+            confirm
+                .lines
+                .iter()
+                .any(|line| line.starts_with("Continue cleanup in .cpforge/archive/"))
+        );
+        assert!(
+            confirm
+                .lines
+                .iter()
+                .any(|line| line == "Pending other.txt: replaced")
+        );
+        assert!(confirm.lines.iter().any(|line| line == "Pending cleanup"));
+        assert!(
+            confirm
+                .lines
+                .iter()
+                .all(|line| !line.contains("\"document\""))
+        );
+        let super::super::confirmation::Pending::Palette(prepared) = &confirm.pending else {
+            panic!("palette review")
+        };
+        assert!(prepared.argv.iter().any(|arg| arg == "--json"));
     }
     #[test]
     fn finished_commands_reload_the_workspace_and_plans_do_not() {
@@ -3117,6 +3457,43 @@ mod tests {
             "{error}"
         );
         assert!(error.contains("use one of these identities"), "{error}");
+        state.problems = vec![doc::Problem {
+            id: "cses:1068".into(),
+            name: "1068".into(),
+            ..Default::default()
+        }];
+        assert!(execute(&mut state, prepare("archive 1068 --apply").unwrap()).is_empty());
+        assert!(state.note.contains("use one of these identities"));
+        assert!(state.palette.pending.is_none() && state.flows.archive.is_none());
+    }
+
+    #[test]
+    fn execution_captures_contest_member_aliases_and_preserves_new_fetch_urls() {
+        let dir = completion_support::workspace();
+        let mut state = State::new(true);
+        state.palette.cwd = Some(dir.0.clone());
+        let effects = execute(&mut state, prepare("archive round/A --apply").unwrap());
+        let [Effect::Palette(work)] = effects.as_slice() else {
+            panic!("expected archive plan: {}", state.note);
+        };
+        assert!(work.plan);
+        assert_eq!(
+            target(&work.argv).unwrap(),
+            Some(Some("atcoder:abc300_a".into()))
+        );
+        assert_eq!(
+            target(&state.palette.pending.take().unwrap().argv).unwrap(),
+            Some(Some("atcoder:abc300_a".into()))
+        );
+        state.palette.running = false;
+        let url = "https://cses.fi/problemset/task/9999";
+        assert!(execute(&mut state, prepare(&format!("fetch {url}")).unwrap()).is_empty());
+        let super::super::confirmation::Pending::Palette(prepared) =
+            &state.flows.archive.as_ref().unwrap().pending
+        else {
+            panic!("expected fetch confirmation");
+        };
+        assert_eq!(target(&prepared.argv).unwrap(), Some(Some(url.into())));
     }
 
     #[test]
