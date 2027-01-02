@@ -2418,7 +2418,8 @@ fn judge_limit_cli_cases(f: &Fixture, group: &Path) {
                         .unwrap()
                         .iter()
                         .any(|limit| limit["kind"] == "cgroup_memory"
-                            && limit["configured"] == effective.to_string())
+                            && limit["configured"].as_str()
+                                == Some(effective.to_string().as_str()))
                 );
             }
         }

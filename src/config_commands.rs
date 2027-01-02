@@ -1502,7 +1502,14 @@ pub(crate) fn doctor(
         output,
         "judge memory enforcement: {}",
         match crate::judge_limits::memory_support(config::Platform::host(), &capabilities) {
-            Ok(method) => format!("available ({method})"),
+            Ok(method) => format!(
+                "available ({})",
+                match method {
+                    "cgroup_memory" => "cgroup v2 memory limit",
+                    "sampled_memory" => "sampled memory",
+                    other => other,
+                }
+            ),
             Err(reason) => format!("unavailable ({reason}; warning only)"),
         }
     );
