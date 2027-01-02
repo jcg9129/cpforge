@@ -185,6 +185,7 @@ pub struct Live {
     pub shrink: Option<Shrink>,
     pub attempt: Option<(u32, u64)>,
     pub final_seen: bool,
+    pub judge_warnings: Vec<String>,
 }
 impl Live {
     fn second(&self) -> u64 {
@@ -230,6 +231,37 @@ impl Live {
         self.job.clone_from(&report.job);
         self.elapsed_us = Some(report.elapsed_us);
         let stress = &v["stress"];
+        self.judge_warnings = report
+            .judge
+            .as_ref()
+            .map_or_else(Vec::new, crate::judge_limits::notices);
+        let count = stress["over_judge_runs"].as_str().unwrap_or("0");
+        if count != "0" {
+            self.judge_warnings
+                .push(format!("{count} over judge limits"));
+            if let Some(groups) = stress["over_judge"].as_array() {
+                for group in groups {
+                    let observations: Vec<crate::judge_limits::OverJudge> =
+                        serde_json::from_value(group["over_judge"].clone())
+                            .map_err(|e| e.to_string())?;
+                    let id = format!(
+                        "iteration {} {}",
+                        group["iteration"].as_str().unwrap_or("?"),
+                        group["role"].as_str().unwrap_or("candidate")
+                    );
+                    self.judge_warnings.extend(
+                        observations
+                            .iter()
+                            .map(|over| crate::judge_limits::warning(&id, over)),
+                    );
+                }
+            }
+            let dropped = stress["over_judge_dropped"].as_str().unwrap_or("0");
+            if dropped != "0" {
+                self.judge_warnings
+                    .push(format!("{dropped} further judge warning runs omitted"));
+            }
+        }
         self.retired = number(&stress["iterations"]["retired"])?;
         self.budget = if stress["budget"].is_null() {
             None

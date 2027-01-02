@@ -1427,6 +1427,7 @@ async fn persistent_run(
             ),
             resources: None,
             budget: p::CaseBudget {
+                interactor_wall_us: None,
                 wall_us: wall.as_micros() as u64,
                 cpu_seconds: None,
                 stdout_bytes: 4096,

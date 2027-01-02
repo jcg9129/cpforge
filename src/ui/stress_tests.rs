@@ -700,3 +700,38 @@ fn search_form_keeps_text_and_legacy_global_shortcuts() {
     press(&mut state, KeyCode::Char('q'));
     assert!(state.quit);
 }
+
+#[test]
+fn final_stress_report_shows_judge_warnings_without_changing_verdict() {
+    let mut report = report();
+    report["stress"]["over_judge_runs"] = "2".into();
+    report["stress"]["over_judge_dropped"] = "1".into();
+    report["stress"]["over_judge"] = json!([{
+        "iteration":"0", "role":"candidate", "over_judge":[{
+            "kind":"time", "measured":"1420000", "limit":"1000000", "basis":"cpu"
+        }]
+    }]);
+    let mut model = Model::default();
+    model.live.apply_report(&report).unwrap();
+    assert_eq!(model.live.verdict, "passed");
+    assert_eq!(model.live.judge_warnings.len(), 3);
+    let mut terminal = Terminal::new(TestBackend::new(160, 40)).unwrap();
+    terminal
+        .draw(|frame| {
+            render(
+                &model,
+                frame,
+                frame.area(),
+                crate::ui::theme::Theme::new(false),
+                &crate::ui::mouse::Hits::default(),
+            )
+        })
+        .unwrap();
+    let text = crate::ui::test_support::buffer_text(terminal.backend().buffer());
+    assert!(text.contains("2 over judge limits"), "{text}");
+    assert!(text.contains("CPU, over the judge's 1 s limit"), "{text}");
+    assert!(
+        text.contains("1 further judge warning runs omitted"),
+        "{text}"
+    );
+}

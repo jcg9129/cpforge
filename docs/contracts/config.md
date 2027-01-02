@@ -2674,7 +2674,9 @@ installation. Warn compares measured CPU user+system (or labelled wall-time
 fallback) and reported peak memory, preserving verdicts. Missing memory
 measurement is one command-level notice. Enforce time replaces the solution
 wall stop with exact published milliseconds, except an explicit CLI
-`--deadline` wins. CPU warnings still apply. Enforce memory selects
+`--deadline` wins. Interactive helper deadlines retain the pre-judge local
+base and their allowance, including persistent cases and stress; brute-force
+sessions keep their own base. CPU warnings still apply. Enforce memory selects
 `cgroup_memory` on delegated Linux cgroup v2 or `sampled_memory` on macOS;
 unavailable support falls back to `warn` with one explained notice. No
 judge memory policy installs `address_space`. A smaller explicit limit of

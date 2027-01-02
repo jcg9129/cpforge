@@ -65,6 +65,7 @@ fn spec(solution: &[&str], count: usize) -> Spec {
                 interactor: program(&["pingpong:1"]),
                 resources: None,
                 budget: CaseBudget {
+                    interactor_wall_us: None,
                     wall_us: 2_000_000,
                     cpu_seconds: None,
                     stdout_bytes: 1024 * 1024,

@@ -847,3 +847,56 @@ fn saved_failure_replays_current_interactor_after_source_job_pruning() {
         assert!(report["stress"].is_null());
     }
 }
+
+#[test]
+fn judge_time_in_interactive_stress_changes_only_candidate_deadline() {
+    let f = Fixture::new();
+    configure(&f, true, true);
+    f.write("cpforge.toml", "schema=1\n[run]\ndeadline_s=3\n");
+    let problem = f.path("problems/A/problem.toml");
+    let mut text = fs::read_to_string(&problem).unwrap();
+    text.push_str("\n[problem.limits]\ntime_ms=1000\n");
+    f.write("problems/A/problem.toml", &text);
+    f.program("main.py", "input()\ninput()\nprint(-1,flush=True)\n");
+    let Some(report) = f.search(
+        &[
+            "--iterations=1",
+            "--seed=0",
+            "--judge-time=enforce",
+            "--judge-memory=off",
+        ],
+        1,
+    ) else {
+        return;
+    };
+    let job = f
+        .path(".cpforge/runs")
+        .join(report["job"]["id"].as_str().unwrap());
+    let mut roles = Vec::new();
+    for run in report["stress"]["failures"][0]["runs"].as_array().unwrap() {
+        let role = run["role"].as_str().unwrap();
+        roles.push(role);
+        let record = job.join(run["record"]["path"].as_str().unwrap());
+        let spec: Value =
+            serde_json::from_slice(&fs::read(record.parent().unwrap().join("spec.json")).unwrap())
+                .unwrap();
+        let expected = match role {
+            "candidate" => "1000000",
+            "candidate_interactor" | "brute_interactor" => "4000000",
+            _ => "3000000",
+        };
+        assert_eq!(spec["wall_deadline_us"], expected, "{role}: {spec}");
+        assert_eq!(spec["limits"], serde_json::json!([]));
+    }
+    for role in [
+        "candidate",
+        "brute",
+        "generator",
+        "validator",
+        "candidate_interactor",
+        "brute_interactor",
+        "brute_checker",
+    ] {
+        assert!(roles.contains(&role), "{roles:?}");
+    }
+}

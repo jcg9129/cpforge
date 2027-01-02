@@ -608,3 +608,5 @@ it shows the measured value, judge limit and measurement basis. Warnings do
 not change its verdict. **Actions → Run tests with options…** has **Judge
 time** and **Judge memory** choices initialized from effective config.
 `cpf ui --judge-memory enforce` passes that policy to solution commands.
+The Stress view shows the final count and retained warning details, including
+when every iteration passed. Memory fallback notices appear there too.

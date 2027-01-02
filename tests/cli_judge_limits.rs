@@ -151,6 +151,76 @@ mod execution {
         assert!(human.contains("1 over judge limits"), "{human}");
     }
     #[test]
+    fn two_pass_warnings_record_both_limits_per_pass_and_count_each_run_once() {
+        let workspace = Workspace::new(true, "print(0)\n");
+        let path = workspace.0.join("problems/p/problem.toml");
+        fs::write(
+            &path,
+            fs::read_to_string(&path)
+                .unwrap()
+                .replace("id='local:p'", "id='local:p'\nkind='run_twice'"),
+        )
+        .unwrap();
+        let report = workspace.report(&["test", "--json"]);
+        assert_eq!(report["result"]["verdict"], "passed");
+        let over = report["tests"][0]["over_judge"].as_array().unwrap();
+        assert_eq!(over.len(), 4);
+        assert_eq!(over.iter().filter(|o| o["kind"] == "time").count(), 2);
+        assert_eq!(over.iter().filter(|o| o["kind"] == "memory").count(), 2);
+        let output = workspace.run(&["test"]);
+        assert!(output.status.success());
+        let human = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(
+            human.matches("Judge limit warnings (2 runs)").count(),
+            1,
+            "{human}"
+        );
+        assert!(human.contains("2 over judge limits"), "{human}");
+    }
+
+    #[test]
+    fn memory_enforcement_reports_support_and_emits_fallback_once_per_command() {
+        let workspace = Workspace::new(true, "print(0)\n");
+        let path = workspace.0.join("problems/p/problem.toml");
+        fs::write(
+            &path,
+            fs::read_to_string(&path)
+                .unwrap()
+                .replace("memory_bytes=1", "memory_bytes=268435456"),
+        )
+        .unwrap();
+        workspace.write("problems/p/tests.toml", "schema=1\n[[test]]\nid='a'\ninput='tests/a.in'\nanswer='tests/a.out'\norigin='sample'\nenabled=true\n[[test]]\nid='b'\ninput='tests/b.in'\nanswer='tests/b.out'\norigin='sample'\nenabled=true\n");
+        workspace.write("problems/p/tests/b.in", "");
+        workspace.write("problems/p/tests/b.out", "0\n");
+        let report = workspace.report(&[
+            "test",
+            "--judge-time=off",
+            "--judge-memory=enforce",
+            "--json",
+        ]);
+        assert_eq!(report["result"]["verdict"], "passed");
+        let policy = &report["target"]["judge_limits"];
+        let output = workspace.run(&["test", "--judge-time=off", "--judge-memory=enforce"]);
+        assert!(output.status.success());
+        let human = String::from_utf8_lossy(&output.stderr);
+        let doctor = workspace.run(&["doctor"]);
+        let doctor = format!(
+            "{}{}",
+            String::from_utf8_lossy(&doctor.stdout),
+            String::from_utf8_lossy(&doctor.stderr)
+        );
+        assert!(doctor.contains("judge memory enforcement:"), "{doctor}");
+        if let Some(reason) = policy["memory_fallback"].as_str() {
+            assert_eq!(policy["memory"]["mode"], "warn");
+            assert_eq!(human.matches(reason).count(), 1, "{human}");
+            assert!(doctor.contains("warning only"), "{doctor}");
+        } else {
+            assert_eq!(policy["enforced_memory_bytes"], "268435456");
+            assert!(doctor.contains("available ("), "{doctor}");
+        }
+    }
+
+    #[test]
     fn enforce_time_is_exact_cli_deadline_wins_and_off_disables_comparisons() {
         let workspace = Workspace::new(true, "import time\ntime.sleep(.05)\nprint(0)\n");
         let report = workspace.report(&[

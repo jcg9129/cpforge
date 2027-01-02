@@ -44,6 +44,7 @@ pub struct Policy {
     #[serde(with = "optional_quantity")]
     pub memory_bytes: Option<u64>,
     pub debug: bool,
+    pub local_deadline_ms: Option<u64>,
     pub enforced_deadline_ms: Option<u64>,
     #[serde(with = "optional_quantity")]
     pub enforced_memory_bytes: Option<u64>,
@@ -66,6 +67,7 @@ impl Policy {
             time_ms: None,
             memory_bytes: None,
             debug: false,
+            local_deadline_ms: None,
             enforced_deadline_ms: None,
             enforced_memory_bytes: None,
             explicit_memory_bytes: None,
@@ -82,8 +84,11 @@ impl Policy {
                         Some("enforce") => Mode::Enforce,
                         _ => Mode::Warn,
                     };
-                    setting.source =
-                        format!("{}:{}", node.origin.file.display(), node.origin.key_path);
+                    setting.source = bounded_source(format!(
+                        "{}:{}",
+                        node.origin.file.display(),
+                        node.origin.key_path
+                    ));
                 }
             }
         }
@@ -104,6 +109,38 @@ impl Policy {
                 .into();
             }
         }
+    }
+}
+
+/// Keep both the supplying path and key visible within the report header budget.
+pub(crate) fn bounded_source(source: String) -> String {
+    if source.len() <= 512 {
+        return source;
+    }
+    let mut head = 128;
+    while !source.is_char_boundary(head) {
+        head -= 1;
+    }
+    let mut tail = source.len() - 381;
+    while !source.is_char_boundary(tail) {
+        tail += 1;
+    }
+    format!("{}…{}", &source[..head], &source[tail..])
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn judge_sources_keep_both_ends_and_bound_multibyte_paths() {
+        let source = format!(
+            "debug profile (configured source: /{}/problem.toml:config.judge_limits.memory)",
+            "é".repeat(5000)
+        );
+        let bounded = super::bounded_source(source);
+        assert!(bounded.len() <= 512);
+        assert!(bounded.starts_with("debug profile (configured source: /"));
+        assert!(bounded.ends_with("problem.toml:config.judge_limits.memory)"));
+        assert!(bounded.contains('…'));
     }
 }
 

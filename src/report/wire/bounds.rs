@@ -1236,9 +1236,23 @@ fn actual_stress_member_at_its_caps_fits_its_row_and_rejects_more() {
         diagnostics_dropped: u32::MAX,
     };
     let mut report = StressReport {
-        over_judge: Vec::new(),
-        over_judge_runs: 0,
-        over_judge_dropped: 0,
+        over_judge: (0..16)
+            .map(|_| e::stress::JudgeObservation {
+                iteration: u64::MAX.to_string(),
+                role: "candidate_run2".into(),
+                over_judge: vec![
+                    crate::judge_limits::OverJudge {
+                        kind: "memory".into(),
+                        measured: u64::MAX.to_string(),
+                        limit: (u64::MAX - 1).to_string(),
+                        basis: "x".repeat(128),
+                    };
+                    2
+                ],
+            })
+            .collect(),
+        over_judge_runs: u64::MAX,
+        over_judge_dropped: u64::MAX - 16,
         judge_memory_measured: None,
         shrink: Some(e::stress::ShrinkReport {
             attempts: 1000,
@@ -1327,6 +1341,10 @@ fn actual_stress_member_at_its_caps_fits_its_row_and_rejects_more() {
     assert_eq!(parsed["failures"][0]["runs"].as_array().unwrap().len(), 10);
     assert_eq!(parsed["iterations"]["retired"], u64::MAX.to_string());
     assert_eq!(parsed["seeds"]["last"], u64::MAX.to_string());
+    assert_eq!(parsed["over_judge"].as_array().unwrap().len(), 16);
+    report.over_judge.push(report.over_judge[0].clone());
+    assert!(super::stress::stress(&report, &data).is_err());
+    report.over_judge.pop();
     // Over-cap input is refused, never truncated.
     report.failures.push(failure);
     assert!(super::stress::stress(&report, &data).is_err());
@@ -1728,7 +1746,7 @@ impl std::io::Write for CountBytes {
 }
 
 #[test]
-fn debug_evidence_fits_the_existing_header_allowance() {
+fn debug_and_judge_evidence_fit_the_existing_header_allowance() {
     let evidence = crate::report::debug::DebugReport {
         unapplied_inherited_limits: [
             "address_space",
@@ -1763,6 +1781,55 @@ fn debug_evidence_fits_the_existing_header_allowance() {
             "debug",
             super::judging::serialized(&evidence).unwrap(),
         );
+        let mut policy = crate::config::judge_limits::Policy::compose(
+            &crate::config::compose(&[], crate::config::Platform::host()),
+            "python",
+            None,
+        );
+        policy.debug = true;
+        policy.time.mode = crate::config::judge_limits::Mode::Off;
+        policy.memory.mode = crate::config::judge_limits::Mode::Off;
+        policy.time.source = "\u{1}".repeat(512);
+        policy.memory.source = policy.time.source.clone();
+        policy.time_ms = Some(u64::from(u32::MAX));
+        policy.memory_bytes = Some(u64::MAX);
+        policy.local_deadline_ms = Some(u64::MAX);
+        let Value::Object(target_fields) = target else {
+            unreachable!()
+        };
+        target_fields.push(("judge_limits", super::judging::serialized(&policy).unwrap()));
         assert!(encode(&header).len() <= REPORT_HEADER_BOUND);
+    }
+}
+
+#[test]
+fn judge_observations_fit_existing_execution_and_single_pass_test_rows() {
+    let over = vec![
+        crate::judge_limits::OverJudge {
+            kind: "time".into(),
+            measured: u64::MAX.to_string(),
+            limit: (u64::MAX - 1).to_string(),
+            basis: "wall_fallback".into(),
+        },
+        crate::judge_limits::OverJudge {
+            kind: "memory".into(),
+            measured: u64::MAX.to_string(),
+            limit: (u64::MAX - 1).to_string(),
+            basis: "x".repeat(128),
+        },
+    ];
+    for binary in [false, true] {
+        let mut entry = max_entry(binary);
+        let Value::Object(fields) = &mut entry else {
+            unreachable!()
+        };
+        fields.push(("over_judge", super::judging::serialized(&over).unwrap()));
+        assert!(encode(&entry).len() <= EXECUTION_ALLOWANCE);
+        let mut test = max_test(max_class(), kind("passed"));
+        let Value::Object(fields) = &mut test else {
+            unreachable!()
+        };
+        fields.push(("over_judge", super::judging::serialized(&over).unwrap()));
+        assert!(encode(&test).len() <= ReportShape::default().test_bound().unwrap());
     }
 }

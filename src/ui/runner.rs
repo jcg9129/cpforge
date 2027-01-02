@@ -107,13 +107,8 @@ impl ProcessRunner {
         if let Some(config) = &self.config {
             command.arg("--config").arg(config);
         }
-        command.args(&request.args);
-        if request.args.first().is_some_and(|s| {
-            matches!(
-                s.to_str(),
-                Some("test" | "run" | "stress" | "submit-prep" | "interactor-test")
-            )
-        }) {
+        let mut policy_args = Vec::new();
+        if runs_solution(&request.args) {
             let has = |flag: &str| {
                 request.args.iter().any(|s| {
                     s == flag
@@ -132,14 +127,45 @@ impl ProcessRunner {
                 ),
             ] {
                 if let Some(mode) = mode.filter(|_| !has(flag) && !has("--judge-limits")) {
-                    command.arg(format!("{flag}={}", mode.as_str()));
+                    policy_args.push(OsString::from(format!("{flag}={}", mode.as_str())));
                 }
             }
         }
 
+        let separator = request
+            .args
+            .iter()
+            .position(|arg| arg == "--")
+            .unwrap_or(request.args.len());
+        command.args(&request.args[..separator]);
+        command.args(policy_args);
+        command.args(&request.args[separator..]);
+
         Ok(command)
     }
 }
+// Policy overrides belong only to invocations that run the selected solution.
+// Parse subcommands rather than guessing from tokens that could be option values.
+fn runs_solution(args: &[OsString]) -> bool {
+    use crate::cli::{Cli, Command};
+    use clap::Parser;
+    let Ok(cli) =
+        Cli::try_parse_from(std::iter::once(OsString::from("cpf")).chain(args.iter().cloned()))
+    else {
+        return false;
+    };
+    match cli.command {
+        Some(
+            Command::Test { command: None, .. }
+            | Command::Run { .. }
+            | Command::InteractorTest { .. },
+        ) => true,
+        Some(Command::Stress(args)) => args.command.is_none(),
+        Some(Command::SubmitPrep(args)) => !args.path,
+        _ => false,
+    }
+}
+
 impl JobRunner for ProcessRunner {
     fn start(&self, request: Request, events: mpsc::Sender<RunnerEvent>) -> io::Result<RunningJob> {
         spawn(self.command(request, true)?, events, false)
@@ -737,6 +763,85 @@ mod editor_tests {
             );
         } else {
             assert!(envs.is_empty(), "{envs:?}");
+        }
+    }
+
+    #[test]
+    fn judge_overrides_reach_solution_runs_but_not_catalog_commands() {
+        use crate::config::judge_limits::{Mode, Overrides};
+        use clap::Parser;
+        let runner = ProcessRunner {
+            judge: Overrides {
+                judge_limits: Some(Mode::Enforce),
+                ..Overrides::default()
+            },
+            cwd: PathBuf::from("workspace"),
+            config: None,
+        };
+        for args in [
+            vec!["test", "--events"],
+            vec!["test", "--events", "--"],
+            vec!["run"],
+            vec!["stress", "--iterations=1"],
+            vec!["submit-prep", "--test"],
+            vec!["interactor-test"],
+            vec!["test", "--judge-time=off"],
+            vec!["test", "--judge-limits=off"],
+        ] {
+            let command = runner
+                .command(
+                    Request {
+                        problem: None,
+                        args: args.iter().map(OsString::from).collect(),
+                    },
+                    false,
+                )
+                .unwrap();
+            let argv: Vec<_> = command.get_args().map(OsString::from).collect();
+            let cli = crate::cli::Cli::try_parse_from(
+                std::iter::once(OsString::from("cpf")).chain(argv.iter().cloned()),
+            )
+            .unwrap();
+            if let Some(crate::cli::Command::Test { judge_policy, .. }) = cli.command {
+                if args.contains(&"--judge-limits=off") {
+                    assert_eq!(judge_policy.judge_limits, Some(Mode::Off));
+                    assert_eq!(judge_policy.judge_memory, None);
+                } else {
+                    assert_eq!(judge_policy.judge_memory, Some(Mode::Enforce));
+                    assert_eq!(
+                        judge_policy.judge_time,
+                        Some(if args.contains(&"--judge-time=off") {
+                            Mode::Off
+                        } else {
+                            Mode::Enforce
+                        })
+                    );
+                }
+            } else {
+                assert!(argv.contains(&OsString::from("--judge-memory=enforce")));
+            }
+        }
+        for args in [
+            vec!["test", "ls", "--json"],
+            vec!["test", "disable", "a"],
+            vec!["stress", "ls", "--json"],
+            vec!["submit-prep", "--path"],
+            vec!["doctor", "--json"],
+        ] {
+            let args: Vec<_> = args.into_iter().map(OsString::from).collect();
+            let command = runner
+                .command(
+                    Request {
+                        problem: None,
+                        args: args.clone(),
+                    },
+                    false,
+                )
+                .unwrap();
+            assert_eq!(
+                command.get_args().map(OsString::from).collect::<Vec<_>>(),
+                args
+            );
         }
     }
 

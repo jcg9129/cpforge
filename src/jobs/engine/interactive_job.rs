@@ -394,7 +394,16 @@ impl Context<'_> {
         let wall = members[0].spec.as_ref().map_or(Duration::ZERO, |s| {
             Duration::from_millis(s.resolved.deadline.milliseconds.value)
         });
-        let interactor_wall = wall.saturating_add(Duration::from_millis(
+        // Judge time belongs only to the candidate. Preserve the pre-judge
+        // local deadline when deriving its interactor's existing allowance.
+        let judge_applies = stress
+            .as_ref()
+            .is_none_or(|s| s.roles[0] != super::stress::BatchRole::Brute);
+        let local_wall = self
+            .judge_local_deadline_ms
+            .filter(|_| judge_applies)
+            .map_or(wall, Duration::from_millis);
+        let interactor_wall = local_wall.saturating_add(Duration::from_millis(
             settings.interactor_allowance_ms.value,
         ));
         if let Some(interactor) = members[1].spec.as_mut().and_then(Arc::get_mut) {

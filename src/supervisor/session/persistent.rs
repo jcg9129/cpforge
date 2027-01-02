@@ -21,10 +21,24 @@ const DIALOGUE_CAP: u64 = 64 * 1024 * 1024;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct CaseBudget {
     pub wall_us: u64,
+    /// Independent helper deadline when judge time changes the solution budget.
+    pub interactor_wall_us: Option<u64>,
     /// An absent limit makes the whole session's CPU budget unlimited.
     pub cpu_seconds: Option<u64>,
     pub stdout_bytes: u64,
     pub stderr_bytes: u64,
+}
+
+impl CaseBudget {
+    pub fn interactor_wall_us(self, allowance_us: u64) -> Option<u64> {
+        self.interactor_wall_us
+            .or_else(|| self.wall_us.checked_add(allowance_us))
+    }
+    fn session_wall_us(self, allowance_us: u64) -> Result<u64, BudgetOverflow> {
+        self.interactor_wall_us(allowance_us)
+            .map(|wall| wall.max(self.wall_us))
+            .ok_or(BudgetOverflow)
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -57,16 +71,13 @@ impl Budgets {
         if cases == 0 {
             return Self::checked([], interactor_allowance_us);
         }
-        let walls = case.wall_us.checked_mul(cases).ok_or(BudgetOverflow)?;
-        let allowances = interactor_allowance_us
+        let walls = case
+            .session_wall_us(interactor_allowance_us)?
             .checked_mul(cases)
             .ok_or(BudgetOverflow)?;
         Ok(Self {
             cases,
-            session_us: walls
-                .checked_add(allowances)
-                .and_then(|n| n.checked_add(1_000_000))
-                .ok_or(BudgetOverflow)?,
+            session_us: walls.checked_add(1_000_000).ok_or(BudgetOverflow)?,
             cpu_seconds: case
                 .cpu_seconds
                 .map(|n| n.checked_mul(cases).ok_or(BudgetOverflow))
@@ -84,7 +95,8 @@ impl Budgets {
         })
     }
 
-    /// Σ S deadlines + n × interactor allowance + 1 s. No intermediate
+    /// Σ max(S deadline, I deadline) + 1 s. By default I gets S + allowance.
+    /// No intermediate
     /// saturation is permitted, including when a capture cap will be clamped.
     /// Empty membership has no solution to start and only the fixed allowance.
     pub fn checked(
@@ -103,8 +115,7 @@ impl Budgets {
             result.cases = result.cases.checked_add(1).ok_or(BudgetOverflow)?;
             result.session_us = result
                 .session_us
-                .checked_add(case.wall_us)
-                .and_then(|n| n.checked_add(interactor_allowance_us))
+                .checked_add(case.session_wall_us(interactor_allowance_us)?)
                 .ok_or(BudgetOverflow)?;
             result.cpu_seconds = match (result.cpu_seconds, case.cpu_seconds) {
                 (Some(total), Some(seconds)) => {
@@ -132,6 +143,7 @@ mod tests {
     use super::*;
 
     const CASE: CaseBudget = CaseBudget {
+        interactor_wall_us: None,
         wall_us: 2_000_000,
         cpu_seconds: Some(2),
         stdout_bytes: 32 * 1024 * 1024,
@@ -154,6 +166,24 @@ mod tests {
         assert_eq!(shorter.session_us, 3_500_000);
         assert_eq!(shorter.cpu_seconds, Some(2));
         assert_eq!(shorter.stdout_bytes, CASE.stdout_bytes);
+    }
+
+    #[test]
+    fn judge_time_preserves_independent_interactor_deadlines_and_covers_both_roots() {
+        for (solution, helper, session) in [
+            (1_000_000, 6_000_000, 19_000_000),
+            (8_000_000, 6_000_000, 25_000_000),
+        ] {
+            let case = CaseBudget {
+                wall_us: solution,
+                interactor_wall_us: Some(helper),
+                ..CASE
+            };
+            assert_eq!(case.interactor_wall_us(1_000_000), Some(helper));
+            let budget = Budgets::repeated(case, 3, 1_000_000).unwrap();
+            assert_eq!(budget.session_us, session);
+            assert_eq!(budget, Budgets::checked([case; 3], 1_000_000).unwrap());
+        }
     }
 
     #[test]

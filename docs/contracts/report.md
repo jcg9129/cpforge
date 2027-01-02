@@ -1290,7 +1290,7 @@ List of n items: 2 + Σ items + (n − 1).
   Unknown enum values are errors. Unknown members otherwise remain ignored.
   Schema 1 is frozen; its pre-freeze reconciliation is §4.16. Removing or
   renaming members, changing types/meanings or adding enum values requires
-  another version. A reader meeting schema 4 or later uses only `schema`,
+  another version. A reader meeting schema 5 or later uses only `schema`,
   `document`, `platform` (S §9: raw display only); cpf never prunes such jobs.
 
 - **Schema 3 (2026-12-28, W7b):** every new job report, including refusal
@@ -1520,7 +1520,7 @@ already retained.
 
 | Member | Type | Content |
 |---|---|---|
-| `schema` | `u32` | `3` for writers; readers also accept `1` and `2` (§3.6) |
+| `schema` | `u32` | `4` for writers; readers also accept `1`, `2` and `3` (§3.6 and the W9g amendment) |
 | `document` | `token` | `job_report` |
 | `platform` | `token` | `unix`, `windows` |
 | `outcome` | `token` | `finished` (a ready job ran) or `refused` (§4.12) |
@@ -3419,19 +3419,22 @@ change report counters or queue admission.
   - **Progress lines**: every other line (execution counts, build progress,
     stress iteration updates). Lossy.
 - **Result ceiling**, charged in encoded bytes and fixed when the plan is
-  final: 512 B × planned tests plus a **final allowance** of 160 KiB
-  (163 840 B) that every job has, including one with no planned execution
+  final: 2 560 B × planned tests plus a **final allowance** of 192 KiB
+  (196 608 B) that every job has, including one with no planned execution
   (a build-free `build`, §2.7). Planned tests ≤ planned executions ≤ 10 000
-  (C §8.2), so the per-test part is ≤ 10 000 × 512 B = 5 120 000 B and the
-  whole ceiling ≤ 5 283 840 B (≈ 5.04 MiB). Each planned test offers at
-  most one per-test line. The allowance holds ≤ 64 configuration
-  diagnostics (further ones are replaced by one line counting them), ≤ 29
-  warning lines (24 warnings, one `warnings_dropped` line, §4.10, and ≤ 4
-  report-persistence, durability or delivery lines), ≤ 16 summary lines, one internal-error diagnostic and
-  ≤ 128 stress aggregate lines and ≤ 64 group lines before the total.
-  Blocked-group lines use §2.13's bounded complete-name list with
-  `… (+N more)`, including when all 63 direct requirements are non-full:
-  302 lines of ≤ 512 B = 154 624 B ≤ 163 840 B. The ceiling is a proven bound, not an admission test: by this
+  (C §8.2), so the whole ceiling is ≤ 25 796 608 B (≈ 24.60 MiB).
+  Each planned test offers at most one per-test verdict line plus four
+  judge-observation lines (time and memory on each of two solution passes),
+  each bounded to 512 B. Judge observations are delivered with the final batch.
+  The allowance holds ≤ 64 configuration diagnostics, ≤ 29 ordinary warning
+  lines (24 warnings, one `warnings_dropped` line, §4.10, and ≤ 4
+  report-persistence, durability or delivery lines), ≤ 16 summary lines,
+  one internal-error diagnostic, ≤ 128 stress aggregate lines, ≤ 64 group
+  lines before the total, three judge-warning heading/notice lines and
+  ≤ 33 retained stress observation/omission lines. Blocked-group lines use
+  §2.13's bounded complete-name list with `… (+N more)`, including when all
+  63 direct requirements are non-full: 338 lines of ≤ 512 B = 173 056 B
+  ≤ 196 608 B. The ceiling is a proven bound, not an admission test: by this
   composition it is never exceeded (debug builds assert it). Before the
   plan is final only the allowance applies. The ceiling bounds memory; it
   is not preallocated.
@@ -3816,10 +3819,10 @@ clock), `events.enqueue`, `delivery.write`, `stderr.write`,
   offered before E minus progress the writer took before E; no progress
   line is written after release; the per-test lines and summary follow.
 - **Full result ceiling** (portable): 10 000 planned tests (repeat 1, the
-  C §8.2 maximum), each per-test line exactly 512 B, the final allowance
-  filled (64 diagnostics, 29 warning lines, 16 summary lines; the stress
+  C §8.2 maximum), each per-test line exactly 512 B plus four judge
+  observation lines of 512 B each, the final allowance filled (64 diagnostics, 29 warning lines, 16 summary lines; the stress
   aggregate lines are R-S07, §9.7), sink double blocked until after D → peak queued
-  result bytes ≤ 5 251 072 B and the debug assertion holds; released → all
+  result bytes ≤ 25 796 608 B and the debug assertion holds; released → all
   10 000 per-test lines and the final batch written once, in sequence
   order.
 - Build-free `cpf build` → its summary is written through the final
@@ -3970,7 +3973,7 @@ clock), `events.enqueue`, `delivery.write`, `stderr.write`,
   names in declaration order with space reserved for `… (+N more)` (§2.13),
   incomplete and partial selection visible. N0-G09 exercises 63 non-full
   prerequisites with maximal names. Sixty-four group lines plus existing
-  final output fit 160 KiB allowance and 512-byte encoded lines including
+  final output fit 192 KiB allowance and 512-byte encoded lines including
   line feeds; no wrapped lines or split names, omission count exact.
 
 ### 9.6 Judging
@@ -4052,7 +4055,7 @@ same records to show it is deterministic.
 | N0-G06 | counted group has a score-less test; or depends on a cut group with no missing selected score | total incomplete, no value/max, full false; missing is count of selected score-less tests (can be 0 for dependency); incomplete requirement outranks other blocked requirements |
 | N0-G07 | some tests selected but no group wholly selected; then zero selected tests | numeric 0/0 full false/partial in first; no_tests with all group rows/partial in second |
 | N0-G08 | all tests full with 64 groups × points 10^9; min/mean near maximum | total 64000000000 points (fixed units 64_000_000_000_000_000_000), checked i128; full by fractions, independent of value equality/truncation |
-| N0-G09 | 64 groups named g01 through g64, each suffixed with x × 61 (distinct maximal 64-byte Identifiers); first 63 all selected, complete and zero/non-full; final group all tests full and requires all 63 in declaration order; render both display profiles | final group blocked, value 0; exactly one line with its full group name, longest prefix of complete requirement names in declaration order and … (+N more) with exact omitted count; encoded line including line feed ≤ 512 B, no wrapping/split names; report requires retains all 63 names; all 64 group lines before total within 160 KiB final allowance |
+| N0-G09 | 64 groups named g01 through g64, each suffixed with x × 61 (distinct maximal 64-byte Identifiers); first 63 all selected, complete and zero/non-full; final group all tests full and requires all 63 in declaration order; render both display profiles | final group blocked, value 0; exactly one line with its full group name, longest prefix of complete requirement names in declaration order and … (+N more) with exact omitted count; encoded line including line feed ≤ 512 B, no wrapping/split names; report requires retains all 63 names; all 64 group lines before total within 192 KiB final allowance |
 | N0-O01 | compare/checker batch tests with named checker, compare override and no override, main unused/used | effective routing B8/B18–B37; only used checkers captured/built once; role/ judge names unambiguous, main null, check_override expanded or null |
 | N0-O02 | compare override on points checker problem, absent/empty/missing answers; main checker answer none | pass/WA gives scale/0; absent comparison unchecked (no fabricated answer), empty present compared, missing answer storage refusal; effective checker answer policy unchanged |
 | N0-O03 | override/group/used-checker edit, unused-checker file edit; status with report missing | first changes judge fingerprint, unused bytes do not; selection-dependent status unknown without report; no unused source read |
@@ -5101,12 +5104,16 @@ require the following members in schema 4; historical reports remain readable.
 In target member order, `judge_limits` follows `debug` and precedes
 `build_free`. It is null for helper/file targets or a policy object containing,
 in order: `time`, `memory`, `time_ms`, `memory_bytes`, `debug`,
-`enforced_deadline_ms`, `enforced_memory_bytes`, `explicit_memory_bytes`,
+`local_deadline_ms`, `enforced_deadline_ms`, `enforced_memory_bytes`, `explicit_memory_bytes`,
 `explicit_memory_source`, `memory_mechanism`, `memory_fallback`,
 `memory_measured`. Each mode is `{mode, source}`, where mode is `off`, `warn`
 or `enforce` and source names the supplying config file/key, CLI flag, or
 debug profile override (retaining the configured source in its description).
-`time_ms` and `enforced_deadline_ms` are nullable integer milliseconds;
+Sources are capped at 512 UTF-8 bytes, retaining both ends around an ellipsis
+for long paths; `config show --origin` retains the full supplying origin.
+`time_ms`, `local_deadline_ms` and `enforced_deadline_ms` are nullable integer milliseconds;
+`local_deadline_ms` preserves the solution stop before judge enforcement,
+including the base used for interactive helper allowances;
 all memory quantities are nullable canonical unsigned decimal byte strings.
 The explicit memory source is a nullable file/key string. A memory
 mechanism is null, `cgroup_memory` or `sampled_memory`. `memory_fallback`
@@ -5120,8 +5127,10 @@ Each is an array (empty for helpers or no exceedance). An observation has
 ordered members `{kind, measured, limit, basis}`: `kind` is `time` or
 `memory`; `measured` and `limit` are unsigned decimal strings in microseconds
 for time or bytes for memory. Time basis is `cpu` (user + system) or
-`wall_fallback`; memory basis names the recorded platform method. Equality
+`wall_fallback`; memory basis names the recorded platform method (at most 128 printable ASCII
+bytes, without JSON quote/backslash escapes). Equality
 is under the limit. Observations are advisory and never affect verdicts.
+Executions and single-pass tests hold at most two observations.
 Tests with two solution passes may hold up to four observations.
 
 The stress section inserts `over_judge`, `over_judge_runs`, and
@@ -5131,3 +5140,10 @@ iteration strings and candidate role names. The decimal counters count
 runs with an exceedance and omitted groups. Passing iterations remain
 bounded in memory; helper observations never enter these fields. Human
 output and the UI use the same observations and shared duration/size formatters.
+
+Judge-limit policy sources are bounded as above; even with worst-case JSON
+escaping they fit alongside maximal debug findings in the existing 160 KiB
+report header. Two observations fit each existing execution/single-pass test
+row; two-pass test rows retain their larger existing allowance. Stress keeps
+at most sixteen groups within its existing 2 MiB bound. Human stderr has the
+separate amended queue ceiling in §8.

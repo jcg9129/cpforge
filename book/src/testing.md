@@ -120,7 +120,9 @@ the report retains both requests. Judge memory never uses virtual
 `address_space` limits. `cpf doctor` reports local enforcement support.
 
 Judge limits apply only to the solution, including stress iterations and
-the solution side of interactive tests. Brute force, generators, validators,
+the solution side of interactive tests. Interactor deadlines retain their
+local base and allowance when judge time changes the solution stop. Brute
+force, generators, validators,
 checkers and interactors keep their own configured settings. Debug profiles
 disable judge enforcement and warnings; debug measurements are unsuitable
 for comparison with published limits. Explicit local `limits` and

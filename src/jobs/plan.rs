@@ -171,6 +171,17 @@ fn test_plan_bounds(
             .and_then(|c| c.interactive.as_ref())
             .expect("persistent settings");
         let case = crate::supervisor::session::persistent::CaseBudget {
+            interactor_wall_us: target
+                .judge_limits
+                .as_ref()
+                .filter(|p| p.enforced_deadline_ms.is_some())
+                .and_then(|p| p.local_deadline_ms)
+                .map(|ms| {
+                    ms.checked_add(settings.interactor_allowance_ms.value)
+                        .and_then(|n| n.checked_mul(1000))
+                        .ok_or(PlanError::PersistentLimitOverflow)
+                })
+                .transpose()?,
             wall_us: target
                 .run
                 .deadline

@@ -904,6 +904,13 @@ impl<'probe> Engine<'probe> {
         }
         let context = Context {
             #[cfg(any(target_os = "linux", target_os = "macos"))]
+            judge_local_deadline_ms: ready
+                .target
+                .as_ref()
+                .and_then(|t| t.judge_limits.as_ref())
+                .filter(|p| p.enforced_deadline_ms.is_some())
+                .and_then(|p| p.local_deadline_ms),
+            #[cfg(any(target_os = "linux", target_os = "macos"))]
             playback: playback.as_deref(),
             playback_observation: Default::default(),
             cache_hits: Default::default(),
@@ -3126,6 +3133,8 @@ fn record_hook(details: &mut ReportDetails, execution: &ExecutionReport) {
 }
 
 struct Context<'a> {
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    judge_local_deadline_ms: Option<u64>,
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     playback: Option<&'a playback::Request>,
     playback_observation: std::cell::RefCell<Option<PlaybackObservation>>,

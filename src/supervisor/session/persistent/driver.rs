@@ -162,8 +162,11 @@ impl Driver {
             && spec.cases.iter().all(|c| {
                 valid_program(&c.interactor)
                     && c.interactor_cap <= super::DIALOGUE_CAP
-                    && Duration::from_micros(c.budget.wall_us)
-                        .checked_add(spec.interactor_allowance)
+                    && c.budget
+                        .interactor_wall_us(
+                            u64::try_from(spec.interactor_allowance.as_micros())
+                                .unwrap_or(u64::MAX),
+                        )
                         .is_some()
             });
         let mut driver = Self {
@@ -533,9 +536,13 @@ impl Driver {
             }
         };
         let wall = Duration::from_micros(case.budget.wall_us);
-        let i_wall = wall
-            .checked_add(self.allowance)
-            .expect("validated I deadline");
+        let i_wall = Duration::from_micros(
+            case.budget
+                .interactor_wall_us(
+                    u64::try_from(self.allowance.as_micros()).expect("validated allowance"),
+                )
+                .expect("validated I deadline"),
+        );
         let options = self.options(case.spawn_options);
         let i_stderr_cap = match &case.interactor.stderr {
             s::OutputSpec::Capture(policy) => {

@@ -2,6 +2,14 @@ use super::{judging, run, value::*};
 use crate::jobs::engine::{self as e, stress::*};
 
 pub(super) fn stress(v: &StressReport, report: &e::ReportData) -> Result<Value> {
+    if v.over_judge.len() > 16
+        || v.over_judge
+            .iter()
+            .any(|group| group.over_judge.is_empty() || group.over_judge.len() > 2)
+        || (v.over_judge.len() as u64).checked_add(v.over_judge_dropped) != Some(v.over_judge_runs)
+    {
+        return Err(Error("stress judge observations exceed bound or counts"));
+    }
     let (mut mode, start, budget) = match v.schedule {
         Schedule::Search {
             start_seed, budget, ..

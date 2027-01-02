@@ -1694,3 +1694,33 @@ mod interactor_playback;
 
 #[path = "cli_interactive/persistent.rs"]
 mod persistent;
+
+#[test]
+fn judge_time_does_not_change_interactor_or_checker_deadlines() {
+    for (time, solution_us) in [(1000, "1000000"), (8000, "8000000")] {
+        let f = Fixture::new();
+        f.problem("interactor+checker", "", "interactor_allowance_s = '200ms'");
+        f.append(
+            "problems/A/problem.toml",
+            &format!("\n[problem.limits]\ntime_ms={time}\n"),
+        );
+        f.append(
+            "problems/A/problem.toml",
+            "\n[config.judge_limits]\ntime='enforce'\nmemory='off'\n",
+        );
+        let report = f.report(0, &[]);
+        let deadlines = &report["tests"][0]["session"]["deadlines"];
+        assert_eq!(deadlines["solution_us"], solution_us);
+        assert_eq!(deadlines["interactor_us"], "5200000");
+        assert_eq!(report["target"]["judge_limits"]["local_deadline_ms"], 5000);
+        for run in report["executions"].as_array().unwrap() {
+            if run["stage"] == "interactor" || run["stage"] == "checker" {
+                assert_eq!(run["over_judge"], serde_json::json!([]));
+                assert_eq!(run["summary"]["limits"], serde_json::json!([]));
+            }
+            if run["stage"] == "checker" {
+                assert_eq!(run["summary"]["deadline_us"], "10000000");
+            }
+        }
+    }
+}

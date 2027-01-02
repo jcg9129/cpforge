@@ -49,11 +49,15 @@ pub(crate) fn plan(
     (policy.time_ms, policy.memory_bytes) = published.map_or((None, None), |(t, m)| {
         (t.filter(|n| *n > 0).map(u64::from), m.filter(|n| *n > 0))
     });
+    policy.local_deadline_ms = Some(target.run.deadline.milliseconds.value);
     policy.debug = target.debug.is_some();
     if policy.debug {
         for setting in [&mut policy.time, &mut policy.memory] {
             setting.mode = Mode::Off;
-            setting.source = format!("debug profile (configured source: {})", setting.source);
+            setting.source = crate::config::judge_limits::bounded_source(format!(
+                "debug profile (configured source: {})",
+                setting.source
+            ));
         }
     }
     if !policy.debug {
@@ -88,9 +92,13 @@ pub(crate) fn plan(
                             &mut target.run.limits.sampled_memory
                         };
                         policy.explicit_memory_bytes = slot.as_ref().map(|v| v.value);
-                        policy.explicit_memory_source = slot
-                            .as_ref()
-                            .map(|v| format!("{}:{}", v.origin.file.display(), v.origin.key_path));
+                        policy.explicit_memory_source = slot.as_ref().map(|v| {
+                            crate::config::judge_limits::bounded_source(format!(
+                                "{}:{}",
+                                v.origin.file.display(),
+                                v.origin.key_path
+                            ))
+                        });
                         let applied = policy.explicit_memory_bytes.map_or(bytes, |v| v.min(bytes));
                         let mut value = target.run.deadline.milliseconds.clone();
                         value.value = applied;

@@ -12,7 +12,9 @@ use std::time::{Duration, Instant};
 
 pub const QUEUE_BYTES: usize = 64 * 1024;
 pub const LINE_BYTES: usize = 512;
-const FINAL_BYTES: usize = 128 * 1024;
+const FINAL_BYTES: usize = 192 * 1024;
+// One verdict line and up to four observations (time + memory, two passes).
+const TEST_RESULT_BYTES: usize = 5 * LINE_BYTES;
 const MAX_TESTS: usize = 10_000;
 const PROGRESS_ENTRIES: usize = QUEUE_BYTES / 64;
 
@@ -160,7 +162,7 @@ impl ProgressQueue {
         assert!(tests <= MAX_TESTS);
         let mut state = self.0.producer_lock();
         debug_assert!(state.results.capacity() >= tests + 256);
-        state.result_ceiling = tests * LINE_BYTES + FINAL_BYTES;
+        state.result_ceiling = tests * TEST_RESULT_BYTES + FINAL_BYTES;
     }
     /// Lossy progress: wait for the short queue lock, never for sink/space.
     pub fn offer(&self, line: &str) -> bool {
@@ -690,15 +692,18 @@ mod tests {
     #[test]
     fn full_result_ceiling_and_final_allowance_are_lossless() {
         // First the exact contract composition, then every byte of the full
-        // allowance (including its 19 spare entries).
-        for allowance_entries in [64 + 29 + 16 + 128, FINAL_BYTES / LINE_BYTES] {
+        // allowance, including the per-test judge observation budget.
+        for allowance_entries in [
+            64 + 29 + 16 + 128 + 64 + 1 + 3 + 33,
+            FINAL_BYTES / LINE_BYTES,
+        ] {
             let queue = ProgressQueue::new(MAX_TESTS);
             queue.planned_tests(MAX_TESTS);
             let (writer, entered, release, output, _) = gated(queue.clone());
             assert!(queue.offer("in flight"));
             entered.recv_timeout(TEST_TIMEOUT).unwrap();
             let line = "x".repeat(LINE_BYTES - 1);
-            let diagnostics = if allowance_entries == 237 { 64 } else { 0 };
+            let diagnostics = if allowance_entries == 338 { 64 } else { 0 };
             for _ in 0..diagnostics {
                 queue.result(&line);
             }
@@ -707,14 +712,15 @@ mod tests {
                 assert_eq!(bounded_line(&text).len(), LINE_BYTES);
                 assert_eq!(queue.result(&text), (n + diagnostics) as u64);
             }
-            let final_lines = vec![line; allowance_entries - diagnostics];
+            // Every test may add four judge observations at final delivery.
+            let final_lines = vec![line; allowance_entries - diagnostics + MAX_TESTS * 4];
             queue.enqueue_final(&final_lines, Duration::from_secs(5));
-            let expected_bytes = (MAX_TESTS + allowance_entries) * LINE_BYTES;
+            let expected_bytes = MAX_TESTS * TEST_RESULT_BYTES + allowance_entries * LINE_BYTES;
             {
                 let state = queue.0.state.lock().unwrap();
                 assert_eq!(state.result_bytes, expected_bytes);
-                assert!(state.result_bytes <= 5_251_072);
-                assert_eq!(state.next_seq, (MAX_TESTS + allowance_entries) as u64);
+                assert!(state.result_bytes <= 25_796_608);
+                assert_eq!(state.next_seq, (MAX_TESTS * 5 + allowance_entries) as u64);
             }
             release.send(()).unwrap();
             let mut writer = writer;

@@ -162,14 +162,19 @@ impl connected::PersistentObserver for PersistentPublication<'_, '_, '_> {
             item.member = Some(member);
             let member = item.member.as_mut().expect("committed I identity");
             if let Some(spec) = member.spec.as_mut().map(Arc::make_mut) {
-                spec.resolved.deadline.milliseconds.value = case.budget.wall_us / 1000
-                    + self
-                        .config
-                        .interactive
-                        .as_ref()
-                        .expect("interactive")
-                        .interactor_allowance_ms
-                        .value;
+                spec.resolved.deadline.milliseconds.value = case
+                    .budget
+                    .interactor_wall_us(
+                        self.config
+                            .interactive
+                            .as_ref()
+                            .expect("interactive")
+                            .interactor_allowance_ms
+                            .value
+                            * 1000,
+                    )
+                    .expect("planned interactor wall")
+                    / 1000;
                 spec.digest = Some(spec.spec_digest());
             }
             member.encoded_spec = member
@@ -506,6 +511,10 @@ impl Context<'_> {
         }
         let settings = config.interactive.as_ref().expect("persistent settings");
         let case_budget = p::CaseBudget {
+            interactor_wall_us: self.judge_local_deadline_ms.map(|ms| {
+                ms.saturating_add(settings.interactor_allowance_ms.value)
+                    .saturating_mul(1000)
+            }),
             wall_us: target_plan
                 .run
                 .deadline
@@ -922,8 +931,9 @@ impl Context<'_> {
                 facts: case.record.events().to_vec(),
                 deadlines: r::SessionDeadlines {
                     solution_us: case_budget.wall_us,
-                    interactor_us: case_budget.wall_us
-                        + settings.interactor_allowance_ms.value * 1000,
+                    interactor_us: case_budget
+                        .interactor_wall_us(settings.interactor_allowance_ms.value * 1000)
+                        .expect("planned interactor wall"),
                     session_us: budgets.session_us,
                     peer_allowance_us: settings.peer_allowance_ms.value * 1000,
                     idle_us: (settings.idle_ms.value != 0).then_some(settings.idle_ms.value * 1000),

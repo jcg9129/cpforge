@@ -17,6 +17,7 @@ fn policy() -> Policy {
         time_ms: Some(1000),
         memory_bytes: Some(256 << 20),
         debug: false,
+        local_deadline_ms: Some(10_000),
         enforced_deadline_ms: Some(1000),
         enforced_memory_bytes: None,
         explicit_memory_bytes: Some(128 << 20),
@@ -75,6 +76,7 @@ fn schema_four_requires_policy_fields_and_canonical_exceedance_values() {
         "time_ms",
         "memory_bytes",
         "debug",
+        "local_deadline_ms",
         "enforced_deadline_ms",
         "enforced_memory_bytes",
         "explicit_memory_bytes",
@@ -104,4 +106,36 @@ fn schema_four_requires_policy_fields_and_canonical_exceedance_values() {
     let mut invalid = report;
     invalid["target"]["judge_limits"]["memory_bytes"] = serde_json::json!(268435456);
     assert!(valid(&invalid).is_err());
+}
+
+#[test]
+fn judge_sources_and_observation_bases_respect_report_bounds() {
+    let mut report = read::read_json(include_bytes!("fixtures/debug_report.json")).unwrap();
+    report["target"]["judge_limits"] = serde_json::to_value(policy()).unwrap();
+    report["tests"][0]["over_judge"] = serde_json::to_value(observations()).unwrap();
+    let valid =
+        |v: &serde_json::Value| read::validate_job_source(v, serde_json::to_vec(v).unwrap().len());
+    for source in ["time", "memory"] {
+        let mut invalid = report.clone();
+        invalid["target"]["judge_limits"][source]["source"] = "x".repeat(513).into();
+        assert!(valid(&invalid).is_err());
+    }
+    for basis in ["method\ncontrol", "method\"quote", "método"] {
+        let mut invalid = report.clone();
+        invalid["tests"][0]["over_judge"][1]["basis"] = basis.into();
+        assert!(valid(&invalid).is_err());
+    }
+    let mut invalid = report;
+    invalid["executions"][0]["over_judge"] =
+        serde_json::to_value([observations(), observations()].concat()).unwrap();
+    assert!(valid(&invalid).is_err());
+}
+
+#[test]
+fn judge_observations_allow_both_limits_on_each_of_two_passes() {
+    let reports = read::read_json(include_bytes!("fixtures/run_twice_reports.json")).unwrap();
+    let mut report = reports[0].clone();
+    report["tests"][0]["over_judge"] =
+        serde_json::to_value([observations(), observations()].concat()).unwrap();
+    read::validate_job_source(&report, serde_json::to_vec(&report).unwrap().len()).unwrap();
 }

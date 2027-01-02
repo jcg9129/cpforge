@@ -480,3 +480,33 @@ fn solution_playback_refuses_a_persistent_source_after_configuration_becomes_fre
         ));
     }
 }
+
+#[test]
+fn judge_time_preserves_each_persistent_interactors_local_deadline() {
+    for time in [1000, 8000] {
+        let f = fixture("persistent", &["accepted"; 3]);
+        f.append(
+            "problems/A/problem.toml",
+            &format!("\n[problem.limits]\ntime_ms={time}\n"),
+        );
+        f.append(
+            "problems/A/problem.toml",
+            "\n[config.judge_limits]\ntime='enforce'\nmemory='off'\n",
+        );
+        let report = f.report(0, &[]);
+        assert_membership(&report, &["a", "b", "c"]);
+        for test in report["tests"].as_array().unwrap() {
+            assert_eq!(
+                test["session"]["deadlines"]["solution_us"],
+                (time * 1000).to_string()
+            );
+            assert_eq!(test["session"]["deadlines"]["interactor_us"], "6000000");
+        }
+        for run in report["executions"].as_array().unwrap() {
+            if run["stage"] == "interactor" {
+                assert_eq!(run["summary"]["deadline_us"], "6000000");
+                assert_eq!(run["over_judge"], serde_json::json!([]));
+            }
+        }
+    }
+}

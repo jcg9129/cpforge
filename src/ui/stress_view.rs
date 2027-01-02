@@ -379,6 +379,11 @@ fn live(
             crate::human::human(&live.stop)
         )));
     }
+    lines.extend(
+        live.judge_warnings
+            .iter()
+            .map(|line| safe(format!("! {line}"))),
+    );
     if live.reader.gaps > 0 || live.reader.dropped > 0 {
         lines.push(safe(format!(
             "{} gaps | {} dropped; live counts/rate are observed",
@@ -419,7 +424,7 @@ fn shrinking(
     hits: &crate::ui::mouse::Hits,
 ) {
     let shrink = model.live.shrink.as_ref().expect("shrink view");
-    let lines = vec![
+    let mut lines = vec![
         safe(format!(
             "Verdict: {}",
             if model.live.verdict.is_empty() {
@@ -455,7 +460,14 @@ fn shrinking(
         )),
         safe("o: open minimized saved input | bounded size-guided search"),
     ];
-    let info_height = 7.min(area.height);
+    lines.extend(
+        model
+            .live
+            .judge_warnings
+            .iter()
+            .map(|line| safe(format!("! {line}"))),
+    );
+    let info_height = (lines.len() as u16 + 2).min(area.height);
     scroll_text(
         frame,
         region(area, 0, info_height),

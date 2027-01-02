@@ -1774,29 +1774,39 @@ fn judge_limit_plans_use_exact_time_cli_deadline_and_platform_memory_only() {
         judge_limits: Some(Mode::Enforce),
         ..Overrides::default()
     };
-    for (platform, kind) in [
-        (Platform::Linux, LimitKind::CgroupMemory),
-        (Platform::Macos, LimitKind::SampledMemory),
+    for (platform, kind, mechanism) in [
+        (Platform::Linux, LimitKind::CgroupMemory, "cgroup_memory"),
+        (Platform::Macos, LimitKind::SampledMemory, "sampled_memory"),
     ] {
         capabilities.limits = vec![Capability {
             kind,
             compiled: true,
             probe: Ok(()),
         }];
-        let mut planned = target.clone();
-        crate::judge_limits::plan(
-            &mut planned,
-            Some((Some(1234), Some(128 << 20))),
-            overrides,
-            platform,
-            &capabilities,
-        );
-        assert_eq!(planned.run.deadline.milliseconds.value, 1234);
-        let policy = planned.judge_limits.unwrap();
-        assert_eq!(policy.enforced_deadline_ms, Some(1234));
-        assert_eq!(policy.enforced_memory_bytes, Some(64 << 20));
-        assert_eq!(policy.explicit_memory_bytes, Some(64 << 20));
-        assert!(planned.run.limits.address_space.is_none());
+        for published in [32 << 20, 128 << 20] {
+            let mut planned = target.clone();
+            crate::judge_limits::plan(
+                &mut planned,
+                Some((Some(1234), Some(published))),
+                overrides,
+                platform,
+                &capabilities,
+            );
+            assert_eq!(planned.run.deadline.milliseconds.value, 1234);
+            let policy = planned.judge_limits.unwrap();
+            assert_eq!(policy.local_deadline_ms, Some(8000));
+            assert_eq!(policy.enforced_deadline_ms, Some(1234));
+            assert_eq!(policy.enforced_memory_bytes, Some(published.min(64 << 20)));
+            assert_eq!(policy.explicit_memory_bytes, Some(64 << 20));
+            assert_eq!(policy.memory_mechanism.as_deref(), Some(mechanism));
+            let applied = if platform == Platform::Linux {
+                &planned.run.limits.cgroup_memory
+            } else {
+                &planned.run.limits.sampled_memory
+            };
+            assert_eq!(applied.as_ref().unwrap().value, published.min(64 << 20));
+            assert!(planned.run.limits.address_space.is_none());
+        }
     }
     capabilities.limits.clear();
     let mut planned = target.clone();
@@ -1814,6 +1824,29 @@ fn judge_limit_plans_use_exact_time_cli_deadline_and_platform_memory_only() {
         Some("memory limit not enforced: cgroup v2 not delegated; warning only")
     );
     assert_eq!(planned.run.deadline.milliseconds.value, 8000);
+    for (platform, reason) in [
+        (Platform::Macos, "sampled memory unavailable"),
+        (
+            Platform::Windows,
+            "memory enforcement unavailable on Windows",
+        ),
+    ] {
+        let mut planned = target.clone();
+        crate::judge_limits::plan(
+            &mut planned,
+            Some((None, Some(1 << 20))),
+            overrides,
+            platform,
+            &capabilities,
+        );
+        let policy = planned.judge_limits.unwrap();
+        assert_eq!(policy.memory.mode, Mode::Warn);
+        assert_eq!(
+            policy.memory_fallback,
+            Some(format!("memory limit not enforced: {reason}; warning only"))
+        );
+        assert_eq!(planned.run, target.run);
+    }
     request.operation = Operation::Test;
     request.deadline_ms = Some(7000);
     let mut planned = load_config(&request).target().unwrap();

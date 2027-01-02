@@ -1634,6 +1634,10 @@ fn judge_observations(value: &Json, cap: usize) -> Result<()> {
                 && !matches!(observation.basis.as_str(), "cpu" | "wall_fallback"))
             || observation.basis.is_empty()
             || observation.basis.len() > 128
+            || !observation
+                .basis
+                .bytes()
+                .all(|b| b == b' ' || (b.is_ascii_graphic() && !matches!(b, b'"' | b'\\')))
         {
             return Err(Error("invalid judge observation"));
         }
@@ -1658,6 +1662,13 @@ pub(super) fn validate(v: &Json) -> Result<()> {
                     .time_ms
                     .is_some_and(|n| n == 0 || n > u64::from(u32::MAX))
                     || policy.memory_bytes == Some(0)
+                    || policy.local_deadline_ms == Some(0)
+                    || policy.time.source.len() > 512
+                    || policy.memory.source.len() > 512
+                    || policy
+                        .explicit_memory_source
+                        .as_ref()
+                        .is_some_and(|s| s.len() > 512)
                     || !matches!(
                         policy.memory_mechanism.as_deref(),
                         None | Some("cgroup_memory" | "sampled_memory")
@@ -1670,17 +1681,15 @@ pub(super) fn validate(v: &Json) -> Result<()> {
                 }
             }
         }
-        for test in v["tests"]
-            .as_array()
-            .ok_or(Error("expected tests"))?
-            .iter()
-            .chain(
-                v["executions"]
-                    .as_array()
-                    .ok_or(Error("expected executions"))?,
-            )
-        {
-            judge_observations(member(test, "over_judge")?, 4)?;
+        let test_cap = if v["problem"]["kind"] == "run_twice" {
+            4
+        } else {
+            2
+        };
+        for (field, cap) in [("tests", test_cap), ("executions", 2)] {
+            for entry in v[field].as_array().ok_or(Error("expected run entries"))? {
+                judge_observations(member(entry, "over_judge")?, cap)?;
+            }
         }
         if !v["stress"].is_null() {
             let stress = &v["stress"];
