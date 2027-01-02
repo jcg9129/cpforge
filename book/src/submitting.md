@@ -62,6 +62,20 @@ passing because of the local `-I` flag. CLI `--profile <name>` overrides this
 setting. Keep judge build commands free of personal include paths, including
 in site overrides, and check inherited include environment variables too.
 
+## Debug the prepared file
+
+```sh
+cpf submit-prep --debug
+```
+
+This prepares the inlined file and tests it against the problem's tests using
+the debug profile. When the inliner leaves line markers off, sanitizer reports
+point at the inlined file, so you can inspect the exact code being submitted.
+Use `cpf submit-prep --path` to find that file and open it in your editor.
+In the terminal UI, choose **Actions → Debug the prepared submission**; it
+leaves the clipboard untouched. **Actions → Open prepared file** opens the
+current prepared file directly.
+
 ## Find the current submission
 
 ```sh

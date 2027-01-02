@@ -414,6 +414,9 @@ fn build_descriptors() -> Vec<Descriptor> {
                 | Action::Watch
                 | Action::CancelOnChange
                 | Action::StageSubmit
+                | Action::SubmitForm
+                | Action::DebugSubmission
+                | Action::OpenSubmission
                 | Action::CopySource
                 | Action::Stress
                 | Action::Rerun
@@ -588,6 +591,9 @@ pub fn confirm_class(action: Action) -> super::confirmation::Class {
         | Action::Edit
         | Action::Refresh
         | Action::StageSubmit
+        | Action::SubmitForm
+        | Action::DebugSubmission
+        | Action::OpenSubmission
         | Action::Stress
         | Action::Timeline
         | Action::RunSelectedTest

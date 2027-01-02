@@ -282,6 +282,16 @@ const DEFAULTS: &[Row] = &[
     },
     Row {
         scope: Scope::Context(Context::Screen(Screen::Problem)),
+        description: None,
+        menu_actions: &[
+            Action::SubmitForm,
+            Action::DebugSubmission,
+            Action::OpenSubmission,
+        ],
+        bindings: &[],
+    },
+    Row {
+        scope: Scope::Context(Context::Screen(Screen::Problem)),
         description: Some("Open job History"),
         menu_actions: &[],
         bindings: &[("H", Action::History)],

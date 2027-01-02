@@ -85,6 +85,118 @@ fn click(
 }
 
 #[test]
+fn submission_actions_are_instant_and_only_prepare_has_a_default_key() {
+    let mut state = fixture(Screen::Problem);
+    menu::open(&mut state, false);
+    for action in [
+        Action::StageSubmit,
+        Action::SubmitForm,
+        Action::DebugSubmission,
+        Action::OpenSubmission,
+    ] {
+        let entry = &state.menu.as_ref().unwrap().entries[entry(&state, action)];
+        assert_eq!(
+            entry.descriptor.confirm,
+            super::confirmation::Class::Instant
+        );
+        assert_eq!(
+            entry.key,
+            if action == Action::StageSubmit {
+                "u"
+            } else {
+                ""
+            }
+        );
+    }
+    state.menu = None;
+    let effects = press(&mut state, "u");
+    assert!(
+        matches!(effects.as_slice(), [Effect::Start(request)] if request.args ==
+        ["--problem", "local:a", "submit-prep", "--events"].map(std::ffi::OsString::from))
+    );
+    assert_eq!(state.screen, Screen::Live);
+    assert!(state.flows.stage && state.active);
+    assert!(state.flows.task.is_none() && state.flows.form.is_none());
+}
+
+#[test]
+fn submit_form_menu_action_opens_the_existing_options_form() {
+    let mut state = fixture(Screen::Problem);
+    menu::open(&mut state, false);
+    let index = entry(&state, Action::SubmitForm);
+    assert!(menu::run(&mut state, index).is_empty());
+    assert_eq!(state.screen, Screen::Guided);
+    assert!(state.flows.task.is_some());
+    assert_eq!(state.flows.title, "Prepare submission");
+    assert!(!state.active);
+}
+
+#[test]
+fn debug_submission_uses_viewed_problem_debug_events_and_disables_copying() {
+    let mut state = fixture(Screen::Problem);
+    menu::open(&mut state, false);
+    let index = entry(&state, Action::DebugSubmission);
+    let effects = menu::run(&mut state, index);
+    let [Effect::Start(request)] = effects.as_slice() else {
+        panic!("{effects:?}");
+    };
+    use clap::Parser;
+    let cli = crate::cli::Cli::try_parse_from(
+        std::iter::once(std::ffi::OsStr::new("cpf"))
+            .chain(request.args.iter().map(|a| a.as_os_str())),
+    )
+    .unwrap();
+    assert_eq!(cli.problem.as_deref(), Some("local:a"));
+    let Some(crate::cli::Command::SubmitPrep(args)) = cli.command else {
+        panic!("expected submit-prep");
+    };
+    assert!(args.debug && args.events && args.no_copy);
+    assert!(!args.copy && !args.source_copy);
+    assert_eq!(state.screen, Screen::Live);
+    assert!(state.flows.debug_submission);
+    assert!(state.flows.task.is_none());
+}
+
+#[test]
+fn open_submission_is_dimmed_until_prepared_and_uses_the_editor_effect() {
+    let mut state = fixture(Screen::Problem);
+    menu::open(&mut state, false);
+    let index = entry(&state, Action::OpenSubmission);
+    assert_eq!(
+        state.menu.as_ref().unwrap().entries[index].availability,
+        Err("no submission yet; prepare one first".into())
+    );
+    assert!(menu::run(&mut state, index).is_empty());
+    assert!(!state.busy && !state.editor_pending);
+    // A prepared submission for another problem cannot enable this action.
+    state.problems[1].prepared = true;
+    menu::refresh(&mut state);
+    assert!(
+        state.menu.as_ref().unwrap().entries[index]
+            .availability
+            .is_err()
+    );
+    state.problems[0].prepared = true;
+    menu::refresh(&mut state);
+    assert!(
+        state.menu.as_ref().unwrap().entries[index]
+            .availability
+            .is_ok()
+    );
+    let effects = menu::run(&mut state, index);
+    assert!(matches!(effects.as_slice(), [Effect::LoadSubmissionPath(id)] if id == "local:a"));
+    assert!(state.busy && state.editor_pending);
+    let path = std::path::PathBuf::from("prepared").join("main.cpp");
+    let effects = state::update(
+        &mut state,
+        Msg::DocumentLoaded(Box::new(state::Loaded::EditorPath(Ok(path.clone())))),
+    );
+    assert!(
+        effects.iter().any(|effect| matches!(effect, Effect::Suspend(super::runner::Foreground::Editor(p)) if p == &path))
+    );
+}
+
+#[test]
 fn contexts_sections_and_disabled_reasons_come_from_descriptors() {
     for screen in [
         Screen::Workspace,

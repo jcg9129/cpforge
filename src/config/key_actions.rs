@@ -221,6 +221,18 @@ pub const ACTIONS: &[Spec] = &[
         parameter: None,
     },
     Spec {
+        action: Action::SubmitForm,
+        parameter: None,
+    },
+    Spec {
+        action: Action::DebugSubmission,
+        parameter: None,
+    },
+    Spec {
+        action: Action::OpenSubmission,
+        parameter: None,
+    },
+    Spec {
         action: Action::Stress,
         parameter: None,
     },

@@ -71,6 +71,7 @@ impl From<Vec<Problem>> for Workspace {
 
 #[derive(Clone, Debug, Default)]
 pub struct Problem {
+    pub prepared: bool,
     pub judge: Option<crate::config::judge_limits::Policy>,
     pub id: String,
     pub name: String,

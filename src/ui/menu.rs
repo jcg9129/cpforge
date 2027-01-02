@@ -379,6 +379,9 @@ pub fn availability(state: &State, target: &Captured, action: Action) -> Result<
             | Action::Edit
             | Action::CopySource
             | Action::StageSubmit
+            | Action::SubmitForm
+            | Action::DebugSubmission
+            | Action::OpenSubmission
             | Action::Rerun
             | Action::RunSelectedTest
             | Action::Refresh
@@ -397,6 +400,13 @@ pub fn availability(state: &State, target: &Captured, action: Action) -> Result<
         )?;
     }
     match action {
+        Action::OpenSubmission => require(
+            state
+                .problems
+                .iter()
+                .any(|problem| Some(&problem.id) == target.problem.as_ref() && problem.prepared),
+            "no submission yet; prepare one first",
+        ),
         Action::Edit if target.context == Context::Screen(Screen::Guided) => require(
             state.flows.stage_summary && state.flows.artifact.is_some(),
             "No prepared file is available",

@@ -34,6 +34,7 @@ pub struct Model {
     pub running: bool,
     pub stage: bool,
     pub stage_summary: bool,
+    pub debug_submission: bool,
     pub submit_url: Option<String>,
     pub artifact: Option<std::path::PathBuf>,
     pub terminal: Vec<String>,
@@ -86,6 +87,7 @@ fn begin(state: &mut State, title: &str) {
     model.form = None;
     model.task = None;
     model.stage_summary = false;
+    model.debug_submission = false;
     model.submit_url = None;
     model.artifact = None;
     model.lines.clear();
@@ -208,7 +210,19 @@ pub fn start_stage(state: &mut State, argv: Vec<String>) -> Vec<Effect> {
     state.flows.previous = previous;
     state.flows.stage = true;
     state.flows.stage_summary = false;
-    state.flows.title = "Prepare submission result".into();
+    let cli = crate::cli::Cli::try_parse_from(
+        std::iter::once("cpf").chain(argv.iter().map(String::as_str)),
+    )
+    .ok();
+    state.flows.debug_submission = cli.as_ref().is_some_and(|cli| {
+        matches!(&cli.command, Some(crate::cli::Command::SubmitPrep(args)) if args.debug && args.no_copy)
+    });
+    state.flows.title = if state.flows.debug_submission {
+        "Debug preparation result"
+    } else {
+        "Prepare submission result"
+    }
+    .into();
     state.flows.artifact = None;
     state.flows.lines.clear();
     state.flows.terminal.clear();
@@ -217,11 +231,7 @@ pub fn start_stage(state: &mut State, argv: Vec<String>) -> Vec<Effect> {
     state.flows.archive = None;
     // Keep the request's global problem selector in argv. JobStarted and the
     // final report supply the admitted identity; do not infer another target.
-    let problem = crate::cli::Cli::try_parse_from(
-        std::iter::once("cpf").chain(argv.iter().map(String::as_str)),
-    )
-    .ok()
-    .and_then(|cli| cli.problem);
+    let problem = cli.and_then(|cli| cli.problem);
     let effects = state.start_tests(request(&argv), &[]);
     state.problem.clone_from(&problem);
     state.live.problem = problem.unwrap_or_default();
@@ -231,23 +241,32 @@ pub fn is_stage(argv: &[String]) -> bool {
     crate::cli::Cli::try_parse_from(std::iter::once("cpf").chain(argv.iter().map(String::as_str)))
         .ok().is_some_and(|cli| matches!(cli.command, Some(crate::cli::Command::SubmitPrep(args)) if !args.source_copy))
 }
-#[cfg(test)]
 pub fn submit(state: &mut State) -> Vec<Effect> {
+    prepare_submission(state, false)
+}
+pub fn debug_submission(state: &mut State) -> Vec<Effect> {
+    prepare_submission(state, true)
+}
+fn prepare_submission(state: &mut State, debug: bool) -> Vec<Effect> {
     if !available(state) {
         return Vec::new();
     }
     let Some(problem) = state.problem.clone() else {
         return Vec::new();
     };
-    start_stage(
-        state,
-        vec![
-            "--problem".into(),
-            problem,
-            "submit-prep".into(),
-            "--events".into(),
-        ],
-    )
+    let mut argv = vec!["--problem".into(), problem, "submit-prep".into()];
+    if debug {
+        argv.extend(["--debug".into(), "--no-copy".into()]);
+    }
+    argv.push("--events".into());
+    start_stage(state, argv)
+}
+
+fn stage_lines(model: &Model, mut lines: Vec<String>) -> Vec<String> {
+    if model.debug_submission {
+        lines.insert(0, "Debug preparation; clipboard was not touched".into());
+    }
+    lines
 }
 
 pub(super) fn confirmation_shown(state: &State) -> bool {
@@ -941,8 +960,9 @@ pub fn loaded(state: &mut State, loaded: Loaded) -> Vec<Effect> {
     state.busy = false;
     state.dirty = true;
     match loaded.result {
-        Ok(output) => {
+        Ok(mut output) => {
             if loaded.stage {
+                output.lines = stage_lines(&state.flows, output.lines);
                 state.flows.submit_url = output.submit_url;
                 state.flows.artifact = output.artifact;
                 state.flows.stage_summary = true;
@@ -1046,7 +1066,7 @@ pub fn runner(state: &mut State, event: RunnerEvent) -> Vec<Effect> {
                         .map(|r| {
                             state.flows.submit_url = r.submit_url;
                             state.flows.artifact = r.artifact;
-                            r.lines
+                            stage_lines(&state.flows, r.lines)
                         })
                         .unwrap_or_else(|e| vec![doc::clean(&e)]);
                     state.flows.stage_summary = true;
@@ -1179,8 +1199,12 @@ pub fn view(state: &State, frame: &mut Frame<'_>, area: Rect, theme: Theme) {
             1,
         );
         frame.render_widget(
-            Paragraph::new("[ e Open prepared file ] · Copy manually if clipboard copying failed")
-                .style(theme.accent()),
+            Paragraph::new(if state.flows.debug_submission {
+                "[ e Open prepared file ]"
+            } else {
+                "[ e Open prepared file ] · Copy manually if clipboard copying failed"
+            })
+            .style(theme.accent()),
             rect,
         );
         state
@@ -1544,6 +1568,64 @@ mod tests {
         assert!(result.contains("Publication:"));
     }
     #[test]
+    fn debug_preparation_result_labels_streamed_and_retained_reports() {
+        let mut state = State::new(true);
+        state.screen = Screen::Problem;
+        state.problem = Some("local:a".into());
+        debug_submission(&mut state);
+        let report = crate::report::wire::read::read_json(STAGE).unwrap();
+        let header = crate::report::wire::encode_event_header(
+            "unix",
+            crate::report::JobKind::Submit,
+            "0.1.0",
+            false,
+        )
+        .unwrap();
+        runner(&mut state, RunnerEvent::Line(header));
+        let mut started = crate::report::wire::read::read_json(include_bytes!(
+            "../report/wire/fixtures/job_started.json"
+        ))
+        .unwrap();
+        started["kind"] = "submit".into();
+        runner(
+            &mut state,
+            RunnerEvent::Line(serde_json::to_vec(&started).unwrap()),
+        );
+        let id = crate::storage::job::JobId::parse(&state.live.job).unwrap();
+        let finish =
+            crate::report::wire::job_finished(1, &id, crate::report::JobVerdict::Passed, None, 0)
+                .unwrap();
+        runner(&mut state, RunnerEvent::Line(finish));
+        let line =
+            serde_json::to_vec(&serde_json::json!({"event":"report", "report":report})).unwrap();
+        runner(&mut state, RunnerEvent::Line(line));
+        assert_eq!(state.screen, Screen::Guided);
+        assert!(state.flows.title.contains("Debug preparation"));
+        assert_eq!(
+            state.flows.lines[0],
+            "Debug preparation; clipboard was not touched"
+        );
+        let epoch = state.flows.epoch;
+        loaded(
+            &mut state,
+            Loaded {
+                epoch,
+                stage: true,
+                plan: None,
+                result: stage(&report),
+            },
+        );
+        assert_eq!(
+            state.flows.lines[0],
+            "Debug preparation; clipboard was not touched"
+        );
+        state.active = false;
+        state.screen = Screen::Problem;
+        submit(&mut state);
+        assert!(!state.flows.debug_submission);
+        assert_eq!(state.flows.title, "Prepare submission result");
+    }
+    #[test]
     fn stage_submit_url_is_visible_and_reaches_the_browser_effect() {
         let mut value = crate::report::wire::read::read_json(STAGE).unwrap();
         value["submission"]["submit_url"] =
@@ -1664,26 +1746,14 @@ mod tests {
         press(&mut state, KeyCode::Esc);
         assert_eq!(state.screen, Screen::Problem);
         assert!(state.flows.archive.is_none());
-        assert!(press(&mut state, KeyCode::Char('u')).is_empty());
-        assert!(state.flows.task.is_some());
-        let effects = super::super::task_forms::activate(
-            &mut state,
-            super::super::task_forms::Control::Submit,
-        );
+        let effects = press(&mut state, KeyCode::Char('u'));
+        assert!(state.flows.task.is_none());
         let [Effect::Start(request)] = effects.as_slice() else {
             panic!("expected stage job")
         };
         assert_eq!(
             request.args,
-            [
-                "--problem",
-                "local:a",
-                "submit-prep",
-                "--test",
-                "--no-copy",
-                "--events"
-            ]
-            .map(std::ffi::OsString::from)
+            ["--problem", "local:a", "submit-prep", "--events"].map(std::ffi::OsString::from)
         );
         assert!(state.active && state.flows.stage);
         assert!(state.flows.archive.is_none());
@@ -1763,7 +1833,6 @@ mod tests {
         state.screen = Screen::Problem;
         state.problem = Some("local:a".into());
         press(&mut state, KeyCode::Char('u'));
-        super::super::task_forms::activate(&mut state, super::super::task_forms::Control::Submit);
         assert_eq!(state.screen, Screen::Live);
         assert!(press(&mut state, KeyCode::Char('u')).is_empty());
         press(&mut state, KeyCode::Esc);

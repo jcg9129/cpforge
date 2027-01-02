@@ -1175,6 +1175,9 @@ the palette remains available for every command.
 | Problem | `W` | Toggle watch for selected problem |
 | Problem | `A` | Watch: cancel running job on change |
 | Problem | `u` | Prepare submission |
+| Problem | `` | Prepare submission with options… |
+| Problem | `` | Debug the prepared submission |
+| Problem | `` | Open prepared file |
 | Problem | `H` | Open job History |
 | Problem | `S` | Open stress failures |
 | Problem | `I` | Open retained transcript timeline |
@@ -1400,6 +1403,9 @@ The table is checked against the Rust catalogue by unit tests and
 | `edit` | — | `"edit"` | Edit solution |
 | `refresh` | — | `"refresh"` | Refresh workspace |
 | `stage_submit` | — | `"stage_submit"` | Prepare submission |
+| `submit_form` | — | `"submit_form"` | Prepare submission with options… |
+| `debug_submission` | — | `"debug_submission"` | Debug the prepared submission |
+| `open_submission` | — | `"open_submission"` | Open prepared file |
 | `stress` | — | `"stress"` | Open stress failures |
 | `timeline` | — | `"timeline"` | Open retained transcript timeline |
 | `run_selected_test` | — | `"run_selected_test"` | Run selected test |
@@ -1598,9 +1604,17 @@ runs it. PageUp/PageDown scroll the argv. Esc leaves review, then returns to
 the preceding screen. Job forms use plain `--events` on the live screen;
 other commands have captured output.
 
-On Problem, `u` opens the Prepare submission form for that problem. Choose a
-profile, testing and clipboard options, then activate Prepare. It runs
-`submit-prep --events` with those explicit options. The live screen
+On Problem, `u` prepares the submission at once with configured defaults,
+using `submit-prep --events`. **Actions → Prepare submission with options…**
+opens the existing form to choose a profile, testing and clipboard options;
+the palette also offers this form for `submit-prep`.
+**Actions → Debug the prepared submission** runs
+`submit-prep --debug --no-copy --events` for the viewed problem. Its result
+identifies the debug preparation and confirms the clipboard was not touched.
+**Actions → Open prepared file** opens the current submission in the configured
+editor, resolving the same path as `submit-prep --path`. It is dimmed with
+“no submission yet; prepare one first” when no prepared file is available.
+These three actions have no default key. The live screen
 shows stage executions and supports the usual cancellation keys. The final
 result shows the published version (if any), artifact test result, publication
 and clipboard outcome. The UI also reads the retained job report after exit;

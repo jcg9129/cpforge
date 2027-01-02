@@ -158,15 +158,24 @@ with `[` and `]`, and the focused pane with Tab.
 | `R` | Rerun failed interactive sessions with their recorded seeds. |
 | `L` | Show the last job's stderr, for example a compile error. |
 
-**6. Prepare a submission.** Choose **Actions → Prepare submission** (or `u`).
-Choose a profile, whether to test the prepared file, and whether to copy it to
-the clipboard or only write it. Click **Prepare**. The result reports
-preparation, testing and copying separately. “Prepared” means a local file;
-you still submit it on the judge's website. If copying fails, the file stays
-available: click **Open prepared file** to copy it manually.
+**6. Prepare a submission.** Press `u` (or choose **Actions → Prepare submission**)
+to prepare at once with your configured defaults. To choose a profile, testing
+and clipboard options first, choose **Actions → Prepare submission with options…**
+or open the `submit-prep` form from the palette. The form has no default key.
+The result reports preparation, testing and copying separately. “Prepared”
+means a local file; you still submit it on the judge's website. Press `e` on
+the result to open the prepared file, including when copying fails.
 
-The command alternative is `cpf --problem local:p submit-prep --test --no-copy --events`;
-use `--no-test` instead of `--test` to skip testing and `--copy` to request the clipboard explicitly.
+Choose **Actions → Debug the prepared submission** to prepare and test the
+inlined file with the debug profile. It runs
+`cpf --problem local:p submit-prep --debug --no-copy --events` on the live
+screen, and the result confirms this was a debug preparation and the clipboard
+was not touched. **Actions → Open prepared file** opens the current prepared
+file in your configured editor, using the same path as `cpf submit-prep --path`.
+It is dimmed with “no submission yet; prepare one first” until a file is
+available. Neither action has a default key.
+
+The command alternative to `u` is `cpf --problem local:p submit-prep --events`.
 `y` prepares a source copy. See [Submit an inlined solution](submitting.md).
 Press `v` on the result to open the judge's submission page.
 
@@ -396,7 +405,8 @@ Apply refuses and asks you to open the action again to plan again.
 | Tab navigation/reordering; close idle tab | Immediate | Reopen or move the tab again |
 | Promote stress input; `test add/register/enable/disable` | Immediate, note line | Promotion creates a new test; `cpf test disable <id>` disables it. No CLI test-removal command exists |
 | Open/view/edit/browser/notes, navigation, pickers, selection, comparisons, refresh | Immediate | Opening notes creates its template only if absent; editors keep their own save/undo behavior |
-| Build/run/test/stress/replay, configured `cmd`, submit/source copy | Normal job admission; first Cancel is immediate | New jobs/versions use exclusive destinations; configured programs have their configured behavior |
+| Prepare submission (`stage_submit`), prepare with options (`submit_form`), debug prepared submission (`debug_submission`), open prepared file (`open_submission`) | Immediate | Preparation keeps a new version; opening uses the editor. Debug preparation leaves the clipboard untouched |
+| Build/run/test/stress/replay, configured `cmd`, source copy | Normal job admission; first Cancel is immediate | New jobs/versions use exclusive destinations; configured programs have their configured behavior |
 | Add/init/adopt, listen, metadata queries, doctor/config/completions, read-only archive/clean/fsck/layout/quarantine/fetch-history/gitignore | Immediate | Additions refuse existing destinations; inspection does not apply its plan. `archive`, `clean` and `fsck` previews skip recovery |
 
 Every UI action descriptor has an explicit confirmation class. The current

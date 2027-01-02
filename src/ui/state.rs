@@ -475,6 +475,7 @@ pub enum Effect {
         session: Box<super::transcript::Session>,
     },
     LoadEditorPath(String),
+    LoadSubmissionPath(String),
     LoadPreparedPath(PathBuf),
     Suspend(Foreground),
     Submit(String),
@@ -1215,7 +1216,23 @@ pub(super) fn apply(state: &mut State, action: Action) -> Vec<Effect> {
             return super::flows::inspect(state);
         }
         Action::StageSubmit if state.screen == Screen::Problem => {
+            return super::flows::submit(state);
+        }
+        Action::SubmitForm if state.screen == Screen::Problem => {
             return super::flows::open(state, "submit-prep");
+        }
+        Action::DebugSubmission if state.screen == Screen::Problem => {
+            return super::flows::debug_submission(state);
+        }
+        Action::OpenSubmission if state.screen == Screen::Problem => {
+            let target = super::menu::Captured::new(state);
+            if let Err(reason) = super::menu::availability(state, &target, action) {
+                state.note = reason;
+            } else if let Some(problem) = state.problem.clone() {
+                state.busy = true;
+                state.editor_pending = true;
+                return vec![Effect::LoadSubmissionPath(problem)];
+            }
         }
         Action::Stress if state.screen == Screen::Problem => return super::stress::open(state),
         Action::Timeline if state.screen == Screen::Problem => {

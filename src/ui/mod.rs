@@ -506,6 +506,9 @@ fn load_effect(runner: &ProcessRunner, effect: Effect, stop: &AtomicBool) -> Loa
             Ok(checked)
         })()),
         Effect::LoadEditorPath(problem) => Loaded::EditorPath(editor_path(runner, &problem, stop)),
+        Effect::LoadSubmissionPath(problem) => {
+            Loaded::EditorPath(submission_path(&runner.cwd, &problem))
+        }
         Effect::Submit(problem) => Loaded::Submission(
             document(runner, Request::submit(problem), stop)
                 .and_then(|bytes| documents::submission(&bytes)),
@@ -540,6 +543,13 @@ fn load_effect(runner: &ProcessRunner, effect: Effect, stop: &AtomicBool) -> Loa
         }
         _ => unreachable!("shell effect sent to document worker"),
     }
+}
+
+fn submission_path(cwd: &std::path::Path, problem: &str) -> documents::Result<PathBuf> {
+    let root = crate::workspace::find_root(cwd).map_err(|e| e.to_string())?;
+    let selected =
+        crate::selection::resolve(&root, cwd, Some(problem)).map_err(|e| e.to_string())?;
+    crate::submit::inspect::current_path(&selected).map_err(|e| e.to_string())
 }
 
 fn editor_path(
@@ -583,6 +593,7 @@ fn load_workspace(
             .iter_mut()
             .find(|p| p.id == record.selected.identity.to_string())
         {
+            problem.prepared = submission_path(&runner.cwd, &problem.id).is_ok();
             let loaded = crate::config::load_config(&crate::workspace_files::request(
                 &root,
                 &runner.cwd,
@@ -761,6 +772,88 @@ pub(crate) fn pick_problem(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn prepared_path_follows_current_version_and_handles_files_and_directories() {
+        struct Directory(PathBuf);
+        impl Drop for Directory {
+            fn drop(&mut self) {
+                let _ = std::fs::remove_dir_all(&self.0);
+            }
+        }
+        let mut random = [0; 16];
+        getrandom::fill(&mut random).unwrap();
+        let directory = Directory(std::env::temp_dir().join(format!(
+            "cpf-ui-submission-{:032x}",
+            u128::from_le_bytes(random)
+        )));
+        std::fs::create_dir_all(directory.0.join("problems/p")).unwrap();
+        let root = crate::storage::paths::plain(&std::fs::canonicalize(&directory.0).unwrap());
+        std::fs::write(root.join("cpforge.toml"), "schema=1\n").unwrap();
+        std::fs::write(
+            root.join("problems/p/problem.toml"),
+            "schema=1\n[problem]\nid='local:p'\n",
+        )
+        .unwrap();
+        assert!(
+            submission_path(&root, "local:p")
+                .unwrap_err()
+                .contains("no submission yet")
+        );
+        let parent = root.join(".cpforge/submit/p");
+        for (id, names) in [
+            ("v-20261124T153012345Z-1a2b3c4d", vec!["prepared.cpp"]),
+            ("v-20261124T153012345Z-1a2b3c4e", vec!["one.cpp", "two.cpp"]),
+        ] {
+            let files = parent.join(id).join("files");
+            std::fs::create_dir_all(&files).unwrap();
+            for name in &names {
+                std::fs::write(files.join(name), "int main() {}\n").unwrap();
+            }
+            let manifest = crate::submit::records::Manifest {
+                files_pattern: None,
+                mapping: Vec::new(),
+                mapping_cap: 0,
+                id: id.into(),
+                problem: "local:p".into(),
+                created_at: "2026-11-24T15:30:12.345Z".into(),
+                language: "cpp".into(),
+                files: names
+                    .iter()
+                    .map(|name| crate::submit::records::File {
+                        path: (*name).into(),
+                        bytes: 14,
+                        sha256: "0".repeat(64),
+                    })
+                    .collect(),
+                stage: None,
+            };
+            std::fs::write(parent.join(id).join("manifest.toml"), manifest.render()).unwrap();
+            std::fs::write(
+                parent.join("current"),
+                format!("schema=1\nversion='{id}'\n"),
+            )
+            .unwrap();
+            let expected = if names.len() == 1 {
+                files.join(names[0])
+            } else {
+                files
+            };
+            assert_eq!(submission_path(&root, "local:p").unwrap(), expected);
+            let mut state = State::new(true);
+            state.screen = state::Screen::Problem;
+            state.problem = Some("local:p".into());
+            state.problems.push(documents::Problem {
+                id: "local:p".into(),
+                prepared: submission_path(&root, "local:p").is_ok(),
+                ..Default::default()
+            });
+            let target = menu::Captured::new(&state);
+            assert!(menu::availability(&state, &target, actions::Action::OpenSubmission).is_ok());
+        }
+        std::fs::remove_file(parent.join("current")).unwrap();
+        assert!(submission_path(&root, "local:p").is_err());
+    }
 
     #[test]
     fn exiting_stops_and_joins_pending_document_workers() {
