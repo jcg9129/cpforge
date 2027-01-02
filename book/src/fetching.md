@@ -8,6 +8,9 @@ cpf fetch https://cses.fi/problemset/task/1068
 
 ![A problem fetched by URL](images/generated/fetch.svg)
 
+In `cpf ui`, choose **Actions → Fetch problems** on the Workspace screen and paste the
+URL, or pick a saved HTML file ([Fetch problems](terminal.md#fetch-problems)).
+
 ## What was created
 
 The problem lives in `problems/cses/1068/` with the default site layout.

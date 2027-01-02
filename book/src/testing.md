@@ -28,7 +28,8 @@ registered. `test register` keeps existing files in place. They must be in
 the problem's `tests/` directory, and the paths are relative to your current
 directory. `cpf test add --input <file> --answer <file>` instead copies the
 bytes of files from anywhere into tool-owned custom test files and assigns an
-id. Omit `--answer` only when you intend to run without verifying output.
+id. Omit `--answer` only when you intend to run without verifying output. In `cpf ui`, **Actions → Add test…** on the Problem screen
+takes the input and expected output as text or files, with no command to type.
 `test ls` shows registered tests, candidates and strays.
 
 Run one test, with up to two tests in parallel:

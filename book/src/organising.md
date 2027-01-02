@@ -10,6 +10,10 @@ cpf ls --tag practice
 
 ![The tagged problem appears in the filtered list](images/generated/organise.svg)
 
+In `cpf ui`, the same changes are in the problem's Actions menu: Set problem
+status… and Edit problem tags… open pickers, with no commands to type (see
+[Organise your problems](terminal.md#organise-your-problems)).
+
 `.` selects the current problem. Tags are labels you choose; `mark` uses the
 configured workflow vocabulary: `new`, `in-progress`, `solved` and `skipped`
 by default. Use `cpf untag . practice` to remove a tag. `cpf search sum`

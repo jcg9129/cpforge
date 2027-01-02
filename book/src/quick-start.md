@@ -93,3 +93,8 @@ cpf test
 `OK` confirms only the registered sample. Add edge cases in [testing](testing.md),
 or [fetch another problem](fetching.md). Keep this workspace for the next
 chapter. Later chapters identify their separate local examples.
+
+Everything in this chapter also works without typing commands: run `cpf ui`,
+press Space (or click **Actions**) on a problem to see what you can do with
+it, and press `:` to type any command with suggestions. See
+[the terminal interface](terminal.md#a-first-session).
