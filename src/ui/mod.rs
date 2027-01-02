@@ -278,6 +278,7 @@ fn app(
         state.capture_live = std::env::var("CPF_UI_CAPTURE").ok().as_deref() == Some("1");
     }
     state.palette.config.clone_from(&runner.config);
+    state.palette.cwd = Some(runner.cwd.clone());
     let root = crate::workspace::find_optional_root(&runner.cwd)
         .map_err(|error| io::Error::other(error.to_string()))?;
     let recorded = root

@@ -20,6 +20,81 @@ use std::{collections::VecDeque, ffi::OsString};
 pub struct Completion {
     pub word: String,
     pub help: String,
+    pub label: String,
+    pub indices: Vec<usize>,
+    pub argument: String,
+    pub start: usize,
+    pub space: bool,
+    pub action: Option<super::menu::Entry>,
+}
+impl Completion {
+    fn new(word: String, help: String, start: usize) -> Self {
+        Self {
+            label: word.clone(),
+            word,
+            help,
+            start,
+            indices: Vec::new(),
+            argument: String::new(),
+            space: true,
+            action: None,
+        }
+    }
+}
+
+/// A cursor at the end of the editor. Offsets refer to the original UTF-8 input,
+/// including opening quotes and escaped spaces, rather than decoded words.
+#[derive(Debug, PartialEq, Eq)]
+struct Cursor {
+    words: Vec<String>,
+    word: String,
+    start: usize,
+    quote: Option<char>,
+    escape: bool,
+}
+fn cursor(input: &str) -> Cursor {
+    let mut cursor = Cursor {
+        words: Vec::new(),
+        word: String::new(),
+        start: input.len(),
+        quote: None,
+        escape: false,
+    };
+    let mut started = false;
+    for (offset, c) in input.char_indices() {
+        if !started && !c.is_whitespace() {
+            cursor.start = offset;
+            started = true;
+        }
+        if cursor.escape {
+            if cursor.quote == Some('"') && !matches!(c, '$' | '`' | '"' | '\\' | '\n') {
+                cursor.word.push('\\');
+            }
+            if c != '\n' {
+                cursor.word.push(c);
+            }
+            cursor.escape = false;
+        } else if c == '\\' && cursor.quote != Some('\'') {
+            cursor.escape = true;
+        } else if let Some(q) = cursor.quote {
+            if c == q {
+                cursor.quote = None;
+            } else {
+                cursor.word.push(c);
+            }
+        } else if matches!(c, '\'' | '"') {
+            cursor.quote = Some(c);
+        } else if c.is_whitespace() {
+            if started {
+                cursor.words.push(std::mem::take(&mut cursor.word));
+                started = false;
+            }
+            cursor.start = input.len();
+        } else {
+            cursor.word.push(c);
+        }
+    }
+    cursor
 }
 
 /// Quotes and backslashes only. Dollar signs, tilde and shell operators remain
@@ -93,86 +168,235 @@ fn subcommand<'a>(command: &'a ClapCommand, name: &str) -> Option<&'a ClapComman
         .get_subcommands()
         .find(|sub| sub.get_name() == name || sub.get_all_aliases().any(|alias| alias == name))
 }
-/// Traverse completed tokens, skipping option values, so nested subcommands and
-/// aliases resolve to the very same clap node used by the CLI parser.
+/// Traverse completed words using clap's canonical paths, also resolving aliases.
+/// The editor deliberately accepts incomplete quoting; execution still uses split.
 pub fn complete(input: &str) -> Vec<Completion> {
-    let Ok(mut words) = split(input) else {
-        return Vec::new();
-    };
-    let prefix = if input.ends_with(char::is_whitespace) {
-        String::new()
-    } else {
-        words.pop().unwrap_or_default()
-    };
-    let local = [Action::OpenUrl, Action::Switch].map(|action| Completion {
-        word: action.name().into(),
-        help: action.description().into(),
-    });
+    complete_at(input, None)
+}
+fn complete_at(input: &str, cwd: Option<&std::path::Path>) -> Vec<Completion> {
+    suggestions(input, cwd, None)
+}
+fn suggestions(
+    input: &str,
+    cwd: Option<&std::path::Path>,
+    selection: Option<&str>,
+) -> Vec<Completion> {
+    use crate::completion_values;
+    let cursor = cursor(input);
     let tree = tree();
     let mut command = &tree;
-    let mut skip = false;
-    for word in &words {
-        if skip {
-            skip = false;
+    let mut path = String::new();
+    let mut pending: Option<(&clap::Arg, usize)> = None;
+    let mut positional = 1;
+    let mut stopped = false;
+    for word in &cursor.words {
+        if let Some((arg, count)) = pending {
+            let max = arg.get_num_args().map_or(1, |range| range.max_values());
+            if !word.starts_with('-') || arg.is_allow_hyphen_values_set() {
+                pending = (count + 1 < max).then_some((arg, count + 1));
+                continue;
+            }
+            pending = None;
+        }
+        if !stopped && word == "--" {
+            stopped = true;
             continue;
         }
-        if word == "--" {
-            return Vec::new();
-        }
         let flag = word.split('=').next().unwrap_or(word);
-        if let Some(arg) = option(command, flag) {
-            skip = !word.contains('=')
+        if !stopped && let Some(arg) = option(command, flag) {
+            if !word.contains('=')
                 && !arg.is_require_equals_set()
                 && arg
                     .get_num_args()
-                    .is_some_and(|range| range.min_values() > 0);
-        } else if let Some(sub) = subcommand(command, word) {
+                    .is_some_and(|range| range.max_values() > 0)
+            {
+                pending = Some((arg, 0));
+            }
+        } else if !stopped && let Some(sub) = subcommand(command, word) {
+            if !path.is_empty() {
+                path.push(' ');
+            }
+            path.push_str(sub.get_name());
             command = sub;
+            positional = 1;
+        } else if let Some(arg) = command
+            .get_positionals()
+            .find(|arg| arg.get_index() == Some(positional))
+        {
+            if arg
+                .get_num_args()
+                .is_none_or(|range| range.max_values() <= 1)
+            {
+                positional += 1;
+            }
         }
     }
-    if skip {
-        return Vec::new();
-    }
+    let mut prefix = cursor.word.as_str();
+    let mut value_arg = pending.map(|(arg, _)| arg);
     let mut out = Vec::new();
-    if words.is_empty() {
-        out.extend(
-            local
-                .into_iter()
-                .filter(|choice| choice.word.starts_with(&prefix)),
+    let start = cursor.start;
+    let mut equals_flag = None;
+    if !stopped
+        && let Some((flag, value)) = cursor.word.split_once('=')
+        && let Some(arg) = option(command, flag)
+        && arg
+            .get_num_args()
+            .is_some_and(|range| range.max_values() > 0)
+    {
+        value_arg = Some(arg);
+        prefix = value;
+        // Replace the whole raw word, preserving --flag= even inside a quote.
+        equals_flag = Some(flag);
+    }
+    if value_arg.is_none() && (!prefix.starts_with('-') || stopped) {
+        value_arg = command
+            .get_positionals()
+            .find(|arg| arg.get_index() == Some(positional) && (!arg.is_last_set() || stopped));
+    }
+    if let Some(arg) = value_arg {
+        let mut reference = selection;
+        for (index, word) in cursor.words.iter().enumerate() {
+            let explicit = word.strip_prefix("--problem=").or_else(|| {
+                (word == "--problem")
+                    .then(|| cursor.words.get(index + 1).map(String::as_str))
+                    .flatten()
+            });
+            if let Some(explicit) = explicit {
+                reference = if explicit == "." {
+                    selection
+                } else {
+                    Some(explicit)
+                };
+            }
+        }
+        let values = completion_values::argument_values(
+            cwd,
+            cursor.words.iter().any(|w| w == "--contest"),
+            &path,
+            arg,
+            reference,
         );
+        let name = if matches!(
+            completion_values::kind(&path, arg.get_id().as_str()),
+            Some(completion_values::Kind::Problems)
+        ) {
+            "problem".into()
+        } else {
+            arg.get_value_names()
+                .and_then(|names| names.first())
+                .map_or_else(|| arg.get_id().to_string(), ToString::to_string)
+                .to_lowercase()
+        };
+        let argument = if let Some(long) = arg.get_long() {
+            format!("--{long} <{name}>")
+        } else {
+            format!("<{name}>")
+        };
+        for value in values {
+            let mut choice = Completion::new(value.value, value.description, start);
+            let display = choice
+                .word
+                .split_once(':')
+                .filter(|(site, _)| {
+                    *site != "contest"
+                        && matches!(
+                            completion_values::kind(&path, arg.get_id().as_str()),
+                            Some(
+                                completion_values::Kind::Problems
+                                    | completion_values::Kind::Objects
+                                    | completion_values::Kind::TabsAdd
+                                    | completion_values::Kind::TabTargets
+                            )
+                        )
+                })
+                .map_or(choice.word.as_str(), |(_, native)| native);
+            choice.label = if display == choice.word {
+                format!("{display}  {}", choice.help)
+            } else {
+                format!("{display}  {}  ({})", choice.help, choice.word)
+            };
+            choice.argument = argument.clone();
+            if let Some(flag) = equals_flag {
+                choice.word = format!("{flag}={}", choice.word);
+            }
+            out.push(choice);
+        }
     }
-    for sub in command.get_subcommands().filter(|sub| !sub.is_hide_set()) {
-        let help = sub.get_about().map(ToString::to_string).unwrap_or_default();
-        for word in std::iter::once(sub.get_name()).chain(sub.get_all_aliases()) {
-            if word.starts_with(&prefix) {
-                out.push(Completion {
-                    word: word.into(),
-                    help: help.clone(),
-                });
+    // A positional value and a child command may both be legal (e.g. test).
+    if pending.is_none() && equals_flag.is_none() && !stopped {
+        if cursor.words.is_empty() {
+            out.extend([Action::OpenUrl, Action::Switch].map(|action| {
+                Completion::new(action.name().into(), action.description().into(), start)
+            }));
+        }
+        for sub in command.get_subcommands().filter(|sub| !sub.is_hide_set()) {
+            let help = sub.get_about().map(ToString::to_string).unwrap_or_default();
+            for word in std::iter::once(sub.get_name()).chain(sub.get_all_aliases()) {
+                out.push(Completion::new(word.into(), help.clone(), start));
+            }
+        }
+        for arg in command.get_arguments().filter(|arg| !arg.is_hide_set()) {
+            let help = arg.get_help().map(ToString::to_string).unwrap_or_default();
+            for word in arg
+                .get_long()
+                .map(|long| format!("--{long}"))
+                .into_iter()
+                .chain(arg.get_short().map(|short| format!("-{short}")))
+            {
+                let mut choice = Completion::new(word, help.clone(), start);
+                if arg.is_require_equals_set()
+                    && arg
+                        .get_num_args()
+                        .is_some_and(|range| range.min_values() > 0)
+                {
+                    choice.word.push('=');
+                    choice.space = false;
+                }
+                out.push(choice);
             }
         }
     }
-    for arg in command.get_arguments().filter(|arg| !arg.is_hide_set()) {
-        let help = arg.get_help().map(ToString::to_string).unwrap_or_default();
-        if let Some(long) = arg.get_long() {
-            let word = format!("--{long}");
-            if word.starts_with(&prefix) {
-                out.push(Completion {
-                    word,
-                    help: help.clone(),
-                });
-            }
-        }
-        if let Some(short) = arg.get_short() {
-            let word = format!("-{short}");
-            if word.starts_with(&prefix) {
-                out.push(Completion { word, help });
-            }
-        }
-    }
+    // Keep the local action's existing help when it shares a CLI spelling.
     out.sort_by(|a, b| a.word.cmp(&b.word));
     out.dedup_by(|a, b| a.word == b.word);
-    out
+    rank(out, prefix)
+}
+fn rank(choices: Vec<Completion>, query: &str) -> Vec<Completion> {
+    use crate::query::fuzzy::{Candidate, Pattern};
+    let pattern = Pattern::new(query);
+    let mut ranked =
+        choices
+            .into_iter()
+            .filter_map(|mut choice| {
+                let score =
+                    pattern
+                        .score(&Candidate::new(&choice.label))
+                        .max(pattern.score(&Candidate::new(&choice.word)))
+                        .max(choice.action.as_ref().and_then(|entry| {
+                            pattern.score(&Candidate::new(entry.descriptor.id))
+                        }))?;
+                choice.indices = pattern.indices(&choice.label);
+                Some((score, choice))
+            })
+            .collect::<Vec<_>>();
+    ranked.sort_by(|(a, ac), (b, bc)| {
+        b.cmp(a)
+            .then_with(|| ac.action.is_some().cmp(&bc.action.is_some()))
+            .then_with(|| ac.argument.is_empty().cmp(&bc.argument.is_empty()))
+            .then_with(|| ac.word.cmp(&bc.word))
+    });
+    ranked.into_iter().map(|(_, choice)| choice).collect()
+}
+
+fn quote(word: &str) -> String {
+    if !word.is_empty()
+        && !word
+            .chars()
+            .any(|c| c.is_whitespace() || matches!(c, '\'' | '"' | '\\'))
+    {
+        return word.into();
+    }
+    format!("'{}'", word.replace('\'', "'\\''"))
 }
 
 #[derive(Debug)]
@@ -378,6 +602,92 @@ fn prepare_for(state: &State) -> Result<Prepared> {
     Ok(prepared)
 }
 
+fn plain_error(error: &str) -> String {
+    error
+        .trim()
+        .trim_start_matches("error: ")
+        .split("\n\n")
+        .next()
+        .unwrap_or(error)
+        .lines()
+        .map(str::trim)
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// Read-only validation: no reducer effects, subprocess, or storage admission.
+fn preview(state: &State) -> Result<String> {
+    let input = state.palette.input.trim();
+    if input.is_empty() {
+        return Ok("Type a command or find a UI action".into());
+    }
+    let action_id = matches!(input, "switch" | "open_url") || subcommand(&tree(), input).is_none();
+    if let Some(choice) = action_choices(state).into_iter().find(|choice| {
+        choice.word == input
+            || (action_id
+                && choice
+                    .action
+                    .as_ref()
+                    .is_some_and(|entry| entry.descriptor.id == input))
+    }) {
+        if let Some(reason) = choice.action.and_then(|entry| entry.availability.err()) {
+            return Err(reason);
+        }
+        return Ok(format!("Runs: {}", choice.label));
+    }
+    let mut prepared = prepare_for(state).map_err(|error| plain_error(&error))?;
+    let cli = crate::cli::Cli::try_parse_from(
+        std::iter::once("cpf").chain(prepared.argv.iter().map(String::as_str)),
+    )
+    .map_err(|error| plain_error(&error.to_string()))?;
+    cli.validate_surfaces()
+        .map_err(|error| plain_error(&error.to_string()))?;
+    let remote = matches!(cli.command, Some(crate::cli::Command::Fetch(_)));
+    if let Some(Some(reference)) = target(&prepared.argv)?
+        && !remote
+        && !reference.starts_with("contest:")
+    {
+        let resolved = if let Some(cwd) = &state.palette.cwd {
+            let root = crate::workspace::find_root(cwd).map_err(|error| error.to_string())?;
+            crate::selection::resolve(&root, cwd, Some(&reference))
+                .map_err(|_| format!("Unknown problem: {reference}"))?
+                .identity
+                .to_string()
+        } else {
+            // Unit reducers have no filesystem. Use the same identity vocabulary
+            // as their workspace document, when one has been loaded.
+            state
+                .problems
+                .iter()
+                .find(|problem| problem.id == reference || problem.name == reference)
+                .map_or(reference.clone(), |problem| problem.id.clone())
+        };
+        for index in 0..prepared.argv.len() {
+            let mut candidate = prepared.argv.clone();
+            if candidate[index] == reference {
+                candidate[index] = resolved.clone();
+            } else if candidate[index] == format!("--problem={reference}") {
+                candidate[index] = format!("--problem={resolved}");
+            } else {
+                continue;
+            }
+            if target(&candidate).ok() == Some(Some(Some(resolved.clone()))) {
+                prepared.argv = candidate;
+                break;
+            }
+        }
+    }
+    Ok(format!(
+        "Runs: cpf {}",
+        prepared
+            .argv
+            .iter()
+            .map(|word| quote(word))
+            .collect::<Vec<_>>()
+            .join(" ")
+    ))
+}
+
 pub(super) fn target_hint(state: &State) -> Option<String> {
     let argv = split(&state.palette.input).ok()?;
     if !uses_selection(&target(&argv).ok()?) {
@@ -404,6 +714,9 @@ pub(super) fn target_hint(state: &State) -> Option<String> {
 #[derive(Debug, Default)]
 pub struct Palette {
     pub open: bool,
+    pub cwd: Option<std::path::PathBuf>,
+    pub actions: Option<Box<super::menu::Menu>>,
+    pub suggestions_closed: bool,
     pub input: String,
     pub choices: Vec<Completion>,
     pub selected: usize,
@@ -454,9 +767,19 @@ pub fn open(state: &mut State) {
         state.note = "Palette command is still running".into();
         return;
     }
+    let target = super::menu::Captured::new(state);
+    let entries = super::menu::entries(state, &target);
+    state.palette.actions = Some(Box::new(super::menu::Menu {
+        target,
+        entries,
+        query: String::new(),
+        selected: 0,
+        help: false,
+        filtering: false,
+    }));
     state.palette.open = true;
     state.palette.input.clear();
-    state.palette.choices = complete("");
+    refresh(state);
     state.palette.selected = 0;
     state.palette.history_index = None;
     state.palette.pending = None;
@@ -547,10 +870,127 @@ pub fn loaded(state: &mut State, loaded: Loaded) -> Vec<Effect> {
     }
     effects
 }
-fn refresh(palette: &mut Palette) {
-    palette.choices = complete(&palette.input);
-    palette.selected = 0;
-    palette.history_index = None;
+fn action_choices(state: &State) -> Vec<Completion> {
+    let Some(menu) = &state.palette.actions else {
+        return Vec::new();
+    };
+    menu.entries
+        .iter()
+        .map(|entry| {
+            let mut entry = entry.clone();
+            entry.availability =
+                super::menu::availability(state, &menu.target, entry.descriptor.action);
+            let help = entry
+                .availability
+                .as_ref()
+                .err()
+                .cloned()
+                .unwrap_or_else(|| entry.descriptor.description.into());
+            let mut choice = Completion::new(entry.descriptor.label.into(), help, 0);
+            let destination = match entry.descriptor.action {
+                Action::SetStatus
+                | Action::Tags
+                | Action::GoProblem
+                | Action::FindTest
+                | Action::FindFailure
+                | Action::ChooseTests => "picker",
+                Action::Add | Action::Fetch | Action::Contests => "form",
+                _ => "action",
+            };
+            choice.label = format!(
+                "{}  {} {} {destination}",
+                entry.descriptor.label,
+                entry.key,
+                if state.ascii { "->" } else { "⟶" }
+            );
+            choice.action = Some(entry);
+            choice
+        })
+        .collect()
+}
+fn refresh(state: &mut State) {
+    let input = &state.palette.input;
+    let current = cursor(input);
+    let first = current
+        .words
+        .first()
+        .map_or(current.word.as_str(), String::as_str);
+    let root_query = current.words.is_empty();
+    let action_query =
+        !first.starts_with('-') && (root_query || subcommand(&tree(), first).is_none());
+    let mut choices = if root_query || !action_query {
+        if let Some(cwd) = state.palette.cwd.as_deref() {
+            suggestions(input, Some(cwd), state.workspace_selection.as_deref())
+        } else {
+            complete(input)
+        }
+    } else {
+        Vec::new()
+    };
+    if action_query {
+        let actions = rank(action_choices(state), input.trim());
+        if root_query {
+            choices.extend(actions);
+            choices = rank(choices, &current.word);
+        } else {
+            choices = actions;
+        }
+    }
+    state.palette.choices = choices;
+    state.palette.selected = 0;
+    state.palette.suggestions_closed = false;
+    state.palette.history_index = None;
+}
+pub(super) fn refresh_availability(state: &mut State) {
+    if !state.palette.open || state.palette.pending.is_some() {
+        return;
+    }
+    let Some(menu) = &state.palette.actions else {
+        return;
+    };
+    let availability = state
+        .palette
+        .choices
+        .iter()
+        .map(|choice| {
+            choice.action.as_ref().map(|entry| {
+                super::menu::availability(state, &menu.target, entry.descriptor.action)
+            })
+        })
+        .collect::<Vec<_>>();
+    for (choice, available) in state.palette.choices.iter_mut().zip(availability) {
+        if let (Some(entry), Some(available)) = (&mut choice.action, available)
+            && entry.availability != available
+        {
+            choice.help = available
+                .as_ref()
+                .err()
+                .cloned()
+                .unwrap_or_else(|| entry.descriptor.description.into());
+            entry.availability = available;
+            state.dirty = true;
+        }
+    }
+}
+
+fn choose_action(state: &mut State, entry: super::menu::Entry) -> Vec<Effect> {
+    let Some(menu) = &state.palette.actions else {
+        return Vec::new();
+    };
+    if let Err(reason) = super::menu::availability(state, &menu.target, entry.descriptor.action) {
+        state.note = reason;
+        return Vec::new();
+    }
+    state.menu = Some(Box::new(super::menu::Menu {
+        target: menu.target.clone(),
+        entries: vec![entry],
+        query: String::new(),
+        selected: 0,
+        help: false,
+        filtering: false,
+    }));
+    state.palette.open = false;
+    super::menu::run(state, 0)
 }
 /// Text is offered to the active editor before resolving control bindings.
 pub fn key(state: &mut State, key: KeyEvent) -> Option<Vec<Effect>> {
@@ -573,7 +1013,7 @@ pub fn key(state: &mut State, key: KeyEvent) -> Option<Vec<Effect>> {
                 state.palette.confirmation.pop();
             } else {
                 state.palette.input.pop();
-                refresh(&mut state.palette);
+                refresh(state);
             }
             return Some(Vec::new());
         }
@@ -584,7 +1024,7 @@ pub fn key(state: &mut State, key: KeyEvent) -> Option<Vec<Effect>> {
                 }
             } else {
                 state.palette.input.push(c);
-                refresh(&mut state.palette);
+                refresh(state);
             }
             return Some(Vec::new());
         }
@@ -711,6 +1151,9 @@ pub fn apply(state: &mut State, action: Action) -> Option<Vec<Effect>> {
         Action::GuidedForm => {
             return Some(super::flows::from_palette(state));
         }
+        Action::Back if !state.palette.suggestions_closed && !state.palette.choices.is_empty() => {
+            state.palette.suggestions_closed = true;
+        }
         Action::Back => state.palette.open = false,
         Action::Recall { previous } => {
             let len = state.palette.history.len();
@@ -729,8 +1172,7 @@ pub fn apply(state: &mut State, action: Action) -> Option<Vec<Effect>> {
                 } else {
                     state.palette.history[index].clone()
                 };
-                state.palette.choices = complete(&state.palette.input);
-                state.palette.selected = 0;
+                refresh(state);
                 state.palette.history_index = Some(index);
             }
         }
@@ -745,19 +1187,19 @@ pub fn apply(state: &mut State, action: Action) -> Option<Vec<Effect>> {
                 .min(state.palette.choices.len().saturating_sub(1))
         }
         Action::Complete => {
-            if let Some(choice) = state.palette.choices.get(state.palette.selected) {
-                let prefix_start = state
-                    .palette
-                    .input
-                    .char_indices()
-                    .rev()
-                    .find(|(_, c)| c.is_whitespace())
-                    .map_or(0, |(i, c)| i + c.len_utf8());
-                let word = choice.word.clone();
-                state.palette.input.truncate(prefix_start);
-                state.palette.input.push_str(&word);
-                state.palette.input.push(' ');
-                refresh(&mut state.palette);
+            if state.palette.suggestions_closed {
+                refresh(state);
+            } else if let Some(choice) = state.palette.choices.get(state.palette.selected).cloned()
+            {
+                if let Some(entry) = choice.action {
+                    return Some(choose_action(state, entry));
+                }
+                state.palette.input.truncate(choice.start);
+                state.palette.input.push_str(&quote(&choice.word));
+                if choice.space {
+                    state.palette.input.push(' ');
+                }
+                refresh(state);
             }
         }
         Action::Accept => {
@@ -768,6 +1210,21 @@ pub fn apply(state: &mut State, action: Action) -> Option<Vec<Effect>> {
                 state.palette.open = false;
                 return Some(super::state::apply(state, action));
             }
+            // Enter only dispatches an exactly typed action; the highlighted
+            // suggestion never participates in execution.
+            if let Some(entry) = state.palette.actions.as_ref().and_then(|menu| {
+                menu.entries
+                    .iter()
+                    .find(|entry| {
+                        let input = state.palette.input.trim();
+                        input == entry.descriptor.label
+                            || (input == entry.descriptor.id
+                                && subcommand(&tree(), input).is_none())
+                    })
+                    .cloned()
+            }) {
+                return Some(choose_action(state, entry));
+            }
             if !state.palette.input.trim().is_empty() {
                 state.palette.history.push_back(state.palette.input.clone());
                 if state.palette.history.len() > 50 {
@@ -776,8 +1233,7 @@ pub fn apply(state: &mut State, action: Action) -> Option<Vec<Effect>> {
             }
             match prepare_for(state) {
                 Err(error) => {
-                    state.note = error;
-                    state.palette.open = false;
+                    state.note = plain_error(&error);
                 }
                 Ok(prepared) => {
                     if prepared.destructive {
@@ -935,7 +1391,7 @@ pub fn overlay(
     let height = if palette.pending.is_some() {
         area.height.saturating_sub(2)
     } else {
-        area.height.min(9)
+        area.height.min(12)
     };
     let popup = Rect::new(
         area.x,
@@ -976,57 +1432,96 @@ pub fn overlay(
                 .take(usize::from(height.saturating_sub(4))),
         );
     } else {
-        title = " Command palette | Tab complete | Ctrl-F form | Ctrl-Up/Down history ";
+        title = " Command palette | Tab insert | Enter run | Ctrl-F form | Esc close suggestions ";
+        let preview = match preview(state) {
+            Ok(preview) => Line::from(Span::styled(doc::clean(&preview), theme.dim())),
+            Err(error) => Line::from(Span::styled(doc::clean(&error), theme.warning())),
+        };
+        lines.push(preview);
         if let Some(target) = &target {
             lines.push(Line::from(Span::styled(
                 doc::clean(target),
                 theme.warning(),
             )));
         }
+        let choice = (!palette.suggestions_closed)
+            .then(|| palette.choices.get(palette.selected))
+            .flatten();
+        let detail = choice.map_or_else(
+            || "Tab shows suggestions".into(),
+            |choice| {
+                if choice.argument.is_empty() {
+                    choice.help.clone()
+                } else {
+                    format!("Completing {}: {}", choice.argument, choice.help)
+                }
+            },
+        );
+        lines.push(Line::from(Span::styled(doc::clean(&detail), theme.dim())));
         let start = palette.selected.saturating_sub(2);
         let rows = Rect::new(
             popup.x + 1,
-            popup.y + 2 + u16::from(target.is_some()),
+            popup.y + 4 + u16::from(target.is_some()),
             popup.width.saturating_sub(2),
             popup
                 .height
-                .saturating_sub(3 + u16::from(target.is_some()))
+                .saturating_sub(5 + u16::from(target.is_some()))
                 .min(5),
         );
-        hits.rows(
-            rows,
-            super::mouse::Target::Palette,
-            start..palette.choices.len(),
-        );
-        lines.extend(
-            palette
-                .choices
-                .iter()
-                .enumerate()
-                .skip(start)
-                .take(usize::from(rows.height))
-                .map(|(i, c)| {
-                    Line::from(vec![
-                        Span::styled(
+        if !palette.suggestions_closed {
+            hits.rows(
+                rows,
+                super::mouse::Target::Palette,
+                start..palette.choices.len(),
+            );
+            lines.extend(
+                palette
+                    .choices
+                    .iter()
+                    .enumerate()
+                    .skip(start)
+                    .take(usize::from(rows.height))
+                    .map(|(i, choice)| {
+                        let unavailable = choice
+                            .action
+                            .as_ref()
+                            .is_some_and(|entry| entry.availability.is_err());
+                        let style = if unavailable {
+                            theme.dim()
+                        } else if i == palette.selected {
+                            theme.selection()
+                        } else {
+                            theme.text()
+                        };
+                        let mut spans = vec![Span::styled(
                             format!(
-                                "{} {}",
+                                "{} ",
                                 if i == palette.selected {
                                     theme.glyphs().folded
                                 } else {
                                     " "
-                                },
-                                c.word
+                                }
                             ),
-                            if i == palette.selected {
-                                theme.selection()
-                            } else {
-                                theme.accent()
+                            style,
+                        )];
+                        spans.extend(doc::clean(&choice.label).chars().enumerate().map(
+                            |(index, ch)| {
+                                Span::styled(
+                                    ch.to_string(),
+                                    if !unavailable && choice.indices.contains(&index) {
+                                        style
+                                            .patch(theme.accent())
+                                            .add_modifier(ratatui::style::Modifier::UNDERLINED)
+                                    } else {
+                                        style
+                                    },
+                                )
                             },
-                        ),
-                        Span::raw(format!("  {}", doc::clean(&c.help))),
-                    ])
-                }),
-        );
+                        ));
+                        Line::from(spans)
+                    }),
+            );
+        }
     }
     let title =
         if let Some(bindings) = bindings.filter(|bindings| !bindings.user.bindings.is_empty()) {
@@ -1077,6 +1572,7 @@ pub fn overlay(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::completions::support as completion_support;
     fn press(state: &mut State, code: KeyCode) -> Vec<Effect> {
         key(state, KeyEvent::new(code, KeyModifiers::NONE)).unwrap()
     }
@@ -1456,6 +1952,8 @@ mod tests {
             );
             assert!(state.palette.open);
             press(&mut state, KeyCode::Esc);
+            assert!(state.palette.open);
+            press(&mut state, KeyCode::Esc);
         }
         state.screen = Screen::Workspace;
         state.filtering = true;
@@ -1474,7 +1972,7 @@ mod tests {
         state.active = false;
         open(&mut state);
         state.palette.input = "test\u{2003}--cas".into();
-        refresh(&mut state.palette);
+        refresh(&mut state);
         press(&mut state, KeyCode::Tab);
         assert!(state.palette.input.ends_with("--case "));
     }
@@ -1593,5 +2091,391 @@ mod tests {
                 assert!(!text.contains(forbidden), "{text}");
             }
         }
+    }
+    #[test]
+    fn tolerant_cursor_retains_raw_offsets_and_quote_state() {
+        for (input, words, word, start, quote, escape) in [
+            (
+                "switch 'Theatre Sq",
+                vec!["switch"],
+                "Theatre Sq",
+                7,
+                Some('\''),
+                false,
+            ),
+            (
+                "switch \"Theatre Sq",
+                vec!["switch"],
+                "Theatre Sq",
+                7,
+                Some('"'),
+                false,
+            ),
+            (
+                r"switch Theatre\ Sq",
+                vec!["switch"],
+                "Theatre Sq",
+                7,
+                None,
+                false,
+            ),
+            (r"switch Theatre\", vec!["switch"], "Theatre", 7, None, true),
+            (
+                "test --profile=de",
+                vec!["test"],
+                "--profile=de",
+                5,
+                None,
+                false,
+            ),
+            ("switch -- 1", vec!["switch", "--"], "1", 10, None, false),
+            ("switch 'é x' ", vec!["switch", "é x"], "", 14, None, false),
+        ] {
+            let current = cursor(input);
+            assert_eq!(current.words, words, "{input}");
+            assert_eq!(
+                (
+                    current.word.as_str(),
+                    current.start,
+                    current.quote,
+                    current.escape
+                ),
+                (word, start, quote, escape),
+                "{input}"
+            );
+        }
+    }
+
+    #[test]
+    fn fuzzy_values_match_titles_and_keep_insertion_ids() {
+        let dir = completion_support::workspace();
+        for (id, title) in [
+            ("1-a", "Theatre Square"),
+            ("1-b", "Spreadsheets"),
+            ("1-c", "Ancient Berland Circus"),
+            ("10-a", "Power"),
+        ] {
+            completion_support::write(
+                &dir.0,
+                &format!("problems/codeforces-{id}/problem.toml"),
+                &format!(
+                    "schema=1\n[problem]\nid='codeforces:{id}'\ntitle='{title}'\nstatus='solving'\n"
+                ),
+            );
+        }
+        let choices = complete_at("switch 1", Some(&dir.0));
+        for id in ["1-a", "1-b", "1-c"] {
+            // Codeforces' key includes the site prefix; native ids remain
+            // available through their full identity as in the shell.
+            assert!(
+                choices.iter().any(|choice| choice.word.ends_with(id)),
+                "{id}: {choices:?}"
+            );
+        }
+        let choices = complete_at("switch thsq", Some(&dir.0));
+        let choice = choices
+            .iter()
+            .find(|choice| choice.word.ends_with("1-a"))
+            .unwrap();
+        assert!(choice.label.contains("Theatre Square") && choice.help.contains("solving"));
+        assert!(!choice.indices.is_empty());
+        assert_eq!(choice.argument, "<problem>");
+        let canonical = complete_at("switch codeforces:1-a", Some(&dir.0))
+            .into_iter()
+            .find(|choice| choice.word == "codeforces:1-a")
+            .unwrap();
+        let highlighted = canonical
+            .label
+            .chars()
+            .enumerate()
+            .filter(|(index, _)| canonical.indices.contains(index))
+            .map(|(_, ch)| ch)
+            .collect::<String>();
+        assert_eq!(highlighted, "codeforces:1-a");
+        assert!(
+            complete_at("switch -- 1", Some(&dir.0))
+                .iter()
+                .any(|choice| choice.word.ends_with("1-a"))
+        );
+        assert!(
+            !complete_at("switch -- --", Some(&dir.0))
+                .iter()
+                .any(|choice| choice.word == "--help")
+        );
+        assert!(
+            complete_at("switch 'thsq", Some(&dir.0))
+                .iter()
+                .any(|choice| choice.word.ends_with("1-a"))
+        );
+        assert!(
+            complete_at(r"switch thsq\", Some(&dir.0))
+                .iter()
+                .any(|choice| choice.word.ends_with("1-a"))
+        );
+    }
+
+    #[test]
+    fn fuzzy_ranking_commands_aliases_flags_and_values() {
+        assert!(complete("tst").iter().any(|choice| choice.word == "test"));
+        assert!(
+            complete("sbmt")
+                .iter()
+                .any(|choice| choice.word == "submit")
+        );
+        assert!(
+            complete("test --cs")
+                .iter()
+                .any(|choice| choice.word == "--case")
+        );
+        let ranked = rank(
+            ["deep", "dp", "dynamic programming"]
+                .into_iter()
+                .map(|word| Completion::new(word.into(), String::new(), 0))
+                .collect(),
+            "dp",
+        );
+        assert_eq!(ranked[0].word, "dp");
+        assert_eq!(ranked[0].indices, [0, 1]);
+        assert!(
+            complete("--color au")
+                .iter()
+                .any(|choice| choice.word == "auto")
+        );
+        assert!(
+            complete("test --debug")
+                .iter()
+                .any(|choice| choice.word == "--debug")
+        );
+        assert!(complete("test --debug=t").is_empty());
+        let values = complete("--color=au");
+        assert_eq!(values[0].word, "--color=auto");
+        assert_eq!(values[0].argument, "--color <color>");
+    }
+
+    #[test]
+    fn tab_uses_raw_word_boundaries_and_quotes_literal_values() {
+        let mut state = State::new(true);
+        for prefix in [
+            "test --profile 'a",
+            "test --profile a\\ b",
+            "test --profile a\\",
+        ] {
+            open(&mut state);
+            state.palette.input = prefix.into();
+            state.palette.choices = vec![Completion::new(
+                "a b'c\\d".into(),
+                String::new(),
+                cursor(prefix).start,
+            )];
+            press(&mut state, KeyCode::Tab);
+            assert_eq!(
+                split(&state.palette.input).unwrap(),
+                ["test", "--profile", "a b'c\\d"]
+            );
+            assert!(state.palette.input.ends_with(' '));
+        }
+        open(&mut state);
+        state.palette.input = "--color=au".into();
+        refresh(&mut state);
+        press(&mut state, KeyCode::Tab);
+        assert_eq!(state.palette.input, "--color=auto ");
+        for word in ["", "a b", "a'b", "a\\b", "$HOME", "é space", "a\nb"] {
+            assert_eq!(split(&quote(word)).unwrap(), [word]);
+        }
+    }
+
+    #[test]
+    fn enter_never_accepts_highlighted_suggestion_and_escape_closes_in_stages() {
+        let mut state = State::new(true);
+        open(&mut state);
+        state.palette.input = "swi".into();
+        refresh(&mut state);
+        assert_eq!(state.palette.choices[0].word, "switch");
+        assert!(state.palette.choices[0].action.is_none());
+        assert!(press(&mut state, KeyCode::Tab).is_empty());
+        assert_eq!(state.palette.input, "switch ");
+        state.palette.input = "stat".into();
+        refresh(&mut state);
+        assert!(
+            state
+                .palette
+                .choices
+                .iter()
+                .any(|choice| choice.word == "status")
+        );
+        assert!(press(&mut state, KeyCode::Enter).is_empty());
+        assert!(state.note.contains("unrecognized subcommand") && state.palette.open);
+        assert_eq!(state.palette.input, "stat");
+        press(&mut state, KeyCode::Esc);
+        assert!(state.palette.open && state.palette.suggestions_closed);
+        press(&mut state, KeyCode::Esc);
+        assert!(!state.palette.open);
+        open(&mut state);
+        state.palette.input = "switch local:typed".into();
+        state.palette.choices = vec![Completion::new("local:other".into(), String::new(), 7)];
+        assert!(
+            matches!(press(&mut state, KeyCode::Enter).as_slice(), [Effect::Switch(id)] if id == "local:typed")
+        );
+    }
+
+    #[test]
+    fn preview_resolves_targets_and_reports_live_errors_without_effects() {
+        let dir = completion_support::workspace();
+        let mut state = State::new(true);
+        state.palette.cwd = Some(dir.0.clone());
+        state.workspace_selection = Some("local:alpha".into());
+        open(&mut state);
+        for (input, expected) in [
+            ("switch alpha", "Runs: cpf switch local:alpha"),
+            (
+                "test --case sample-1",
+                "--problem local:alpha test --case sample-1 --events",
+            ),
+            ("switch unknown", "Unknown problem: unknown"),
+            ("nonesuch", "unrecognized subcommand"),
+            ("mark", "required arguments"),
+            ("switch 'alpha", "Unterminated quote"),
+        ] {
+            state.palette.input = input.into();
+            let line = preview(&state).unwrap_or_else(|error| error);
+            assert!(line.contains(expected), "{input}: {line}");
+            assert!(state.palette.pending.is_none() && !state.palette.running && !state.busy);
+        }
+        assert!(!dir.path(".cpforge/lock").exists());
+    }
+
+    #[test]
+    fn ui_actions_use_menu_descriptors_keys_availability_and_captured_targets() {
+        let mut state = State::new(true);
+        state.problems = vec![doc::Problem {
+            id: "local:alpha".into(),
+            name: "alpha".into(),
+            ..Default::default()
+        }];
+        state.selected = 1;
+        open(&mut state);
+        state.palette.input = "Set problem status".into();
+        refresh(&mut state);
+        let choice = state
+            .palette
+            .choices
+            .iter()
+            .find(|choice| {
+                choice
+                    .action
+                    .as_ref()
+                    .is_some_and(|entry| entry.descriptor.action == Action::SetStatus)
+            })
+            .unwrap();
+        assert!(choice.label.contains("picker"));
+        state.palette.selected = state
+            .palette
+            .choices
+            .iter()
+            .position(|choice| {
+                choice
+                    .action
+                    .as_ref()
+                    .is_some_and(|entry| entry.descriptor.action == Action::SetStatus)
+            })
+            .unwrap();
+        let effects = press(&mut state, KeyCode::Tab);
+        assert!(
+            !state.palette.open && state.picker.is_some(),
+            "{effects:?}: {}",
+            state.note
+        );
+        assert_eq!(
+            state.picker.as_ref().unwrap().target.problem.as_deref(),
+            Some("local:alpha")
+        );
+        state.picker = None;
+        state.problems.clear();
+        open(&mut state);
+        state.palette.input = "Set problem status".into();
+        refresh(&mut state);
+        let choice = state
+            .palette
+            .choices
+            .iter()
+            .find(|choice| {
+                choice
+                    .action
+                    .as_ref()
+                    .is_some_and(|entry| entry.descriptor.action == Action::SetStatus)
+            })
+            .unwrap();
+        assert!(choice.action.as_ref().unwrap().availability.is_err());
+        assert!(choice.help.contains("No problem selected"));
+        state.palette.selected = state
+            .palette
+            .choices
+            .iter()
+            .position(|choice| choice.action.is_some())
+            .unwrap();
+        assert!(press(&mut state, KeyCode::Tab).is_empty());
+        assert!(state.palette.open);
+    }
+    #[test]
+    fn values_follow_explicit_problem_and_workspace_selection() {
+        let dir = completion_support::workspace();
+        completion_support::write(
+            &dir.0,
+            "problems/atcoder-abc300_a/tests.toml",
+            "schema=1\n[[test]]\nid='other-case'\ninput='tests/other.in'\norigin='custom'\nenabled=true\n",
+        );
+        for input in [
+            "--problem atcoder:abc300_a test --case ",
+            "test --problem=atcoder:abc300_a --case ",
+        ] {
+            let choices = suggestions(input, Some(&dir.0), Some("local:alpha"));
+            assert!(
+                choices.iter().any(|choice| choice.word == "other-case"),
+                "{input}: {choices:?}"
+            );
+            assert!(!choices.iter().any(|choice| choice.word == "sample-1"));
+        }
+        assert!(
+            suggestions("test --case ", Some(&dir.0), Some("atcoder:abc300_a"))
+                .iter()
+                .any(|choice| choice.word == "other-case")
+        );
+        assert!(complete_at("--problem absent test --case ", Some(&dir.0)).is_empty());
+    }
+
+    #[test]
+    fn mouse_hover_moves_selection_and_click_inserts_the_rendered_row() {
+        use ratatui::crossterm::event::{MouseButton, MouseEvent, MouseEventKind};
+        let mut state = State::new(true);
+        open(&mut state);
+        state.palette.input = "--color ".into();
+        refresh(&mut state);
+        let mut terminal =
+            ratatui::Terminal::new(ratatui::backend::TestBackend::new(100, 24)).unwrap();
+        terminal
+            .draw(|frame| super::super::view::view(&mut state, frame))
+            .unwrap();
+        let hit = state
+            .mouse
+            .hits
+            .snapshot()
+            .into_iter()
+            .find(|hit| hit.target == super::super::mouse::Target::Palette && hit.index == Some(1))
+            .unwrap();
+        let event = |kind| MouseEvent {
+            kind,
+            column: hit.area.x,
+            row: hit.area.y,
+            modifiers: KeyModifiers::NONE,
+        };
+        assert!(super::super::mouse::update(&mut state, event(MouseEventKind::Moved)).is_empty());
+        assert_eq!(state.palette.selected, 1);
+        let word = state.palette.choices[1].word.clone();
+        assert!(
+            super::super::mouse::update(&mut state, event(MouseEventKind::Down(MouseButton::Left)))
+                .is_empty()
+        );
+        assert_eq!(state.palette.input, format!("--color {word} "));
+        assert!(state.palette.open && !state.palette.running);
     }
 }

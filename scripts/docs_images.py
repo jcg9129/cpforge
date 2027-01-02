@@ -589,6 +589,13 @@ def setup(recipe, root, cpf, env):
             write(problem, "main.cpp", '#include <thread>\n#include <chrono>\n' +
                   SUM_GOOD.replace('    long long a, b;',
                                    '    std::this_thread::sleep_for(std::chrono::seconds(3));\n    long long a, b;'))
+    if recipe == "ui-palette":
+        for name, title in (("1-a", "Theatre Square"), ("1-b", "Spreadsheets"),
+                            ("1-c", "Ancient Berland Circus")):
+            run(cpf, env, work, "add", name, "--language", "cpp")
+            metadata = work / "problems/local" / name / "problem.toml"
+            metadata.write_text(metadata.read_text().replace(
+                "[problem]", f'[problem]\ntitle = "{title}"', 1))
     if recipe == "ui-tags":
         run(cpf, env, work, "tag", ".", "greedy")
         run(cpf, env, work, "add", "zz-tags")

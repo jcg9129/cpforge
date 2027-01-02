@@ -289,6 +289,7 @@ impl Shell {
         state.truecolor = source.truecolor;
         state.size = source.size;
         state.palette.config.clone_from(&source.palette.config);
+        state.palette.cwd.clone_from(&source.palette.cwd);
         state.problems.clone_from(&source.problems);
         state
             .workspace_selection

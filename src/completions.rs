@@ -1,16 +1,12 @@
 //! Dynamic, read-only shell completion. No command execution or storage admission.
-use std::collections::{BTreeMap, BTreeSet};
-use std::ffi::{OsStr, OsString};
+use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 
 use clap::CommandFactory;
 use clap_complete::engine::{ArgValueCompleter, CompletionCandidate};
 use clap_complete::env::{Bash, EnvCompleter, Fish, Shells, Zsh};
-use toml_edit::{DocumentMut, Item};
 
-use crate::names::ProblemIdentity;
-use crate::storage::{self, Record};
-use crate::workspace::layout::{self, Layout};
+use crate::completion_values::Kind;
 
 const ENV: &str = "COMPLETE";
 const SHELLS: Shells<'static> = Shells(&[&Bash, &Zsh, &Fish]);
@@ -94,62 +90,17 @@ pub(crate) fn register(shell: Shell) -> Result<(), crate::error::Error> {
         })
 }
 
-#[derive(Clone, Copy, Debug)]
-enum Kind {
-    Problems,
-    Objects,
-    Contests,
-    TabsAdd,
-    TabTargets,
-    TabNumbers,
-    Tags,
-    Profiles,
-    Cases,
-    Commands,
-    Languages,
-    KeepProfiles,
-    Snapshots,
-}
-
 // Attach only to the dynamic command tree. Ordinary CLI parsing is unchanged.
 fn command(cwd: Option<PathBuf>, contests_only: bool) -> clap::Command {
     fn attach(cmd: &mut clap::Command, path: &str, cwd: &Option<PathBuf>, contests_only: bool) {
         // mut_arg removes and appends its argument, which changes implicit
         // positional indices. Map in place to preserve the ordinary CLI order.
         *cmd = std::mem::take(cmd).mut_args(|arg| {
-            let kind = match (path, arg.get_id().as_str()) {
-                (_, "problem") => Some(Kind::Problems),
-                (_, "profile") => Some(Kind::Profiles),
-                (_, "cases") => Some(Kind::Cases),
-                (_, "tag" | "tags") => Some(Kind::Tags),
-                (_, "contest") if path != "tabs add" => Some(Kind::Contests),
-                ("switch" | "ui" | "notes" | "edit", "reference") => Some(Kind::Problems),
-                ("status" | "fetch", "reference") => Some(Kind::Objects),
-                ("tag" | "untag" | "archive", "target") => Some(Kind::Objects),
-                ("mark", "target") => Some(Kind::Problems),
-                ("tabs add", "references") => Some(Kind::TabsAdd),
-                ("tabs rm", "targets") => Some(Kind::TabTargets),
-                ("tabs move" | "tabs go", "n" | "m") => Some(Kind::TabNumbers),
-                ("test enable" | "test disable", "id") => Some(Kind::Cases),
-                ("cmd", "name") => Some(Kind::Commands),
-                ("add", "language") => Some(Kind::Languages),
-                ("archive", "keep_profile") => Some(Kind::KeepProfiles),
-                ("restore", "snapshot") => Some(Kind::Snapshots),
-                _ => None,
-            };
+            let kind = crate::completion_values::kind(path, arg.get_id().as_str());
             if let Some(kind) = kind {
                 let cwd = cwd.clone();
                 arg.add(ArgValueCompleter::new(move |prefix: &OsStr| {
                     candidates(cwd.as_deref(), contests_only, kind, prefix)
-                }))
-            } else if path == "config show" && arg.get_id().as_str() == "key" {
-                arg.add(ArgValueCompleter::new(|prefix: &OsStr| {
-                    let prefix = prefix.to_string_lossy();
-                    ["ui.keys", "ui.theme"]
-                        .into_iter()
-                        .filter(|key| key.starts_with(prefix.as_ref()))
-                        .map(CompletionCandidate::new)
-                        .collect::<Vec<_>>()
                 }))
             } else {
                 arg
@@ -178,405 +129,18 @@ fn candidates(
     let Some(prefix) = prefix.to_str() else {
         return Vec::new();
     };
-    let Some(cwd) = cwd else { return Vec::new() };
-    let Ok(root) = crate::workspace::find_root(cwd) else {
-        return Vec::new();
-    };
-    let _scope = layout::Scope::enter();
-    let Ok(layout) = Layout::read(&root) else {
-        return Vec::new();
-    };
-    let mut values = BTreeMap::<String, String>::new();
-    match kind {
-        Kind::Problems | Kind::Objects | Kind::TabsAdd | Kind::TabTargets | Kind::Tags => {
-            let problems = if matches!(kind, Kind::TabsAdd) && contests_only {
-                Vec::new()
-            } else {
-                problems(&root, layout)
-            };
-            if matches!(kind, Kind::Tags) {
-                let mut counts = BTreeMap::<String, usize>::new();
-                for problem in problems {
-                    for tag in problem.tags {
-                        *counts.entry(tag).or_default() += 1;
-                    }
-                }
-                for (_, doc) in contests(&root, layout) {
-                    count_tags(doc.get("tags"), &mut counts);
-                }
-                values.extend(
-                    counts
-                        .into_iter()
-                        .map(|(tag, count)| (tag, format!("{count} entries"))),
-                );
-            } else {
-                let ids = problems
-                    .iter()
-                    .map(|p| p.identity.to_string())
-                    .collect::<BTreeSet<_>>();
-                for problem in problems {
-                    values.insert(problem.identity.name().to_string(), problem.title.clone());
-                    values.insert(problem.identity.to_string(), problem.title);
-                }
-                for (contest, doc) in contests(&root, layout) {
-                    if let Some(members) = doc.get("problem").and_then(Item::as_array_of_tables) {
-                        for member in members {
-                            if let (Some(id), Some(label)) = (
-                                member.get("id").and_then(Item::as_str),
-                                member.get("label").and_then(Item::as_str),
-                            ) {
-                                if ids.contains(id) {
-                                    let help = values.get(id).cloned().unwrap_or_else(|| id.into());
-                                    values.insert(format!("{contest}/{label}"), help);
-                                }
-                            }
-                        }
-                    }
-                    if !matches!(kind, Kind::Problems) {
-                        let help = title(doc.get("contest"), "Workspace contest");
-                        values.insert(format!("contest:{contest}"), help.clone());
-                        if matches!(kind, Kind::TabsAdd) {
-                            values.insert(contest, help);
-                        }
-                    }
-                }
-                if matches!(kind, Kind::TabTargets) {
-                    tab_numbers(&root, &mut values);
-                }
-            }
-        }
-        Kind::Contests => {
-            for (name, doc) in contests(&root, layout) {
-                values.insert(name, title(doc.get("contest"), "Workspace contest"));
-            }
-        }
-        Kind::TabNumbers => tab_numbers(&root, &mut values),
-        Kind::Cases => {
-            if let Ok(selected) = crate::selection::resolve(&root, cwd, None) {
-                if let Record::Valid(catalog) =
-                    crate::tests_store::read_catalog(&selected.dir.join("tests.toml"))
-                {
-                    values.extend(catalog.entries.into_iter().map(|entry| {
-                        (
-                            entry.id.to_string(),
-                            if entry.enabled {
-                                "Test"
-                            } else {
-                                "Disabled test"
-                            }
-                            .into(),
-                        )
-                    }));
-                }
-            }
-        }
-        Kind::Profiles
-        | Kind::Commands
-        | Kind::Languages
-        | Kind::KeepProfiles
-        | Kind::Snapshots => {
-            let mut request = crate::workspace_files::request(&root, cwd, &root, None);
-            request.problem_file = None;
-            if let Ok(selected) = crate::selection::resolve(&root, cwd, None) {
-                request = selected.config_request(request);
-            } else if matches!(kind, Kind::Profiles) {
-                return Vec::new();
-            }
-            let loaded = crate::config::load_config(&request);
-            if loaded.has_errors() {
-                return Vec::new();
-            }
-            match kind {
-                Kind::Profiles => {
-                    if let Ok(target) = loaded.target() {
-                        if let Some(profiles) = loaded
-                            .merged()
-                            .language(&target.language.value)
-                            .and_then(|lang| lang.profiles())
-                        {
-                            values.extend(profiles.keys().map(|name| {
-                                (name.clone(), format!("{} profile", target.language.value))
-                            }));
-                        }
-                    }
-                }
-                Kind::Commands => {
-                    if let Some(commands) = loaded.merged().commands() {
-                        values.extend(
-                            commands
-                                .keys()
-                                .map(|name| (name.clone(), "Configured command".into())),
-                        );
-                    }
-                }
-                Kind::Languages => {
-                    if let Some(languages) = loaded.merged().languages() {
-                        values.extend(
-                            languages
-                                .keys()
-                                .map(|name| (name.clone(), "Language".into())),
-                        );
-                    }
-                }
-                Kind::KeepProfiles => {
-                    if let Some(profiles) = loaded
-                        .merged()
-                        .at(&["archive", "profiles"])
-                        .and_then(|node| node.table())
-                    {
-                        values.extend(
-                            profiles
-                                .keys()
-                                .map(|name| (name.clone(), "Archive keep profile".into())),
-                        );
-                    }
-                }
-                Kind::Snapshots => snapshots(&root, &loaded, &mut values),
-                _ => {}
-            }
-        }
-    }
-    values
+    crate::completion_values::candidates(cwd, contests_only, kind)
         .into_iter()
-        .filter(|(value, _)| value.starts_with(prefix))
-        .map(|(value, help)| CompletionCandidate::new(value).help(Some(help.into())))
-        .collect()
-}
-
-fn title(fields: Option<&Item>, fallback: &str) -> String {
-    fields
-        .and_then(|fields| fields.get("title"))
-        .and_then(Item::as_str)
-        .unwrap_or(fallback)
-        .lines()
-        .next()
-        .unwrap_or_default()
-        .to_owned()
-}
-
-struct Problem {
-    identity: ProblemIdentity,
-    title: String,
-    tags: Vec<String>,
-}
-
-// Layout enumeration is linear; the ordinary organisation reader additionally
-// checks every sibling against every name. Completion needs just bound records.
-fn records<T: Send>(
-    root: &Path,
-    tree: &str,
-    layout: Layout,
-    file: &str,
-    decode: impl Fn(&Path, &DocumentMut) -> Option<T> + Sync,
-) -> Vec<T> {
-    // Native strings compare directly; Path's Ord repeatedly walks the shared
-    // workspace ancestors. Compute each collision key just once, too.
-    let mut keys = BTreeMap::<(OsString, String), usize>::new();
-    let paths = layout::unordered_entries(root, tree, layout)
-        .paths
-        .into_iter()
-        .filter_map(|path| {
-            let key = (
-                path.parent()?.as_os_str().to_owned(),
-                crate::names::collision_key(path.file_name()?.to_str()?),
-            );
-            *keys.entry(key.clone()).or_default() += 1;
-            Some((path, key))
+        .filter(|candidate| candidate.value.starts_with(prefix))
+        .map(|candidate| {
+            CompletionCandidate::new(candidate.value).help(candidate.shell_help.map(Into::into))
         })
-        .collect::<Vec<_>>();
-    let paths = paths
-        .into_iter()
-        .filter(|(_, key)| keys.get(key) == Some(&1))
-        .map(|(path, _)| path)
-        .collect::<Vec<_>>();
-    let read = |paths: &[PathBuf]| {
-        let _scope = layout::Scope::enter();
-        let mut result = Vec::new();
-        for path in paths {
-            // entries already checks the tree and each structural group.
-            // Inspect the child once instead of repeating ancestor checks.
-            if !std::fs::symlink_metadata(path)
-                .is_ok_and(|meta| meta.is_dir() && !storage::is_link(&meta))
-            {
-                continue;
-            }
-            if let Record::Valid(Some(value)) =
-                storage::read_user_record(path.join(file), 1, |doc| {
-                    Ok::<_, String>(decode(path, doc))
-                })
-            {
-                result.push(value);
-            }
-        }
-        result
-    };
-    if paths.len() < 256 {
-        return read(&paths);
-    }
-    // Metadata syscalls dominate on mounted workspaces. One temporary reader
-    // overlaps that I/O with the calling thread, with no child process or
-    // workspace lock. Small inventories stay serial; thread creation failures
-    // fall back silently. Candidate strings are sorted after both readers join.
-    std::thread::scope(|scope| {
-        let (left, right) = paths.split_at(paths.len() / 2);
-        match std::thread::Builder::new()
-            .name("cpf-completion".into())
-            .spawn_scoped(scope, || read(left))
-        {
-            Ok(worker) => {
-                let mut values = read(right);
-                values.extend(worker.join().unwrap_or_default());
-                values
-            }
-            Err(_) => read(&paths),
-        }
-    })
-}
-
-fn problems(root: &Path, layout: Layout) -> Vec<Problem> {
-    records(
-        root,
-        "problems",
-        layout,
-        "problem.toml",
-        |path, document| {
-            let identity =
-                ProblemIdentity::parse(&crate::selection::problem_identity(document).ok()?).ok()?;
-            if !layout::bound(root, layout, path, &identity) {
-                return None;
-            }
-            // Retain only the fields completion uses, not a cloned TOML tree.
-            let title = title(document.get("problem"), &identity.to_string());
-            let tags =
-                crate::organisation::tags(document.get("problem").and_then(|p| p.get("tags")))
-                    .unwrap_or_default();
-            Some(Problem {
-                identity,
-                title,
-                tags,
-            })
-        },
-    )
-}
-
-fn contests(root: &Path, layout: Layout) -> Vec<(String, DocumentMut)> {
-    records(
-        root,
-        "contests",
-        layout,
-        "contest.toml",
-        |path, document| {
-            crate::add::contest_members(document).ok()?;
-            crate::selection::contest_binding_at(root, path, document).ok()?;
-            let name = document
-                .get("contest")
-                .and_then(|c| c.get("id"))
-                .and_then(Item::as_str)
-                .and_then(|id| crate::names::ContestIdentity::parse(id).ok())
-                .map(|id| id.directory().to_string())
-                .or_else(|| path.file_name()?.to_str().map(str::to_owned))?;
-            Some((name, document.clone()))
-        },
-    )
-}
-
-fn count_tags(item: Option<&Item>, counts: &mut BTreeMap<String, usize>) {
-    if let Ok(tags) = crate::organisation::tags(item) {
-        for tag in tags {
-            *counts.entry(tag).or_default() += 1;
-        }
-    }
-}
-
-fn tab_numbers(root: &Path, values: &mut BTreeMap<String, String>) {
-    if let Ok(tabs) = storage::tabs::load(root) {
-        for (index, entry) in tabs.entries().iter().enumerate() {
-            values.insert((index + 1).to_string(), entry.reference.clone());
-        }
-    }
-}
-
-fn snapshots(
-    root: &Path,
-    loaded: &crate::config::LoadedConfig,
-    values: &mut BTreeMap<String, String>,
-) {
-    use crate::archive::reader::{Visitor, walk};
-    struct Snapshots<'a> {
-        values: &'a mut BTreeMap<String, String>,
-        remaining: usize,
-    }
-    impl Visitor for Snapshots<'_> {
-        type Error = ();
-        fn check(&mut self) -> Result<(), ()> {
-            Ok(())
-        }
-        fn action(&mut self, _: &str, _: &Path) -> Result<(), ()> {
-            self.remaining = self.remaining.checked_sub(1).ok_or(())?;
-            Ok(())
-        }
-        fn finding(&mut self, _: &Path, _: &'static str, _: String) {}
-        fn snapshot(&mut self, path: &Path) -> Result<(), ()> {
-            self.action("snapshot", path)?;
-            let Some(sid) = path.file_name().and_then(OsStr::to_str) else {
-                return Ok(());
-            };
-            // Summaries, never payloads, supply the title/identity. inventory_record
-            // is bounded, no-follow and requires a regular file.
-            if !std::fs::symlink_metadata(path.join("manifest.json"))
-                .is_ok_and(|meta| meta.is_file() && !storage::is_link(&meta))
-            {
-                return Ok(());
-            }
-            if !std::fs::symlink_metadata(path.join("summary.json")).is_ok_and(|meta| {
-                meta.is_file() && !storage::is_link(&meta) && meta.len() <= 65_536
-            }) {
-                return Ok(());
-            }
-            if let Ok(Some((_, storage::RecordBytes::Present(bytes)))) =
-                storage::inventory_record(path, &path.join("summary.json"))
-            {
-                if bytes.len() <= 65_536 {
-                    if let Ok(summary) = crate::archive::manifest::decode_summary(&bytes, sid) {
-                        let help = summary["identity"]
-                            .as_str()
-                            .unwrap_or("Archive snapshot")
-                            .to_owned();
-                        self.values.insert(sid.into(), help.clone());
-                        if let Some(path) = path.to_str() {
-                            self.values.insert(path.into(), help);
-                        }
-                    }
-                }
-            }
-            Ok(())
-        }
-    }
-    let Some(roots) = loaded
-        .merged()
-        .at(&["archive", "roots"])
-        .and_then(|node| node.array())
-    else {
-        return;
-    };
-    let mut visitor = Snapshots {
-        values,
-        remaining: 16_384,
-    };
-    for node in roots {
-        if let Some(crate::config::TypedValue::Path(path)) = &node.typed {
-            if let Ok(path) = storage::resolve_archive_root(root, path) {
-                if storage::validate_archive_marker(&path, false).unwrap_or(false) {
-                    let _ = walk(&path, &mut visitor);
-                }
-            }
-        }
-    }
+        .collect()
 }
 
 #[cfg(test)]
 #[path = "../tests/completion_support/mod.rs"]
-mod support;
+pub(crate) mod support;
 
 #[cfg(test)]
 mod tests {
@@ -809,6 +373,79 @@ mod tests {
         assert_eq!(
             keys.iter()
                 .map(|key| key.get_value().to_str().unwrap())
+                .collect::<Vec<_>>(),
+            ["ui.keys", "ui.theme"]
+        );
+    }
+    #[test]
+    fn shared_values_add_palette_details_without_changing_shell_help() {
+        let dir = workspace();
+        let mut report: serde_json::Value =
+            serde_json::from_slice(include_bytes!("report/wire/fixtures/passing.json")).unwrap();
+        report["problem"]["identity"] = "local:alpha".into();
+        report["problem"]["name"] = "alpha".into();
+        report["problem"]["dir"] = "problems/alpha".into();
+        let job = report["job"]["id"].as_str().unwrap().to_owned();
+        write(
+            &dir.0,
+            &format!(".cpforge/runs/{job}/report.json"),
+            &report.to_string(),
+        );
+        // The existing catalog id is also the test's label. Add a matching
+        // entry to check the persisted verdict without changing shell help.
+        write(
+            &dir.0,
+            "problems/alpha/tests.toml",
+            "schema=1\n[[test]]\nid='a'\ninput='tests/a.in'\norigin='custom'\nenabled=true\n",
+        );
+        let fact = crate::storage::facts::FactRecord {
+            epoch: crate::storage::job::Epoch::parse("0123456789abcdef0123456789abcdef").unwrap(),
+            n: 1,
+            job: crate::storage::job::JobId::parse(&job).unwrap(),
+            finished_at: "2026-01-01T00:00:00.000Z".into(),
+            verdict: crate::report::JobVerdict::Passed,
+            source: [0; 32],
+            tests: [0; 32],
+            judge: None,
+            capture_check: crate::jobs::CaptureCheck::Checked,
+        };
+        write(
+            &dir.0,
+            ".cpforge/facts/alpha/solution.toml",
+            std::str::from_utf8(&fact.encode()).unwrap(),
+        );
+        let problems = crate::completion_values::candidates(Some(&dir.0), false, Kind::Problems);
+        let problem = problems
+            .iter()
+            .find(|value| value.value == "alpha")
+            .unwrap();
+        assert_eq!(problem.description, "Alpha title · new");
+        assert_eq!(problem.shell_help.as_deref(), Some("Alpha title"));
+        let cases = crate::completion_values::candidates(Some(&dir.0), false, Kind::Cases);
+        assert!(
+            cases[0]
+                .description
+                .contains("tests/a.in · enabled · passed"),
+            "{cases:?}"
+        );
+        assert_eq!(cases[0].shell_help.as_deref(), Some("Test"));
+        let shell = candidates(Some(&dir.0), false, Kind::Cases, OsStr::new("a"));
+        assert_eq!(shell[0].get_value(), OsStr::new("a"));
+        assert_eq!(shell[0].get_help().unwrap().to_string(), "Test");
+        write(
+            &dir.0,
+            "problems/alpha/problem.toml",
+            "schema=1\n[problem]\nid='local:alpha'\ntitle=''\n",
+        );
+        let empty_title = candidates(Some(&dir.0), false, Kind::Problems, OsStr::new("al"));
+        assert_eq!(
+            empty_title[0].get_help().map(ToString::to_string),
+            Some(String::new())
+        );
+        assert_eq!(
+            crate::completion_values::candidates(None, false, Kind::ConfigKeys)
+                .iter()
+                .map(|value| value.value.as_str())
                 .collect::<Vec<_>>(),
             ["ui.keys", "ui.theme"]
         );

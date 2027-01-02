@@ -23,6 +23,7 @@ pub mod cancel_signals;
 pub mod cli;
 pub mod color;
 pub mod compare;
+mod completion_values;
 pub mod completions;
 pub mod config;
 mod config_commands;

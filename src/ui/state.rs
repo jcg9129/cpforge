@@ -503,6 +503,7 @@ pub fn update(state: &mut State, msg: Msg) -> Vec<Effect> {
         effects.push(effect);
     }
     super::menu::refresh(state);
+    super::palette::refresh_availability(state);
     effects
 }
 fn update_inner(state: &mut State, msg: Msg) -> Vec<Effect> {

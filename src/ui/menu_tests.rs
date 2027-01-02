@@ -276,6 +276,8 @@ fn right_click_selects_the_row_and_footer_buttons_run_actions() {
     );
     assert!(state.palette.open);
     press(&mut state, "esc");
+    assert!(state.palette.open);
+    press(&mut state, "esc");
     draw(&mut state, 160, 48);
     click(
         &mut state,

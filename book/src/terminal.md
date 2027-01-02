@@ -355,11 +355,25 @@ Press `:` or Ctrl-P and type a command without the `cpf` prefix, for example
 
 | Key | Action |
 |---|---|
-| Tab | Complete the command or option. |
-| Up / Down | Choose a completion. |
+| Tab / click | Insert the highlighted suggestion (quote arguments when needed). |
+| Up / Down | Choose a suggestion. |
 | Ctrl-Up / Ctrl-Down | Recall earlier commands. |
-| Enter | Run it (destructive commands retain their existing review). |
+| Enter | Run the line as typed; never accept a suggestion implicitly. |
+| Esc | Close suggestions first, then the palette. |
 | Ctrl-F | Open a form for the command instead. |
+
+Suggestions fuzzy-match commands, aliases, options and argument values. For
+example, type `switch 1` to find `1-a Theatre Square`, `1-b` and `1-c`; matching
+also searches problem titles, while accepting a suggestion inserts its id.
+Unfinished quotes and backslashes keep suggestions available as you type. The
+selected row shows its description and the argument being completed, such as
+`<problem>` or `--profile <name>`.
+
+The line below the input previews what will run, including the resolved target
+(for example, `Runs: cpf switch codeforces:1-c`), or explains a usage error before
+you press Enter. UI actions are searchable by their menu labels too: find
+“Set problem status…” and press Tab or click to open its picker. The entries
+show their keys and destination; unavailable actions show the reason.
 
 Commands from the palette run as if typed in the workspace, so `.` and a
 missing problem mean the workspace selection set with `cpf switch` or `s`,
@@ -369,6 +383,7 @@ selection. It freezes the target when you submit, so later switches cannot
 redirect a queued command. An explicit target also works:
 `--problem 1-c test --case sample-1`.
 
+Destructive commands keep their existing review and confirmation.
 The palette parses quotes like a shell but never runs one. Output stays on a
 result screen you can scroll with PageUp / PageDown; Esc returns.
 

@@ -275,6 +275,15 @@ pub fn update(state: &mut State, event: MouseEvent) -> Vec<Effect> {
     if modal.is_some_and(|target| hit.target != target) {
         return Vec::new();
     }
+    if event.kind == MouseEventKind::Moved
+        && hit.target == Target::Palette
+        && state.palette.pending.is_none()
+        && let Some(index) = hit.index
+    {
+        state.palette.selected = index;
+        state.dirty = true;
+        return Vec::new();
+    }
     let down = event.kind == MouseEventKind::ScrollDown;
     if matches!(
         event.kind,
@@ -335,6 +344,11 @@ pub fn update(state: &mut State, event: MouseEvent) -> Vec<Effect> {
     if right_click {
         super::menu::open(state, false);
         Vec::new()
+    } else if hit.target == Target::Palette
+        && hit.index.is_some()
+        && state.palette.pending.is_none()
+    {
+        super::palette::apply(state, super::actions::Action::Complete).unwrap_or_default()
     } else if hit.target == Target::Workspace {
         if matches!(
             state.rows().get(state.selected),

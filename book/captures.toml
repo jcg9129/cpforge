@@ -261,15 +261,15 @@ wait = "Comparison |"
 id = "ui-palette"
 columns = 100
 lines = 32
-setup = "ui"
+setup = "ui-palette"
 cwd = "."
 command = "cpf ui"
 [[capture.steps]]
 wait = "Problems"
 absent = ["Loading"]
 [[capture.steps]]
-keys = ":test --case small"
-wait = "Target: selection sum"
+keys = ":switch 1"
+wait = "Completing <problem>"
 
 [[capture]]
 id = "ui-form"

@@ -490,8 +490,10 @@ fn compact_preview_palette_and_modal_mouse_ownership() {
         .filter(|hit| hit.target == Target::Palette && hit.index.is_some())
         .nth(1)
         .unwrap();
+    let inserted = state.palette.choices[choice.index.unwrap()].word.clone();
     click(&mut state, choice);
-    assert_eq!(Some(state.palette.selected), choice.index);
+    assert_eq!(state.palette.input, format!("{inserted} "));
+    assert!(state.palette.open && !state.palette.running);
     state.palette.open = false;
     state.help = true;
     draw(&mut state, 80, 24);

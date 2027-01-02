@@ -459,7 +459,7 @@ class BookTests(unittest.TestCase):
                    'interactive', 'interactive-good', 'interactive-register', 'stress',
                    'interactive-adaptive-good', 'interactive-adaptive-bad',
                    'stress-samples', 'stress-config', 'stress-details', 'stress-promote',
-                   'stress-fixed', 'stress-clean', 'ui', 'ui-light', 'ui-live', 'ui-stress', 'ui-transcript', 'ui-work-tabs', 'ui-tags'}
+                   'stress-fixed', 'stress-clean', 'ui', 'ui-light', 'ui-live', 'ui-stress', 'ui-transcript', 'ui-work-tabs', 'ui-tags', 'ui-palette'}
         for item in images.captures():
             self.assertIn(item['setup'], recipes)
             self.assertGreaterEqual(item['columns'], 80)
