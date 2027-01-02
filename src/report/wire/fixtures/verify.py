@@ -266,7 +266,7 @@ def verify_file_io():
         assert len(encode(warning["message"])) == 260
         assert len(encode(warning)) <= 351
     report = fixture("file_io_report.json")
-    assert list(report["target"]) == ["kind", "pattern", "name", "language", "profile", "debug", "build_free", "compare", "check", "io", "run_deadline", "published_limits", "local_limits"]
+    assert list(report["target"]) == ["kind", "pattern", "name", "language", "profile", "debug", "judge_limits", "build_free", "compare", "check", "io", "run_deadline", "published_limits", "local_limits"]
     file_io_config(report["target"]["io"])
     output_file(report["tests"][0]["output_file"])
     assert list(report["tests"][0])[-1] == "output_file"
@@ -700,8 +700,9 @@ def job_report_members(report, path):
     expected = REPORT_MEMBERS if report["schema"] >= 2 else [k for k in REPORT_MEMBERS if k != "sessions"]
     assert members in [expected, expected + ["persistence"]], path
     if report["target"] is not None:
-        fields = ["kind", "pattern", "name", "language", "profile", "debug", "build_free", "compare", "check", "io", "run_deadline", "published_limits", "local_limits"]
+        fields = ["kind", "pattern", "name", "language", "profile", "debug", "judge_limits", "build_free", "compare", "check", "io", "run_deadline", "published_limits", "local_limits"]
         if report["schema"] < 3: fields.remove("debug")
+        if report["schema"] < 4: fields.remove("judge_limits")
         assert list(report["target"]) == fields, path
     if report["fingerprints"] is not None:
         assert list(report["fingerprints"]) == ["source", "tests", "judge"], path
@@ -710,7 +711,7 @@ def job_report_members(report, path):
         assert all(t["rerun"] is not None for t in report["tests"])
         assert report["hooks"] == [] and report["hooks_dropped"] == 0
     for value in report["tests"]:
-        assert list(value) == TEST_MEMBERS, path
+        assert list(value) == (["over_judge"] + TEST_MEMBERS if report["schema"] >= 4 else TEST_MEMBERS), path
         interactive = report.get("target", {}).get("check") if report.get("target") else None
         interactive = interactive.get("interactive") if interactive else None
         first, count = value["executions"]["first"], value["executions"]["count"]
@@ -1236,7 +1237,7 @@ def verify_judge_fingerprints():
 def judged_summary_vectors():
     templates = [f"2/3 passed ({p} checker)" for p in ["simple", "testlib"]]
     templates += [f"2/3 passed (interactive, checking {c})"
-                  for c in ["interactor", "checker", "interactor_checker"]]
+                  for c in ["interactor", "checker", "interactor and checker"]]
     templates += [f"12.5/100 points ({a}) over 3 tests" for a in ["sum", "min"]]
     templates += ["incomplete: 2 tests without a score"]
     return [t + " (inputs validated) (interrupted after completion)" for t in templates]
@@ -1714,7 +1715,7 @@ def session_size_vectors():
 def verify_persistent_report():
     report = json.loads((ROOT / "persistent_report.json").read_bytes(), object_pairs_hook=unique)
     job_report_members(report, "persistent_report.json")
-    assert report["schema"] == 3 and report["target"]["check"]["interactive"]["persistent"] is True
+    assert report["schema"] == 4 and report["target"]["check"]["interactive"]["persistent"] is True
     assert len(report["sessions"]) == 1
     session = report["sessions"][0]
     assert list(session) == ["index", "solution", "tests", "ended_by", "unconsumed"]
@@ -1745,7 +1746,7 @@ def interactive_report_vector():
     session = session_vectors()[0]
     report["tests"][0].update(check=None, judges=[dict(role="interactor", name=None, execution=0, profile="testlib", result=dict(kind="passed"), message=None, stderr=None, report=None)], session=session)
     import copy
-    report["target"] = dict(kind="program", pattern=None, name="solution", language="python", profile=None, debug=None, build_free=True, compare=None,
+    report["target"] = dict(kind="program", pattern=None, name="solution", language="python", profile=None, debug=None, judge_limits=None, build_free=True, compare=None,
                             check=dict(kind="interactive", answer="file", scoring=dict(kind="pass_fail"), display="cpf",
                                        interactive=dict(checking="interactor", mode="relay", persistent=False, idle_us=None, early_reader_close=False,
                                                         interactor_allowance_us="1000000", peer_allowance_us="1000000", solution_seed="none", interactor_seed="env"), run_twice=None),
@@ -1835,7 +1836,7 @@ def verify_cli_judge_fingerprint():
 
 def verify_debug_report():
     report = json.loads((ROOT / "debug_report.json").read_bytes(), object_pairs_hook=unique)
-    assert report["schema"] == 3 and report["target"]["profile"] == "debug"
+    assert report["schema"] == 4 and report["target"]["profile"] == "debug"
     debug = report["target"]["debug"]
     assert list(debug) == ["unapplied_inherited_limits", "safety_deadline", "findings", "findings_dropped"]
     assert debug["unapplied_inherited_limits"] == ["address_space", "cpu_time", "deadline_s"]
@@ -1854,7 +1855,7 @@ def verify_debug_report():
         value = header(binary)
         value["target"]["debug"] = maximum
         assert len(encode(value)) <= 160 * 1024
-    print("debug schema 3: typed finding, unchanged verdict and sixteen-finding header bound")
+    print("debug schema 4: typed finding, unchanged verdict and sixteen-finding header bound")
 
 
 if __name__ == "__main__":

@@ -151,6 +151,10 @@ impl Form {
             request.problem_file = None;
         }
         let loaded = crate::config::load_config(&request);
+        let mut judge_policy = loaded.target().ok().and_then(|t| t.judge_limits);
+        if let Some(policy) = &mut judge_policy {
+            policy.override_modes(state.judge_limits);
+        }
         let mut profiles = vec![String::new()];
         if let Ok(target) = loaded.target() {
             if let Some(configured) = loaded
@@ -240,7 +244,28 @@ impl Form {
                     Kind::Multi(values(crate::completion_values::Kind::Cases)),
                     "",
                 ),
-                Field::new("deadline", "Deadline (default: configured)", Kind::Text, ""),
+                Field::new(
+                    "deadline",
+                    "Local deadline (default: configured)",
+                    Kind::Text,
+                    "",
+                ),
+                Field::new(
+                    "judge_time",
+                    "Judge time",
+                    Kind::Choice(vec!["off".into(), "warn".into(), "enforce".into()]),
+                    judge_policy
+                        .as_ref()
+                        .map_or("warn", |p| p.time.mode.as_str()),
+                ),
+                Field::new(
+                    "judge_memory",
+                    "Judge memory",
+                    Kind::Choice(vec!["off".into(), "warn".into(), "enforce".into()]),
+                    judge_policy
+                        .as_ref()
+                        .map_or("warn", |p| p.memory.mode.as_str()),
+                ),
                 Field::new(
                     "jobs",
                     "Parallel jobs",
@@ -520,6 +545,8 @@ impl Form {
                     argv.extend(["--case".into(), id.clone()]);
                 }
                 argv.push(format!("--jobs={}", self.value("jobs")));
+                argv.push(format!("--judge-time={}", self.value("judge_time")));
+                argv.push(format!("--judge-memory={}", self.value("judge_memory")));
                 if !self.value("deadline").is_empty() {
                     if validate {
                         crate::config::parse_deadline(self.value("deadline"))

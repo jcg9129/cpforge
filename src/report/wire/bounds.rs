@@ -1236,6 +1236,10 @@ fn actual_stress_member_at_its_caps_fits_its_row_and_rejects_more() {
         diagnostics_dropped: u32::MAX,
     };
     let mut report = StressReport {
+        over_judge: Vec::new(),
+        over_judge_runs: 0,
+        over_judge_dropped: 0,
+        judge_memory_measured: None,
         shrink: Some(e::stress::ShrinkReport {
             attempts: 1000,
             budget: e::stress::ShrinkBudget {

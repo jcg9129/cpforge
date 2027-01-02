@@ -130,7 +130,7 @@ fn versioned_replay_members_are_required_only_in_schema_two() {
     let reports =
         super::super::read::read_json(include_bytes!("../fixtures/playback_reports.json")).unwrap();
     for report in reports.as_array().unwrap() {
-        assert_eq!(report["schema"], 3);
+        assert_eq!(report["schema"], 4);
         for key in ["side", "judge"] {
             let mut missing = report.clone();
             missing["replay"].as_object_mut().unwrap().remove(key);

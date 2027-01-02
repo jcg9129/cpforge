@@ -593,3 +593,18 @@ rebound. Select a row and press Enter to run it; unavailable rows explain why:
 
 The [terminal reference](https://github.com/jcg9129/cpforge/blob/main/docs/commands.md#terminal-interface)
 lists every key and form rule. Next, [organise the workspace](organising.md).
+
+## Judge limits
+
+The Problem header and Preview show the site's published limits, such as
+`Judge: 1 s · 256 MiB`; absent limits say **not published**. Non-default modes
+are named beside them. Wide workspace lists include a judge-limits column;
+narrow lists hide that column while keeping their other content.
+
+A selected test shows `time 12 ms (local stop 10 s)` or
+`time 12 ms (judge limit 1 s)`, and `memory 3.1 MiB (judge 256 MiB)` when
+memory is measured. A warning-styled `!` marks an over-limit run; selecting
+it shows the measured value, judge limit and measurement basis. Warnings do
+not change its verdict. **Actions → Run tests with options…** has **Judge
+time** and **Judge memory** choices initialized from effective config.
+`cpf ui --judge-memory enforce` passes that policy to solution commands.

@@ -100,7 +100,7 @@ session: 9411 <= table 19295 <= bound 19456
 sessions: all verdicts, decisions, ten fact kinds, canonical scores and escaped text bounds
 persistent report: shared solution, ordered unique membership, case deltas, schema-1 absence and reserved size
 transcripts: independent partial-prefix order, counters, EOF/close, raw and event hashes, format-3 boundary and membership, reservation
-playback: 26 side/source/outcome/judge vectors, schema-3 test/stress reports, retained schema-1 report, 2 KiB bound
+playback: 26 side/source/outcome/judge vectors, schema-4 test/stress reports, retained schema-1 report, 2 KiB bound
 two-pass stress: 46 independent terminal-class/order vectors
 two-pass stress: ten run records, nullable pass and timings fit 704 KiB; full report fits B_S 2 MiB
 shrinking: exact schedules, 68 attempts, upper-bound arithmetic, summary/report/event bounds

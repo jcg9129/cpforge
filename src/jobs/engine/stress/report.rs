@@ -123,8 +123,19 @@ pub struct ReplayReport {
     pub from_input: bool,
     pub binaries: bool,
 }
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+pub struct JudgeObservation {
+    pub iteration: String,
+    pub role: String,
+    pub over_judge: Vec<crate::judge_limits::OverJudge>,
+}
+
 #[derive(Clone, Debug)]
 pub struct StressReport {
+    pub over_judge: Vec<JudgeObservation>,
+    pub over_judge_runs: u64,
+    pub over_judge_dropped: u64,
+    pub judge_memory_measured: Option<bool>,
     pub shrink: Option<ShrinkReport>,
     pub replay: Option<ReplayReport>,
     pub schedule: Schedule,
@@ -141,6 +152,10 @@ pub struct StressReport {
 impl StressReport {
     pub(crate) fn new(schedule: Schedule) -> Self {
         Self {
+            over_judge: Vec::new(),
+            over_judge_runs: 0,
+            over_judge_dropped: 0,
+            judge_memory_measured: None,
             schedule,
             shrink: None,
             interactive: false,
@@ -180,6 +195,47 @@ impl StressReport {
             });
         }
         Ok(())
+    }
+    pub(super) fn judge_observation(
+        &mut self,
+        policy: Option<&crate::config::judge_limits::Policy>,
+        id: IterationRunId,
+        run: &ExecutionReport,
+    ) {
+        if !matches!(
+            id.role,
+            BatchRole::Candidate | BatchRole::CandidateRun1 | BatchRole::CandidateRun2
+        ) {
+            return;
+        }
+        let Some(policy) = policy else {
+            return;
+        };
+        let Some(ExecutionRecord::Started(root)) = run.evidence.as_deref() else {
+            return;
+        };
+        let measured = crate::judge_limits::memory_measurement(&root.measurements).is_some();
+        self.judge_memory_measured = Some(self.judge_memory_measured.unwrap_or(false) || measured);
+        let over = crate::judge_limits::compare(
+            policy,
+            root.timing
+                .wall
+                .map_or(0, |w| w.as_micros().min(u128::from(u64::MAX)) as u64),
+            &root.measurements,
+        );
+        if over.is_empty() {
+            return;
+        }
+        self.over_judge_runs = self.over_judge_runs.saturating_add(1);
+        if self.over_judge.len() < 16 {
+            self.over_judge.push(JudgeObservation {
+                iteration: id.iteration.to_string(),
+                role: id.role.token().into(),
+                over_judge: over,
+            });
+        } else {
+            self.over_judge_dropped = self.over_judge_dropped.saturating_add(1);
+        }
     }
     pub(super) fn fold(
         &mut self,
@@ -267,6 +323,23 @@ impl StressReport {
             return Vec::new();
         }
         let mut lines = Vec::new();
+        if self.over_judge_runs > 0 {
+            lines.push(format!("{} over judge limits", self.over_judge_runs));
+            for observation in &self.over_judge {
+                for over in &observation.over_judge {
+                    lines.push(crate::judge_limits::warning(
+                        &format!("iteration {} {}", observation.iteration, observation.role),
+                        over,
+                    ));
+                }
+            }
+            if self.over_judge_dropped > 0 {
+                lines.push(format!(
+                    "{} further judge warning runs omitted",
+                    self.over_judge_dropped
+                ));
+            }
+        }
         if self.failures.is_empty() {
             let count = self.counters.retired;
             if matches!(

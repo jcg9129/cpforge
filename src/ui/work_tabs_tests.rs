@@ -415,6 +415,7 @@ fn publisher_flushes_the_last_w5a_snapshot_before_exit() {
     shell.root = Some(workspace.0.clone());
     let publisher = Publisher::start(
         ProcessRunner {
+            judge: Default::default(),
             cwd: workspace.0.clone(),
             config: None,
         },

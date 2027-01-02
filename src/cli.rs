@@ -65,6 +65,8 @@ pub enum Command {
     /// Open the full-screen terminal interface
     #[cfg(feature = "ui")]
     Ui {
+        #[command(flatten)]
+        judge: crate::config::judge_limits::Overrides,
         /// Open this problem's work tab
         #[arg(value_name = "REF")]
         reference: Option<String>,
@@ -113,6 +115,8 @@ pub enum Command {
     /// Check an interactor against declared solutions or a recorded transcript.
     #[command(mut_arg("json", |arg| arg.requires("replay_transcript")), mut_arg("events", |arg| arg.requires("replay_transcript")))]
     InteractorTest {
+        #[command(flatten)]
+        judge_policy: crate::config::judge_limits::Overrides,
         #[command(flatten)]
         cache: CacheArgs,
         /// Run these registered test ids, including disabled tests
@@ -219,6 +223,8 @@ pub enum Command {
     /// Build and run the selected problem once with console I/O.
     Run {
         #[command(flatten)]
+        judge_policy: crate::config::judge_limits::Overrides,
+        #[command(flatten)]
         cache: CacheArgs,
         /// Select a language profile.
         #[arg(long, value_name = "NAME")]
@@ -232,6 +238,8 @@ pub enum Command {
     },
     /// Run selected tests, or manage the problem's test catalog.
     Test {
+        #[command(flatten)]
+        judge_policy: crate::config::judge_limits::Overrides,
         /// Run up to N tests at a time (default 1; wall times may be inflated).
         #[arg(long, value_parser = test_jobs, value_name = "N")]
         jobs: Option<u8>,
@@ -441,6 +449,8 @@ pub enum TestCommand {
 // Invocation-only cache policy, applied to every managed build.
 #[derive(Clone, Copy, Debug, Default, Args)]
 pub struct CacheArgs {
+    #[arg(skip)]
+    pub judge: crate::config::judge_limits::Overrides,
     /// Enable best-effort deterministic build reuse.
     #[arg(long)]
     pub cache: bool,
@@ -664,6 +674,8 @@ pub struct SearchArgs {
 #[command(args_conflicts_with_subcommands = true)]
 pub struct StressArgs {
     #[command(flatten)]
+    pub judge_policy: crate::config::judge_limits::Overrides,
+    #[command(flatten)]
     pub cache: CacheArgs,
     /// Select a language profile
     #[arg(long, conflicts_with = "replay_binaries", value_name = "NAME")]
@@ -816,8 +828,10 @@ pub enum StressCommand {
 
 #[derive(Debug, Args)]
 pub struct SubmitArgs {
+    #[command(flatten)]
+    pub judge_policy: crate::config::judge_limits::Overrides,
     /// Print the current submission path without preparing a new version
-    #[arg(long, conflicts_with_all = ["source_copy", "no_test", "test", "profile", "debug", "judge", "copy", "no_copy", "json", "events", "no_cache", "cache"])]
+    #[arg(long, conflicts_with_all = ["source_copy", "no_test", "test", "profile", "debug", "judge", "copy", "no_copy", "json", "events", "no_cache", "cache", "judge_limits", "judge_time", "judge_memory"])]
     pub path: bool,
     #[command(flatten)]
     pub cache: CacheArgs,
@@ -1618,7 +1632,7 @@ mod tests {
     fn ui_accepts_a_problem_reference_without_shadowing_global_selection() {
         let cli = Cli::try_parse_from(["cpf", "ui", "local:p", "--ascii"]).unwrap();
         assert!(
-            matches!(cli.command, Some(Command::Ui { reference: Some(reference), ascii: true }) if reference == "local:p")
+            matches!(cli.command, Some(Command::Ui { reference: Some(reference), ascii: true, .. }) if reference == "local:p")
         );
         // The global selector is checked with the other cross-command surfaces.
         let both = Cli::try_parse_from(["cpf", "--problem", "a", "ui", "b"]).unwrap();

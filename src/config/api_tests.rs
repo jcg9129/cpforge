@@ -1693,3 +1693,239 @@ fn debug_solution_does_not_change_judge_role_limits_or_profiles() {
         assert_eq!(plan.limits.cpu_time.unwrap().value, 1);
     }
 }
+
+#[test]
+fn judge_limits_layer_by_kind_and_cli_specific_overrides_win() {
+    use crate::config::judge_limits::{Mode, Overrides};
+    let dir = Directory::new();
+    dir.user("default_language='python'\n[judge_limits]\ntime='off'\nmemory='off'\n[languages.python.judge_limits]\ntime='enforce'\n");
+    dir.workspace("[judge_limits]\nmemory='warn'\n[languages.python.profiles.fast.judge_limits]\ntime='off'\n");
+    dir.problem("[config]\nlanguage='python'\n[config.judge_limits]\nmemory='enforce'\n");
+    let mut request = dir.request(true);
+    request.profile = Some("fast".into());
+    let loaded = load_config(&request);
+    clean(&loaded);
+    let mut policy = loaded.target().unwrap().judge_limits.unwrap();
+    assert_eq!(
+        (policy.time.mode, policy.memory.mode),
+        (Mode::Off, Mode::Enforce)
+    );
+    assert!(
+        policy
+            .time
+            .source
+            .contains("cpforge.toml:languages.python.profiles.fast.judge_limits.time")
+    );
+    assert!(
+        policy
+            .memory
+            .source
+            .contains("problem.toml:config.judge_limits.memory")
+    );
+    policy.override_modes(Overrides {
+        judge_limits: Some(Mode::Off),
+        judge_time: Some(Mode::Warn),
+        judge_memory: None,
+    });
+    assert_eq!(
+        (policy.time.mode, policy.memory.mode),
+        (Mode::Warn, Mode::Off)
+    );
+    assert_eq!(
+        (&*policy.time.source, &*policy.memory.source),
+        ("--judge-time", "--judge-limits")
+    );
+}
+
+#[test]
+fn judge_limits_invalid_values_fail_phase_one_even_in_inactive_overlays() {
+    for value in ["'yes'", "true", "12"] {
+        let dir = Directory::new();
+        dir.user(&format!("[judge_limits]\ntime={value}\n"));
+        let loaded = load_config(&dir.request(false));
+        assert!(loaded.has_errors());
+    }
+    let dir = Directory::new();
+    dir.user("[languages.python.windows.judge_limits]\nmemory='sometimes'\n");
+    assert!(load_config(&dir.request(false)).has_errors());
+}
+
+#[test]
+fn judge_limit_plans_use_exact_time_cli_deadline_and_platform_memory_only() {
+    use crate::config::judge_limits::{Mode, Overrides};
+    use crate::supervisor::{Capability, LimitKind};
+    let dir = Directory::new();
+    dir.user("default_language='python'\n[run]\ndeadline_s=8\nlimits={cgroup_memory='64MiB',sampled_memory='64MiB'}\n");
+    let mut request = dir.request(false);
+    let loaded = load_config(&request);
+    let target = loaded.target().unwrap();
+    let mut capabilities = crate::supervisor::Capabilities {
+        metrics: vec![],
+        limits: vec![],
+        observers: vec![],
+        connected_runs: Capability {
+            kind: "connected",
+            compiled: false,
+            probe: Err("unsupported".into()),
+        },
+        deferred: vec![],
+    };
+    let overrides = Overrides {
+        judge_limits: Some(Mode::Enforce),
+        ..Overrides::default()
+    };
+    for (platform, kind) in [
+        (Platform::Linux, LimitKind::CgroupMemory),
+        (Platform::Macos, LimitKind::SampledMemory),
+    ] {
+        capabilities.limits = vec![Capability {
+            kind,
+            compiled: true,
+            probe: Ok(()),
+        }];
+        let mut planned = target.clone();
+        crate::judge_limits::plan(
+            &mut planned,
+            Some((Some(1234), Some(128 << 20))),
+            overrides,
+            platform,
+            &capabilities,
+        );
+        assert_eq!(planned.run.deadline.milliseconds.value, 1234);
+        let policy = planned.judge_limits.unwrap();
+        assert_eq!(policy.enforced_deadline_ms, Some(1234));
+        assert_eq!(policy.enforced_memory_bytes, Some(64 << 20));
+        assert_eq!(policy.explicit_memory_bytes, Some(64 << 20));
+        assert!(planned.run.limits.address_space.is_none());
+    }
+    capabilities.limits.clear();
+    let mut planned = target.clone();
+    crate::judge_limits::plan(
+        &mut planned,
+        Some((None, Some(1 << 20))),
+        overrides,
+        Platform::Linux,
+        &capabilities,
+    );
+    let policy = planned.judge_limits.unwrap();
+    assert_eq!(policy.memory.mode, Mode::Warn);
+    assert_eq!(
+        policy.memory_fallback.as_deref(),
+        Some("memory limit not enforced: cgroup v2 not delegated; warning only")
+    );
+    assert_eq!(planned.run.deadline.milliseconds.value, 8000);
+    request.operation = Operation::Test;
+    request.deadline_ms = Some(7000);
+    let mut planned = load_config(&request).target().unwrap();
+    crate::judge_limits::plan(
+        &mut planned,
+        Some((Some(1234), None)),
+        overrides,
+        Platform::Linux,
+        &capabilities,
+    );
+    assert_eq!(planned.run.deadline.milliseconds.value, 7000);
+    assert_eq!(planned.judge_limits.unwrap().enforced_deadline_ms, None);
+}
+
+#[test]
+fn judge_limits_debug_plan_suppresses_enforcement_without_changing_explicit_limits() {
+    use crate::config::judge_limits::{Mode, Overrides};
+    let dir = Directory::new();
+    dir.user("default_language='python'\n");
+    let mut request = dir.request(false);
+    request.profile = Some("debug".into());
+    let mut target = load_config(&request).target().unwrap();
+    let original = target.run.clone();
+    crate::judge_limits::plan(
+        &mut target,
+        Some((Some(1), Some(1))),
+        Overrides {
+            judge_limits: Some(Mode::Enforce),
+            ..Overrides::default()
+        },
+        Platform::host(),
+        &crate::supervisor::capabilities(),
+    );
+    assert_eq!(target.run, original);
+    assert!(target.judge_limits.unwrap().debug);
+}
+
+#[test]
+fn judge_limit_policy_is_absent_from_stress_and_judging_helper_plans() {
+    let dir = Directory::new();
+    dir.user("default_language='python'\n[judge_limits]\ntime='enforce'\nmemory='enforce'\n[run]\ndeadline_s=9\n");
+    dir.problem("[config]\nlanguage='python'\n[check]\nkind='checker'\nchecker={sources=['check.py'],language='python',profile='simple'}\nvalidator={sources=['validate.py'],language='python',profile='simple'}\n[stress]\ngenerator={sources=['gen.py'],language='python'}\nbrute={sources=['brute.py'],language='python'}\n");
+    let mut request = dir.request(true);
+    request.operation = Operation::Stress;
+    let loaded = load_config(&request);
+    clean(&loaded);
+    let check = loaded.judging().unwrap().unwrap();
+    let stress = loaded.stress().unwrap().unwrap();
+    for role in [
+        check.checker.as_deref(),
+        check.validator.as_deref(),
+        Some(stress.generator.as_ref()),
+        stress.brute.as_deref(),
+    ]
+    .into_iter()
+    .flatten()
+    {
+        let helper = TargetPlan::for_role(role);
+        assert!(helper.judge_limits.is_none());
+        assert_eq!(helper.run.deadline.milliseconds.value, 9000);
+        assert!(helper.run.limits.cgroup_memory.is_none());
+        assert!(helper.run.limits.sampled_memory.is_none());
+    }
+    dir.problem("[config]\nlanguage='python'\n[check]\nkind='interactive'\n[check.interactive]\nchecking='interactor'\ninteractor={sources=['interact.py'],language='python',profile='testlib'}\n");
+    let loaded = load_config(&dir.request(true));
+    clean(&loaded);
+    let helper = TargetPlan::for_role(
+        &loaded
+            .judging()
+            .unwrap()
+            .unwrap()
+            .interactive
+            .as_ref()
+            .unwrap()
+            .interactor,
+    );
+    assert!(helper.judge_limits.is_none());
+    assert_eq!(helper.run.deadline.milliseconds.value, 9000);
+}
+
+#[test]
+fn judge_limits_site_profile_and_platform_overlays_follow_stage_precedence() {
+    use crate::config::judge_limits::Mode;
+    let dir = Directory::new();
+    dir.user("default_language='python'\n[judge_limits]\ntime='off'\nmemory='off'\n[languages.python.judge_limits]\ntime='warn'\n[languages.python.unix.judge_limits]\ntime='enforce'\n");
+    dir.workspace("[sites.local.languages.python.judge_limits]\nmemory='warn'\n[sites.local.languages.python.profiles.fast.judge_limits]\nmemory='enforce'\n");
+    dir.problem("[config]\nlanguage='python'\n[config.judge_limits]\ntime='off'\n");
+    let mut request = dir.request(true);
+    request.profile = Some("fast".into());
+    let loaded = load_config(&request);
+    clean(&loaded);
+    let policy = loaded.target().unwrap().judge_limits.unwrap();
+    assert_eq!(policy.time.mode, Mode::Off);
+    assert_eq!(policy.memory.mode, Mode::Enforce);
+    assert!(
+        policy
+            .memory
+            .source
+            .contains("sites.local.languages.python.profiles.fast")
+    );
+    dir.problem("[config]\nlanguage='python'\n");
+    let policy = load_config(&dir.request(true))
+        .target()
+        .unwrap()
+        .judge_limits
+        .unwrap();
+    assert_eq!(
+        policy.time.mode,
+        if cfg!(windows) {
+            Mode::Warn
+        } else {
+            Mode::Enforce
+        }
+    );
+}

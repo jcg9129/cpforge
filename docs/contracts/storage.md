@@ -3420,7 +3420,7 @@ EOF/close events and hashes. Old formats are diagnostic-only. Saved stress
 transcripts copy these files byte-for-byte with their `[[file]]` rows;
 pruning their source job cannot affect a promoted failure. The transcript's
 own schema changes independently of the enclosing report/manifest (new job
-reports use schema 3; schema-1/2 reports remain readable).
+reports use schema 4; schema-1/2/3 reports remain readable).
 
 ## 8. Test-store interface
 

@@ -118,6 +118,7 @@ pub struct DebugRun {
 /// Declarative, inspectable output; it may still contain phase-1/2 errors.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ComposedTarget {
+    pub judge_limits: EffectiveNode,
     pub debug: Option<DebugRun>,
     pub language: String,
     pub profile: Option<String>,
@@ -867,6 +868,7 @@ pub(super) fn target(
     }
     let (submit, submit_history) = submit(merged, language);
     ComposedTarget {
+        judge_limits: super::judge_limits::effective_node(merged, language, profile),
         debug,
         language: language.into(),
         profile: profile.map(str::to_owned),

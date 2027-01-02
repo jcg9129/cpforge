@@ -217,9 +217,9 @@ pub(crate) fn document(
     let mut members = vec![
         (
             "schema",
-            n(if name == "fetch" {
+            n(if matches!(name, "fetch" | "job_report") {
                 4
-            } else if matches!(name, "status" | "ls" | "job_report") {
+            } else if matches!(name, "status" | "ls") {
                 3
             } else {
                 1

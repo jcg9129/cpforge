@@ -198,6 +198,7 @@ fn engine_report() -> e::ReportData {
     data.target = Some(fixture.target("python", ""));
     data.details.problem.as_mut().unwrap().kind = "interactive".into();
     data.details.target = Some(e::Target {
+        judge_limits: None,
         debug: None,
         pattern: None,
         name: Some("solution".into()),

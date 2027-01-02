@@ -25,7 +25,7 @@ pub(super) fn replay(
     let output = f.run(&args, &[]);
     assert_eq!(output.status.code(), Some(code), "{output:?}");
     let report: Value = wire::read::read_json(&output.stdout).unwrap();
-    assert_eq!(report["schema"], 3);
+    assert_eq!(report["schema"], 4);
     let mut retained = report.clone();
     retained.as_object_mut().unwrap().remove("persistence");
     wire::read::read_document_kind(&serde_json::to_vec(&retained).unwrap()).unwrap();

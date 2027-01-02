@@ -531,6 +531,7 @@ fn set_stages(node: &mut EffectiveNode, target: &ComposedTarget) {
         insert(node, "build", absent);
     }
     insert(node, "run", target.run.node.clone());
+    insert(node, "judge_limits", target.judge_limits.clone());
     if let Some(submit) = &target.submit {
         insert(node, "submit", submit.node.clone());
     } else if let Some(reset) = target.submit_history.get(&Vec::new()).and_then(|events| {
@@ -1497,6 +1498,14 @@ pub(crate) fn doctor(
             "supervisor runtime launch probe: not performed (C++ debug probe is separate)\n",
         );
     }
+    let _ = writeln!(
+        output,
+        "judge memory enforcement: {}",
+        match crate::judge_limits::memory_support(config::Platform::host(), &capabilities) {
+            Ok(method) => format!("available ({method})"),
+            Err(reason) => format!("unavailable ({reason}; warning only)"),
+        }
+    );
     let unsupported_memory = Err("unsupported_platform".to_owned());
     for (name, probe) in [
         (

@@ -234,8 +234,13 @@ See [configuration §9.1.5](contracts/config.md#915-scoring).
 
 ## Resource limits
 
-Published judge limits are metadata; they never install local memory or
-CPU limits automatically. Set local limits on the solution's run stage in
+Published judge limits default to advisory warnings. Enable time and memory
+independently with `--judge-time enforce` and `--judge-memory enforce`; use
+`off` to disable either policy. Judge limits apply only to the solution,
+including interactive and stress runs. Debug profiles suppress judge policy.
+See [Judge limits](../book/src/testing.md#judge-limits) for CPU/wall accounting,
+platform memory mechanisms, fallback and config layering. Explicit local
+limits remain available on the solution's run stage in
 `problem.toml`, choosing settings supported by your host:
 
 ```toml

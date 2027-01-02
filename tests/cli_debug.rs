@@ -143,7 +143,7 @@ mod cpp {
         let debug = f.run(&["test", "--debug", "--json"]);
         assert_eq!(debug.status.code(), Some(1));
         let report: Value = serde_json::from_slice(&debug.stdout).unwrap();
-        assert_eq!(report["schema"], 3);
+        assert_eq!(report["schema"], 4);
         let finding = &report["target"]["debug"]["findings"][0];
         assert!(
             matches!(

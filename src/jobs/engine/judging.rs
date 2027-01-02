@@ -609,6 +609,18 @@ pub(crate) fn display(
                 .with_execution(solution.and_then(|s| s.evidence.as_deref()))
         },
     );
+    if test.verdict == Some(r::TestVerdict::WallDeadline) {
+        if let Some(ms) = target
+            .judge_limits
+            .as_ref()
+            .and_then(|p| p.enforced_deadline_ms)
+        {
+            display
+                .qualifiers
+                .retain(|q| !matches!(q, r::Qualifier::WallDeadline { .. }));
+            display.qualifiers.push(r::Qualifier::JudgeTimeLimit(ms));
+        }
+    }
     if let Some(stage) = deciding_stage.filter(|stage| {
         test.verdict.as_ref() != Some(&r::TestVerdict::Passed)
             && test.verdict.as_ref() != Some(&r::TestVerdict::Scored)

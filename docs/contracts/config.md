@@ -2647,3 +2647,35 @@ dependencies, group policy `sum`, duration CPU grammar, bool evidence and
 unscoped pids note. No unresolved text conflict is left between these amended
 contracts. macOS CPU support remains a CI validation condition, not a
 pre-asserted capability.
+
+## Judge limits amendment (W9g, 2027-01-02; release 0.10.0)
+
+`judge_limits` is a table with independently optional `time` and `memory`
+keys. Each is the string `off`, `warn` or `enforce`; defaults are `warn`.
+Unknown keys and invalid values are phase-1 errors, including inactive OS
+branches. The table is allowed at the global user/workspace level, language
+and language-profile rows (including matched-site language/profile rows and
+OS overlays allowed at those sites), and problem `[config.judge_limits]`.
+Composition follows stage order: global, language, matched-site language,
+profile, matched-site profile, problem. Values merge independently by kind.
+`config show` includes effective values and supplying origins.
+
+The invocation flags `--judge-limits`, `--judge-time`, `--judge-memory` use
+the same grammar. Specific flags override the combined flag regardless of
+order; CLI overrides every config row. They apply to solution commands
+`test`, `run`, `stress`, `submit-prep` when testing, `interactor-test`, and
+commands launched by `ui`. Helpers never inherit judge policy. Debug
+profiles disable judge enforcement and comparison, retaining explicit
+profile limits and the existing debug safety deadline rules.
+
+Published quantities come exclusively from `[problem.limits] time_ms` and
+`memory_bytes`. Absence means not published, without comparison or
+installation. Warn compares measured CPU user+system (or labelled wall-time
+fallback) and reported peak memory, preserving verdicts. Missing memory
+measurement is one command-level notice. Enforce time replaces the solution
+wall stop with exact published milliseconds, except an explicit CLI
+`--deadline` wins. CPU warnings still apply. Enforce memory selects
+`cgroup_memory` on delegated Linux cgroup v2 or `sampled_memory` on macOS;
+unavailable support falls back to `warn` with one explained notice. No
+judge memory policy installs `address_space`. A smaller explicit limit of
+the same mechanism wins; the schema-4 report records both values and sources.

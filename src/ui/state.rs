@@ -46,6 +46,7 @@ pub struct Live {
 }
 #[derive(Debug)]
 pub struct State {
+    pub judge_limits: crate::config::judge_limits::Overrides,
     pub bindings: super::bindings::Bindings,
     pub mouse: super::mouse::Mouse,
     pub ascii: bool,
@@ -129,6 +130,7 @@ impl State {
     pub fn with_theme(theme: super::theme::Theme) -> Self {
         let no_color = theme.no_color;
         Self {
+            judge_limits: Default::default(),
             bindings: super::bindings::Bindings::default(),
             mouse: super::mouse::Mouse::default(),
             ascii: theme.ascii,

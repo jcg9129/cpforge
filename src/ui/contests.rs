@@ -221,6 +221,7 @@ pub(crate) fn run(session: Session) -> Result<ExitCode, Error> {
     );
     let bindings = bindings::Bindings::new(settings.keys);
     let runner = ProcessRunner {
+        judge: Default::default(),
         cwd,
         config: session.config.clone(),
     };

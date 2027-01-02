@@ -80,6 +80,7 @@ pub trait JobRunner {
 
 #[derive(Clone, Debug)]
 pub struct ProcessRunner {
+    pub judge: crate::config::judge_limits::Overrides,
     pub cwd: PathBuf,
     pub config: Option<PathBuf>,
 }
@@ -106,7 +107,36 @@ impl ProcessRunner {
         if let Some(config) = &self.config {
             command.arg("--config").arg(config);
         }
-        command.args(request.args);
+        command.args(&request.args);
+        if request.args.first().is_some_and(|s| {
+            matches!(
+                s.to_str(),
+                Some("test" | "run" | "stress" | "submit-prep" | "interactor-test")
+            )
+        }) {
+            let has = |flag: &str| {
+                request.args.iter().any(|s| {
+                    s == flag
+                        || s.to_str()
+                            .is_some_and(|s| s.starts_with(&format!("{flag}=")))
+                })
+            };
+            for (flag, mode) in [
+                (
+                    "--judge-time",
+                    self.judge.judge_time.or(self.judge.judge_limits),
+                ),
+                (
+                    "--judge-memory",
+                    self.judge.judge_memory.or(self.judge.judge_limits),
+                ),
+            ] {
+                if let Some(mode) = mode.filter(|_| !has(flag) && !has("--judge-limits")) {
+                    command.arg(format!("{flag}={}", mode.as_str()));
+                }
+            }
+        }
+
         Ok(command)
     }
 }
@@ -654,6 +684,7 @@ mod editor_tests {
     #[test]
     fn console_arguments_keep_color_and_pause_after_nonzero_exit() {
         let runner = ProcessRunner {
+            judge: Default::default(),
             cwd: PathBuf::from("workspace"),
             config: Some(PathBuf::from("settings.toml")),
         };
@@ -726,6 +757,7 @@ mod tests {
     fn requests_keep_explicit_argv_cwd_and_inherited_environment() {
         let cwd = std::env::current_dir().unwrap();
         let runner = ProcessRunner {
+            judge: Default::default(),
             cwd: cwd.clone(),
             config: Some(PathBuf::from("settings.toml")),
         };

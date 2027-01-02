@@ -344,7 +344,10 @@ const TARGET: Schema = Object(&[
         "run_deadline",
         Nullable(&Object(&[
             ("us", U64),
-            ("source", Enum(&["configured", "derived", "default", "cli"])),
+            (
+                "source",
+                Enum(&["configured", "derived", "default", "cli", "judge"]),
+            ),
         ])),
     ),
     (
@@ -1512,9 +1515,9 @@ const REPORT: Schema = Object(&[
     (
         "schema",
         Read(|v| {
-            matches!(v.as_u64(), Some(1..=3))
+            matches!(v.as_u64(), Some(1..=4))
                 .then_some(())
-                .ok_or(Error("expected schema-1, schema-2 or schema-3 job report"))
+                .ok_or(Error("expected schema-1 through schema-4 job report"))
         }),
     ),
     ("document", Enum(&["job_report"])),
@@ -1612,12 +1615,102 @@ const REPORT: Schema = Object(&[
     ("replay", Read(|_| Ok(()))),
 ]);
 
+fn judge_observations(value: &Json, cap: usize) -> Result<()> {
+    let over: Vec<crate::judge_limits::OverJudge> =
+        serde_json::from_value(value.clone()).map_err(|_| Error("invalid judge observations"))?;
+    wire::value::required(
+        value,
+        &serde_json::to_value(&over).map_err(|_| Error("invalid judge observations"))?,
+    )?;
+    if over.len() > cap {
+        return Err(Error("too many judge observations"));
+    }
+    for observation in over {
+        let measured = super::read_u64(&Json::String(observation.measured))?;
+        let limit = super::read_u64(&Json::String(observation.limit))?;
+        if measured <= limit
+            || !matches!(observation.kind.as_str(), "time" | "memory")
+            || (observation.kind == "time"
+                && !matches!(observation.basis.as_str(), "cpu" | "wall_fallback"))
+            || observation.basis.is_empty()
+            || observation.basis.len() > 128
+        {
+            return Err(Error("invalid judge observation"));
+        }
+    }
+    Ok(())
+}
+
 pub(super) fn validate(v: &Json) -> Result<()> {
     REPORT.validate(v)?;
-    if v["schema"] != 3 && v["target"].get("debug").is_some() {
+    if v["schema"] == 4 {
+        if !v["target"].is_null() {
+            let value = member(&v["target"], "judge_limits")?;
+            if !value.is_null() {
+                let policy: crate::config::judge_limits::Policy =
+                    serde_json::from_value(value.clone())
+                        .map_err(|_| Error("invalid judge limits"))?;
+                wire::value::required(
+                    value,
+                    &serde_json::to_value(&policy).map_err(|_| Error("invalid judge limits"))?,
+                )?;
+                if policy
+                    .time_ms
+                    .is_some_and(|n| n == 0 || n > u64::from(u32::MAX))
+                    || policy.memory_bytes == Some(0)
+                    || !matches!(
+                        policy.memory_mechanism.as_deref(),
+                        None | Some("cgroup_memory" | "sampled_memory")
+                    )
+                    || (policy.debug
+                        && (policy.enforced_deadline_ms.is_some()
+                            || policy.enforced_memory_bytes.is_some()))
+                {
+                    return Err(Error("invalid judge policy evidence"));
+                }
+            }
+        }
+        for test in v["tests"]
+            .as_array()
+            .ok_or(Error("expected tests"))?
+            .iter()
+            .chain(
+                v["executions"]
+                    .as_array()
+                    .ok_or(Error("expected executions"))?,
+            )
+        {
+            judge_observations(member(test, "over_judge")?, 4)?;
+        }
+        if !v["stress"].is_null() {
+            let stress = &v["stress"];
+            U64.validate(member(stress, "over_judge_runs")?)?;
+            U64.validate(member(stress, "over_judge_dropped")?)?;
+            let groups = member(stress, "over_judge")?
+                .as_array()
+                .ok_or(Error("expected judge groups"))?;
+            if groups.len() > 16 {
+                return Err(Error("too many judge groups"));
+            }
+            for group in groups {
+                U64.validate(member(group, "iteration")?)?;
+                Enum(&["candidate", "candidate_run1", "candidate_run2"])
+                    .validate(member(group, "role")?)?;
+                judge_observations(member(group, "over_judge")?, 2)?;
+            }
+            let count = super::read_u64(&stress["over_judge_runs"])?;
+            if Some(count)
+                != (groups.len() as u64)
+                    .checked_add(super::read_u64(&stress["over_judge_dropped"])?)
+            {
+                return Err(Error("judge warning count mismatch"));
+            }
+        }
+    }
+    if v["schema"].as_u64().is_some_and(|s| s < 3) && v["target"].get("debug").is_some() {
         return Err(Error("schema-3 debug member in older report"));
     }
-    if v["schema"] == 3 && !v["target"].is_null() {
+    if v["schema"].as_u64().is_some_and(|s| s >= 3) && !v["target"].is_null() {
         Nullable(&DEBUG).validate(member(&v["target"], "debug")?)?;
         if !v["target"]["debug"].is_null() && v["target"]["profile"] != "debug" {
             return Err(Error("debug evidence on another profile"));

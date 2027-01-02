@@ -27,7 +27,7 @@ def reports():
         value.pop("persistence", None)
         value["problem"]["kind"] = "output_only"
         value["target"] = dict(kind="files", pattern=summary("outputs/{test}.out"), name="solution",
-                               language=None, profile=None, debug=None, build_free=True, compare=dict(kind="tokens"),
+                               language=None, profile=None, debug=None, judge_limits=None, build_free=True, compare=dict(kind="tokens"),
                                check=dict(kind="compare", answer="file", scoring=dict(kind="pass_fail"),
                                           display="cpf", interactive=None, run_twice=None), io=None, run_deadline=None,
                                published_limits=None, local_limits=[])

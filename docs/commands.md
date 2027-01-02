@@ -376,11 +376,35 @@ verdict. JSON, events and saved reports have no additional fields.
 
 `--deadline` is a positive duration such as `500ms`, `2s`, `1m`, from 1 ms
 to 24 h after rounding. It overrides only solution execution, separately
-for each two-pass run. Without an override, configured `deadline_s` wins;
+for each two-pass run. With judge time enforcement, the published time is
+the wall stop. Otherwise, without an override, configured `deadline_s` wins;
 the run default is published time × 2 + 1 s, or 10 s without a published
 finite time. The build default is 60 s. See [judging](judging.md) for
 comparators, checker roles, limits and problem kinds, and the sections
 below for reruns and transcript playback.
+
+`--judge-limits <off|warn|enforce>` sets both published judge-limit policies
+for one invocation. `--judge-time <mode>` and `--judge-memory <mode>` each
+win over the combined flag, independently of flag order. All win over layered
+`[judge_limits]` config; both default to `warn`. These flags are accepted by
+`test`, `run`, `stress`, `submit-prep` (when testing), `interactor-test`, and
+`ui` (passed to solution commands). Invalid values fail before execution and
+list the allowed modes. `cpf config show --origin` shows effective modes and
+sources.
+
+Warnings compare solution CPU time (user + system, with labelled wall-time
+fallback) and measured peak memory. They preserve verdicts and are grouped
+once at the end of `cpf test`, with a count in the summary. No published
+limit means no comparison; missing memory accounting produces one notice.
+Time enforcement uses the exact published milliseconds as a wall stop;
+`--deadline` still wins. Memory enforcement uses delegated Linux cgroup v2
+or macOS sampled memory, with an explained warning-only fallback when
+unavailable (including Windows). The smaller explicit limit of the same
+mechanism applies; both requests are recorded. Judge memory never installs
+`address_space`. Only solution runs receive judge limits; helper programs
+keep their own settings. Debug profiles suppress both judge enforcement and
+judge warnings. See the guide's [Judge limits](../book/src/testing.md#judge-limits)
+section for examples and platform notes.
 
 `--json` emits a finished job report. `--events` streams events;
 `--events=output` also streams program output. `output` is the only value,

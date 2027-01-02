@@ -26,7 +26,9 @@ pub fn problem_label(
     super::view::clipped_line(ratatui::text::Line::from(label), 0, width, theme)
 }
 
-pub use crate::human::{chip, duration, exit, human, memory, memory_limit, time_limit};
+#[cfg(test)]
+use crate::human::memory_limit;
+pub use crate::human::{chip, duration, exit, human, memory, time_limit};
 pub fn short_id(id: &str) -> String {
     id.chars()
         .skip(id.chars().count().saturating_sub(6))
@@ -237,6 +239,46 @@ pub fn diagnostic(diag: &Value, expected_line: Option<&[u8]>) -> String {
         _ => format!("expected {}, got {}", item(&diag["a"]), item(&diag["o"])),
     };
     format!("{position}{body}")
+}
+
+/// Published limits never borrow the local supervisor deadline.
+pub fn judge(policy: Option<&crate::config::judge_limits::Policy>, ascii: bool) -> String {
+    use crate::config::judge_limits::Mode;
+    let Some(policy) = policy.filter(|p| p.time_ms.is_some() || p.memory_bytes.is_some()) else {
+        return "Judge limits: not published".into();
+    };
+    let time = policy
+        .time_ms
+        .map(|ms| crate::human::time_limit(Some(ms.saturating_mul(1000))))
+        .unwrap_or_else(|| "time not published".into());
+    let memory = policy
+        .memory_bytes
+        .map(crate::human::size)
+        .unwrap_or_else(|| "memory not published".into());
+    let mut line = format!("Judge: {time}{}{memory}", if ascii { " | " } else { " · " });
+    let mut modes = Vec::new();
+    for (kind, setting) in [("time", &policy.time), ("memory", &policy.memory)] {
+        if !policy.debug && setting.mode != Mode::Warn {
+            modes.push(format!(
+                "{kind} {}",
+                if setting.mode == Mode::Enforce {
+                    "enforced"
+                } else {
+                    "off"
+                }
+            ));
+        }
+    }
+    if !policy.debug && policy.memory_fallback.is_some() {
+        modes.push("memory warning only".into());
+    }
+    if policy.debug {
+        modes.push("debug: judge limits off".into());
+    }
+    if !modes.is_empty() {
+        line.push_str(&format!(" ({})", modes.join(", ")));
+    }
+    line
 }
 
 #[cfg(test)]

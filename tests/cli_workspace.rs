@@ -1123,7 +1123,7 @@ fn fsck_reports_job_record_schemas_and_unexpected_entries_without_removing_jobs(
     workspace.write(&[".cpforge", "runs", name, "job.toml"], "schema=99\n");
     workspace.write(
         &[".cpforge", "runs", name, "report.json"],
-        r#"{"schema":4}"#,
+        r#"{"schema":5}"#,
     );
     workspace.write(
         &[".cpforge", "runs", name, "r00000", "spec.json"],
@@ -1148,7 +1148,7 @@ fn fsck_reports_job_record_schemas_and_unexpected_entries_without_removing_jobs(
     let stdout = String::from_utf8(output.stdout).unwrap();
     for text in [
         "too_new: schema 99",
-        "too_new: schema 4",
+        "too_new: schema 5",
         "spec.json: malformed schema",
         "record.json: malformed schema",
         "unexpected entry in run directory",

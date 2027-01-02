@@ -57,6 +57,10 @@ pub(crate) use stress::StressSearch;
 /// Command-specific policy, evaluated before job registration. Test selection
 /// must return stable catalog ids; the shared pipeline freezes that exact list.
 pub trait JobCommand {
+    /// Called once at delivery; commands containing several jobs share a notice gate.
+    fn take_judge_notices(&self) -> bool {
+        true
+    }
     fn iteration_progress(&self) -> bool {
         true
     }
@@ -325,6 +329,19 @@ impl JobCommand for RunCommand {
             },
         );
         let mut line = crate::report::render_label(&display);
+        if class == Some(&RunClass::WallDeadline) {
+            if let Some(ms) = data
+                .target
+                .as_ref()
+                .and_then(|t| t.judge_limits.as_ref())
+                .and_then(|p| p.enforced_deadline_ms)
+            {
+                line.push_str(&format!(
+                    " | judge time limit {}",
+                    crate::human::time_limit(Some(ms.saturating_mul(1000)))
+                ));
+            }
+        }
         if let Some(ExecutionRecord::Started(root)) = execution.and_then(|e| e.evidence.as_deref())
         {
             line.push_str(&match root.status {
@@ -348,6 +365,7 @@ impl JobCommand for RunCommand {
 
 #[derive(Debug)]
 pub struct TestRunCommand {
+    judge_notices: std::cell::Cell<bool>,
     jobs: u8,
     playback: Option<crate::cli::TranscriptPlayback>,
     cases: Vec<String>,
@@ -387,6 +405,7 @@ impl TestRunCommand {
             }
         }
         Ok(Self {
+            judge_notices: std::cell::Cell::new(true),
             jobs: 1,
             playback: None,
             cases,
@@ -401,6 +420,9 @@ impl TestRunCommand {
     }
 }
 impl JobCommand for TestRunCommand {
+    fn take_judge_notices(&self) -> bool {
+        self.judge_notices.replace(false)
+    }
     fn jobs(&self) -> u8 {
         self.jobs
     }
@@ -706,6 +728,33 @@ impl JobCommand for TestRunCommand {
         } else {
             format!("{verdict}  {}", summary.render())
         };
+        if let Some(policy) = data
+            .target
+            .as_ref()
+            .and_then(|t| t.judge_limits.as_ref())
+            .filter(|p| !p.debug)
+        {
+            let observations: Vec<_> = data
+                .executions
+                .iter()
+                .filter(|e| crate::judge_limits::solution(&e.plan.role))
+                .map(|e| {
+                    let id = match &e.plan.role {
+                        crate::jobs::engine::Role::Test { test }
+                        | crate::jobs::engine::Role::Pass { test, .. } => test.as_str(),
+                        _ => "solution",
+                    };
+                    (id, crate::judge_limits::for_execution(policy, e))
+                })
+                .collect();
+            let count = observations
+                .iter()
+                .filter(|(_, over)| !over.is_empty())
+                .count();
+            if count > 0 {
+                rendered.push_str(&format!("; {count} over judge limits"));
+            }
+        }
         if data
             .details
             .target
@@ -861,6 +910,7 @@ fn run_job(
                     profile,
                     config_path,
                     &mut refusal,
+                    cache.judge,
                 )
             },
             Ok,
@@ -1263,7 +1313,15 @@ fn run_job(
                 Ok(())
             };
             let mut status = transport::delivered_status(&report, mode, &delivered);
-            let mut lines = final_warnings(&report);
+            let has_judge_notices = report
+                .data()
+                .details
+                .target
+                .as_ref()
+                .and_then(|t| t.judge_limits.as_ref())
+                .is_some_and(|policy| !crate::judge_limits::notices(policy).is_empty());
+            let mut lines =
+                final_warnings_for(&report, !has_judge_notices || command.take_judge_notices());
             if let Err(error) = &delivered {
                 lines.push(format!("cpf: error: {error}"));
             }
@@ -1386,6 +1444,7 @@ fn problem_binding(selected: &Selected) -> ProblemBinding {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn plan_invocation(
     command: &impl JobCommand,
     root: &Path,
@@ -1394,6 +1453,7 @@ fn plan_invocation(
     profile: Option<String>,
     config_path: Option<PathBuf>,
     refusal: &mut wire::Refusal,
+    judge_overrides: crate::config::judge_limits::Overrides,
 ) -> Result<Box<InvocationPlan>, Error> {
     let mut request = ConfigRequest {
         environment: Environment {
@@ -1561,7 +1621,7 @@ fn plan_invocation(
                 .iter()
                 .any(|v| v.placeholder == crate::config::Placeholder::Entry)
     });
-    let target = if command.playback_interactor() {
+    let mut target = if command.playback_interactor() {
         let settings = config
             .judging()
             .map_err(|e| Error::Config(e.to_string()))?
@@ -1601,6 +1661,23 @@ fn plan_invocation(
                 Error::Config(e.to_string())
             })?
     };
+    if named.is_none()
+        && !command.playback_interactor()
+        && matches!(
+            command.kind(),
+            JobKind::Test | JobKind::Run | JobKind::Stress | JobKind::Submit
+        )
+    {
+        if let Some(target) = &mut target {
+            crate::judge_limits::plan(
+                target,
+                presentation.as_ref().and_then(|p| p.published_limits),
+                judge_overrides,
+                Platform::host(),
+                &crate::supervisor::capabilities(),
+            );
+        }
+    }
     let mut presentation = presentation;
     if let Some((list, index)) = command.declared_solution() {
         if let Some(presentation) = &mut presentation {
@@ -2029,7 +2106,21 @@ pub(crate) fn problem_metadata(selected: &Selected) -> Result<ReportPresentation
             problem_name: selected.identity.name().as_str().into(),
             problem_kind: kind.into(),
             target_name: None,
-            published_limits: None,
+            published_limits: document
+                .get("problem")
+                .and_then(|p| p.get("limits"))
+                .map(|limits| {
+                    (
+                        limits
+                            .get("time_ms")
+                            .and_then(|v| v.as_integer())
+                            .and_then(|v| u32::try_from(v).ok()),
+                        limits
+                            .get("memory_bytes")
+                            .and_then(|v| v.as_integer())
+                            .and_then(|v| u64::try_from(v).ok()),
+                    )
+                }),
         })
     });
     selection::record_result(record)
@@ -2209,11 +2300,20 @@ fn execute(
 }
 
 pub(crate) fn final_warnings(report: &FinalizedReport) -> Vec<String> {
+    final_warnings_for(report, true)
+}
+
+fn final_warnings_for(report: &FinalizedReport, judge_notices: bool) -> Vec<String> {
     use crate::jobs::engine::Warning;
     // The report's `warnings` list (§4.10): engine warnings, then the job's
     // own, then a late cancellation, at most 24, the rest counted. The final
     // allowance of report contract §8 holds exactly these lines.
     let data = report.data();
+    let judge_policy = data
+        .details
+        .target
+        .as_ref()
+        .and_then(|t| t.judge_limits.as_ref());
     let render = |w: &Warning| {
         wire::engine_warning(w, data.result.cancellation)
             .map_or_else(|e| format!("cpf: warning: {e}"), |w| warnings::line(&w))
@@ -2233,6 +2333,40 @@ pub(crate) fn final_warnings(report: &FinalizedReport) -> Vec<String> {
         .chain(data.warnings.iter().filter(late).map(render))
         .take(24)
         .collect();
+    if let Some(policy) = judge_policy {
+        if judge_notices {
+            lines.extend(
+                crate::judge_limits::notices(policy)
+                    .into_iter()
+                    .map(|message| format!("cpf: warning: {message}")),
+            );
+        }
+        let observations: Vec<_> = data
+            .executions
+            .iter()
+            .map(|execution| {
+                let id = match &execution.plan.role {
+                    crate::jobs::engine::Role::Test { test }
+                    | crate::jobs::engine::Role::Pass { test, .. } => test.as_str(),
+                    _ => "solution",
+                };
+                (id, crate::judge_limits::for_execution(policy, execution))
+            })
+            .filter(|(_, over)| !over.is_empty())
+            .collect();
+        let count = observations.len();
+        if count > 0 {
+            lines.push(format!(
+                "Judge limit warnings ({count} {}):",
+                if count == 1 { "run" } else { "runs" }
+            ));
+            for (id, over) in observations {
+                for observation in over {
+                    lines.push(crate::judge_limits::warning(id, &observation));
+                }
+            }
+        }
+    }
     if let Some(internal) = &data.result.internal {
         let locus = match &internal.locus {
             crate::report::InternalLocus::Phase { phase } => format!("phase {phase}"),

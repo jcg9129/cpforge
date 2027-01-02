@@ -79,15 +79,60 @@ It does not compare output with a registered answer. Use `cpf test` for that.
 
 Set `[config.run] deadline_s = "2s"` in `problem.toml` for a local wall
 deadline, or override it once with `cpf test --deadline 2s`.
-Published site limits are metadata; they do not install CPU or memory limits.
-Use [judging](judging.md) to choose host-supported limits. Parallel runs can
-inflate wall time; use one job for timing work.
+Parallel runs can inflate wall time; use one job for timing work.
+
+## Judge limits
+
+Fetched problems keep the site’s published time and memory limits in
+`problem.toml`. The UI shows these as `Judge: 1 s · 256 MiB`. An unpublished
+limit says **not published**; a local stop deadline is labelled separately.
+
+Both policies default to `warn`. After each solution run, cpf compares CPU
+time (user + system) with the published time, and reported peak memory with
+the published memory. When CPU accounting is unavailable, it compares wall
+time and labels that fallback. Measurements can differ from the site’s
+accounting. Warnings keep the verdict, appear in a group at the end of
+`cpf test`, and are saved in schema-4 reports and marked in the UI. Missing
+memory accounting produces one notice for the command.
+
+Choose each policy independently in user config, workspace `cpforge.toml`,
+or `[config.judge_limits]` in `problem.toml`:
+
+```toml
+[judge_limits]
+time = "warn"       # off | warn | enforce
+memory = "warn"
+```
+
+For one run, `cpf test --judge-limits enforce` sets both;
+`cpf test --judge-time off --judge-memory enforce` enforces memory alone.
+The specific flags win over the combined flag, and all three win over config.
+`off` disables both comparison and judge enforcement for that kind. No
+published limit means there is nothing to compare or enforce.
+
+Time enforcement sets the solution’s wall stop to the exact published
+milliseconds. An explicit CLI `--deadline` still wins; the report records
+which source applied. CPU-time warnings remain advisory in enforce mode.
+Memory enforcement uses delegated cgroup v2 on Linux and sampled physical
+memory on macOS. Without delegation, or on Windows, it falls back to warnings
+and says why once. A smaller explicit limit of the same mechanism wins, and
+the report retains both requests. Judge memory never uses virtual
+`address_space` limits. `cpf doctor` reports local enforcement support.
+
+Judge limits apply only to the solution, including stress iterations and
+the solution side of interactive tests. Brute force, generators, validators,
+checkers and interactors keep their own configured settings. Debug profiles
+disable judge enforcement and warnings; debug measurements are unsuitable
+for comparison with published limits. Explicit local `limits` and
+`deadline_s` settings continue to work; see [judging](judging.md).
 
 | Option | Effect |
 |---|---|
 | `--case ID` | Select a test id; repeat to select more. |
 | `--jobs N` | Run 1–4 tests at once. |
 | `--deadline 2s` | Override the local wall deadline for one run. |
+| `--judge-limits MODE` | Set both judge policies: `off`, `warn` or `enforce`. |
+| `--judge-time MODE` / `--judge-memory MODE` | Set each policy independently. |
 | `--watch` | Rerun after relevant source, config or test changes. |
 | `--no-cache` | Bypass build reuse. |
 

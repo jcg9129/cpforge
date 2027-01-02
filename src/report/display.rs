@@ -111,6 +111,10 @@ pub fn render_label(display: &DisplayLabel) -> String {
                     text
                 }
             }
+            Qualifier::JudgeTimeLimit(ms) => format!(
+                "judge time limit {}",
+                human::time_limit(Some(ms.saturating_mul(1000)))
+            ),
             Qualifier::WallDeadline {
                 deadline,
                 measured_wall,
@@ -455,6 +459,7 @@ pub enum Qualifier {
     NoAnswer,
     PresentationError,
     InvalidAnswer,
+    JudgeTimeLimit(u64),
     WallDeadline {
         deadline: Option<Duration>,
         measured_wall: Option<Duration>,
@@ -523,6 +528,7 @@ impl Qualifier {
             Self::NoAnswer => "no_answer",
             Self::PresentationError => "presentation_error",
             Self::InvalidAnswer => "invalid_answer",
+            Self::JudgeTimeLimit(_) => "judge_time_limit",
             Self::WallDeadline { .. } => "wall_deadline",
             Self::OutputBudget { .. } => "output_budget",
             Self::Signal { .. } => "signal",

@@ -171,3 +171,15 @@ are evidence, not outputs to compare. See the
 [stress reference](https://github.com/jcg9129/cpforge/blob/main/docs/commands.md#stress-testing)
 and [stress contract](https://github.com/jcg9129/cpforge/blob/main/docs/contracts/stress.md).
 Next, inspect these results in [the terminal interface](terminal.md).
+
+## Judge limits during stress
+
+The [judge-limit policies](testing.md#judge-limits) apply to the candidate
+solution in every iteration, including both passes and interactive solution
+runs. Brute force, generator, validator, checker, bridge and interactor
+programs keep their own limits. For example,
+`cpf stress --judge-time off --judge-memory enforce` enforces the published
+memory limit on the candidate while allowing a slow brute force oracle.
+Warnings preserve the iteration result. The report keeps the number of runs
+over judge limits and up to sixteen observation groups; further groups are
+counted. Debug mode suppresses judge warnings and enforcement.

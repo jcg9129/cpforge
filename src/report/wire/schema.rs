@@ -175,6 +175,7 @@ pub(super) fn target(v: &Target) -> Result<Value> {
                 .transpose()?
                 .unwrap_or(Value::Null),
         ),
+        ("judge_limits", super::judging::serialized(&v.judge_limits)?),
         ("build_free", b(v.build_free)),
         (
             "compare",
@@ -204,7 +205,10 @@ pub(super) fn target(v: &Target) -> Result<Value> {
             "run_deadline",
             match v.run_deadline {
                 Some((us, source)) => {
-                    if !matches!(source, "configured" | "derived" | "default" | "cli") {
+                    if !matches!(
+                        source,
+                        "configured" | "derived" | "default" | "cli" | "judge"
+                    ) {
                         return Err(Error("invalid deadline source"));
                     }
                     obj([("us", u(us)), ("source", s(source))])
@@ -528,6 +532,7 @@ pub(super) fn test_in_session(
         }
     };
     let value = obj([
+        ("over_judge", Value::Array(Vec::new())),
         ("id", ident(v.frozen.id.as_str())?),
         (
             "solution",

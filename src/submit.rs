@@ -185,7 +185,7 @@ fn preflight(
             "problem kind {kind:?}: submit-prep unsupported in this version"
         )));
     }
-    let target = loaded.target().map_err(config_error)?;
+    let mut target = loaded.target().map_err(config_error)?;
     if target.output_only.is_some() {
         if !selected.identity.to_string().starts_with("local:") {
             return Err(Error::Config("output-only submission is local only".into()));
@@ -217,6 +217,16 @@ fn preflight(
             .map_err(config_error)?
             .expect("stage mode has a submit table");
         let test = (submit.test.value || args.test) && !args.no_test;
+        if test {
+            let presentation = crate::job_command::problem_metadata(&selected)?;
+            crate::judge_limits::plan(
+                &mut target,
+                presentation.published_limits,
+                args.judge_policy,
+                config::Platform::host(),
+                &crate::supervisor::capabilities(),
+            );
+        }
         if cfg!(windows) {
             return Err(Error::Infrastructure(
                 "submit-prep stage mode is unsupported on Windows".into(),

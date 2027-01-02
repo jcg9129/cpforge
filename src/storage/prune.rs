@@ -405,7 +405,7 @@ fn metadata_schema(guard: &WorkspaceGuard<'_>, path: &Path) -> Result<Option<u64
             let supported = if path.file_name().is_some_and(|n| n == "spec.json") {
                 2
             } else if path.file_name().is_some_and(|n| n == "report.json") {
-                3
+                4
             } else {
                 1
             };

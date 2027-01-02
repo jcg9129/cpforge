@@ -48,7 +48,7 @@ impl DebugReport {
     /// Advisory findings precede any comparison in both test and stress output.
     pub fn human_lines(&self, runtime_failure: impl Fn(&SanitizerFinding) -> bool) -> Vec<String> {
         let mut lines = vec![
-            "debug build: time and memory limits are off (explicit profile limits still apply)"
+            "debug build: time and memory limits are off, including judge limits (explicit profile limits still apply)"
                 .into(),
         ];
         for finding in &self.findings {

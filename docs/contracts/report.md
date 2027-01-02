@@ -4,7 +4,7 @@ The combined cache, file-set, shrinking, transcript-playback and two-pass
 amendment specifies release behavior; its fixture rows are requirements,
 not a claim of implementation.
 
-Status: job-report schema 3 (2026-12-28), retaining schema-1/2 readers. Execution
+Status: job-report schema 4 (2027-01-02), retaining schema-1/2/3 readers. Execution
 spec metadata uses schema 2 (C45), retaining schema-1 readers and adding
 configuration-origin file/key/position evidence (execution contract §2).
 The job-report envelope is unchanged.
@@ -5091,3 +5091,43 @@ nullability; it extends, rather than replaces, the preceding lists:
 
 No other document's schema number changes. Schema-1 Replay has neither
 new member; schema-2-only members/enum values in schema 1 are rejected.
+
+## Judge limits amendment: job-report schema 4 (W9g)
+
+Finished job reports declare `schema: 4`. Other document versions and the
+execution spec/record schemas retain their independent versions. Readers
+require the following members in schema 4; historical reports remain readable.
+
+In target member order, `judge_limits` follows `debug` and precedes
+`build_free`. It is null for helper/file targets or a policy object containing,
+in order: `time`, `memory`, `time_ms`, `memory_bytes`, `debug`,
+`enforced_deadline_ms`, `enforced_memory_bytes`, `explicit_memory_bytes`,
+`explicit_memory_source`, `memory_mechanism`, `memory_fallback`,
+`memory_measured`. Each mode is `{mode, source}`, where mode is `off`, `warn`
+or `enforce` and source names the supplying config file/key, CLI flag, or
+debug profile override (retaining the configured source in its description).
+`time_ms` and `enforced_deadline_ms` are nullable integer milliseconds;
+all memory quantities are nullable canonical unsigned decimal byte strings.
+The explicit memory source is a nullable file/key string. A memory
+mechanism is null, `cgroup_memory` or `sampled_memory`. `memory_fallback`
+records the command-level explanation when enforcement becomes warning only;
+`memory_measured` is null before any solution ran, otherwise a boolean.
+Debug suppresses judge warnings and enforcement. `run_deadline.source` adds
+`judge`; `local_limits` retains actual mechanism installation evidence.
+
+Every execution appends `over_judge`, and every test prepends `over_judge`.
+Each is an array (empty for helpers or no exceedance). An observation has
+ordered members `{kind, measured, limit, basis}`: `kind` is `time` or
+`memory`; `measured` and `limit` are unsigned decimal strings in microseconds
+for time or bytes for memory. Time basis is `cpu` (user + system) or
+`wall_fallback`; memory basis names the recorded platform method. Equality
+is under the limit. Observations are advisory and never affect verdicts.
+Tests with two solution passes may hold up to four observations.
+
+The stress section inserts `over_judge`, `over_judge_runs`, and
+`over_judge_dropped` before `runs`. It keeps at most sixteen groups
+`{iteration, role, over_judge}` for candidate solution runs, with decimal
+iteration strings and candidate role names. The decimal counters count
+runs with an exceedance and omitted groups. Passing iterations remain
+bounded in memory; helper observations never enter these fields. Human
+output and the UI use the same observations and shared duration/size formatters.

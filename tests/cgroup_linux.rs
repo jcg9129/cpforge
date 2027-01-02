@@ -457,6 +457,7 @@ fn delegated_cgroup_suite() {
             .env("CPF_STORAGE_CGROUP_FAULT", "");
         assert!(bounded_status(&mut shared, &group).success());
         cli_cases(&f, &group);
+        judge_limit_cli_cases(&f, &group);
     });
 }
 
@@ -2342,5 +2343,85 @@ fn stress_cli(f: &Fixture, group: &Path, interactive: bool) {
 fn pids_fixture_entry() {
     if let Ok(mode) = std::env::var("CPF_PIDS_FIXTURE") {
         assert_eq!(cpf_fixture::run(&["limits".into(), mode]), 0);
+    }
+}
+
+fn judge_limit_cli_cases(f: &Fixture, group: &Path) {
+    for (label, judge, explicit, effective) in [
+        ("judge-smaller", 32_u64 << 20, LIMIT, 32_u64 << 20),
+        ("explicit-smaller", 128_u64 << 20, LIMIT, LIMIT),
+    ] {
+        let root = f.path(&[label]);
+        configure_cli(&root, "solution", "interactor", "testlib");
+        let config = fs::read_to_string(root.join("cpforge.toml"))
+            .unwrap()
+            .replace(&format!("limits = {{ cgroup_memory = {LIMIT} }}\n"), "");
+        fs::write(
+            root.join("cpforge.toml"),
+            format!("{config}\n[languages.sol.run.limits]\ncgroup_memory={explicit}\n"),
+        )
+        .unwrap();
+        let problem = fs::read_to_string(root.join("problems/A/problem.toml")).unwrap();
+        fs::write(
+            root.join("problems/A/problem.toml"),
+            format!("{problem}\n[problem.limits]\nmemory_bytes={judge}\n"),
+        )
+        .unwrap();
+        let node = group.join(label);
+        fs::create_dir(&node).unwrap();
+        let mut command = cli(
+            &root,
+            &[
+                "test",
+                "--judge-memory=enforce",
+                "--judge-time=off",
+                "--json",
+            ],
+        );
+        place(&mut command, &node);
+        assert_eq!(
+            bounded_status(&mut command, &node).code(),
+            Some(1),
+            "{}",
+            fs::read_to_string(root.join("stderr")).unwrap()
+        );
+        let bytes = fs::read(root.join("stdout")).unwrap();
+        let report = r::wire::read::read_json(&bytes).unwrap();
+        r::wire::read::read_job_report(
+            &root
+                .join(".cpforge/runs")
+                .join(report["job"]["id"].as_str().unwrap())
+                .join("report.json"),
+        )
+        .unwrap();
+        assert_eq!(
+            report["target"]["judge_limits"]["memory_bytes"],
+            judge.to_string()
+        );
+        assert_eq!(
+            report["target"]["judge_limits"]["explicit_memory_bytes"],
+            explicit.to_string()
+        );
+        assert_eq!(
+            report["target"]["judge_limits"]["enforced_memory_bytes"],
+            effective.to_string()
+        );
+        assert_eq!(report["tests"][0]["verdict"]["kind"], "memory_limit");
+        for execution in report["executions"].as_array().unwrap() {
+            if execution["stage"] == "interactor" {
+                assert_eq!(execution["summary"]["limits"], serde_json::json!([]));
+            }
+            if execution["stage"] == "run" {
+                assert!(
+                    execution["summary"]["limits"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .any(|limit| limit["kind"] == "cgroup_memory"
+                            && limit["configured"] == effective.to_string())
+                );
+            }
+        }
+        remove_tree(&node);
     }
 }

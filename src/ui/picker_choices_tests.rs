@@ -573,6 +573,7 @@ impl Workspace {
     }
     fn runner(&self) -> ProcessRunner {
         ProcessRunner {
+            judge: Default::default(),
             cwd: self.0.clone(),
             config: Some(self.0.join("user.toml")),
         }

@@ -175,7 +175,12 @@ pub(crate) fn run(
             .map_err(super::super::config_error)?
             .into(),
         target_name: Some("solution".into()),
-        published_limits: None,
+        published_limits: target.judge_limits.as_ref().map(|p| {
+            (
+                p.time_ms.and_then(|n| u32::try_from(n).ok()),
+                p.memory_bytes,
+            )
+        }),
     };
     let mut ready: crate::jobs::ReadyExecutionJob<'_> = if let Some(artifact) = &artifact {
         let ready = Box::new(
@@ -216,7 +221,12 @@ pub(crate) fn run(
                         .map_err(super::super::config_error)?
                         .into(),
                     target_name: Some("solution".into()),
-                    published_limits: None,
+                    published_limits: target.judge_limits.as_ref().map(|p| {
+                        (
+                            p.time_ms.and_then(|n| u32::try_from(n).ok()),
+                            p.memory_bytes,
+                        )
+                    }),
                 },
             )),
             &[],

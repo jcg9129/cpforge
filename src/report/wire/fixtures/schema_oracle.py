@@ -31,7 +31,7 @@ def unique(pairs):
 
 
 def schema_version(kind):
-    return 4 if kind == "fetch" else 3 if kind in ["status", "ls", "job_report"] else 2 if kind in ["search"] else 1
+    return 4 if kind in ["fetch", "job_report"] else 3 if kind in ["status", "ls"] else 2 if kind in ["search"] else 1
 
 
 def document(kind, **fields):
@@ -142,7 +142,7 @@ def stress_vectors():
             stop=dict(reason="replay" if replay else "iterations", iteration="0"),
             iterations=dict(admitted="1", retired="1", saved=int(saved is not None and saved["kind"] != "not_saved"),
                             promoted=int(saved is not None and saved["kind"] == "promoted"), not_saved="1" if saved is not None and saved["kind"] == "not_saved" else "0"),
-            runs="1", captured_bytes="0", binaries_bytes="0",
+            over_judge=[], over_judge_runs="0", over_judge_dropped="0", runs="1", captured_bytes="0", binaries_bytes="0",
             classes=[dict(**{"class": "passed" if saved is None else "candidate_failure"}, count="1", first=dict(iteration="0", seed="7"), diagnostics=[], diagnostics_dropped=0)],
             failures=[] if saved is None else [failure],
             failures_dropped="0", timing=[dict(role="candidate", runs="1", wall_us=dict(min="2", max="2", total="2"))], replay=dict(of=FID+"-s", requested=FID, resolved=FID+"-s",

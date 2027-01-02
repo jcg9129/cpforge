@@ -504,7 +504,11 @@ pub(super) fn run(
     let settings = super::bindings::load_settings(&cwd, config.clone())?;
     let theme = settings.theme;
     picker.bindings = super::bindings::Bindings::new(settings.keys);
-    let runner = super::runner::ProcessRunner { cwd, config };
+    let runner = super::runner::ProcessRunner {
+        cwd,
+        config,
+        judge: Default::default(),
+    };
     let mut workers = super::Workers::new();
     let (completed, results) = std::sync::mpsc::channel::<(String, super::palette::Loaded)>();
     let hook = std::panic::take_hook();

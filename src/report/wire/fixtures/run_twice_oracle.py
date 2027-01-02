@@ -27,7 +27,7 @@ def reports():
         value = copy.deepcopy(original)
         value["problem"]["kind"] = "run_twice"
         value["target"] = dict(kind="program", pattern=None, name="solution", language="python",
-                               profile=None, debug=None, build_free=True, compare=dict(kind="tokens"),
+                               profile=None, debug=None, judge_limits=None, build_free=True, compare=dict(kind="tokens"),
                                check=dict(kind="checker" if checker else "compare", answer="file",
                                           scoring=dict(kind="pass_fail"), display="cpf", interactive=None,
                                           run_twice=dict(bridge=bridge, checker_run1=checker)),

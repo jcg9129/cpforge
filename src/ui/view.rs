@@ -243,6 +243,12 @@ fn header(state: &State, frame: &mut Frame<'_>, area: Rect, theme: Theme) {
             theme.text().add_modifier(Modifier::BOLD),
         ),
         Span::styled(format!("  {context}"), theme.dim()),
+        Span::styled(
+            problem.map_or(String::new(), |p| {
+                format!("  {}", fmt::judge(p.judge.as_ref(), state.ascii))
+            }),
+            theme.dim(),
+        ),
     ]);
     frame.render_widget(
         Paragraph::new(clipped_line(left, 0, usize::from(left_width), theme)),
@@ -623,6 +629,12 @@ fn workspace(state: &State, frame: &mut Frame<'_>, area: Rect, theme: Theme) {
                         theme.warning(),
                     ),
                 ]);
+                if left.width >= 95 {
+                    spans.push(Span::styled(
+                        format!("  {}", fmt::judge(p.judge.as_ref(), state.ascii)),
+                        theme.dim(),
+                    ));
+                }
                 ListItem::new(Line::from(spans))
             }
         })
@@ -671,13 +683,7 @@ fn workspace(state: &State, frame: &mut Frame<'_>, area: Rect, theme: Theme) {
             lines.push(safe_line(url));
         }
         if let Some(report) = state.reports.get(&p.id) {
-            let limit = report.tests.iter().find_map(|t| t.run.limit_us);
-            let memory = report.tests.iter().find_map(|t| t.run.memory_limit);
-            lines.push(safe_line(format!(
-                "limits {} | {}",
-                fmt::time_limit(limit),
-                fmt::memory_limit(memory)
-            )));
+            lines.push(safe_line(fmt::judge(p.judge.as_ref(), state.ascii)));
             let samples = report
                 .tests
                 .iter()
@@ -688,7 +694,10 @@ fn workspace(state: &State, frame: &mut Frame<'_>, area: Rect, theme: Theme) {
                 report.tests.len()
             )));
         } else {
-            lines.push(Line::from(Span::styled("limits -", theme.dim())));
+            lines.push(Line::from(Span::styled(
+                fmt::judge(p.judge.as_ref(), state.ascii),
+                theme.dim(),
+            )));
             lines.push(Line::from(Span::styled("tests -", theme.dim())));
         }
         if !p.verdict.is_empty() {
@@ -863,13 +872,23 @@ fn problem(state: &mut State, frame: &mut Frame<'_>, area: Rect, theme: Theme) {
         let id = clipped_line(safe_line(&name), 0, name_width, theme);
         let mut spans = vec![
             chip(if t.display == "WA" { "WA" } else { &t.verdict }, theme),
-            Span::raw(format!(" {numeric} ")),
+            Span::styled(
+                format!(" {numeric} "),
+                if t.over_judge.is_empty() {
+                    theme.text()
+                } else {
+                    theme.warning()
+                },
+            ),
             Span::styled(
                 fmt::bar_width(t.run.wall_us, t.run.limit_us, !theme.ascii, gauge_width),
                 theme.bar(t.run.wall_us, t.run.limit_us),
             ),
             Span::raw(" "),
         ];
+        if !t.over_judge.is_empty() {
+            spans.push(Span::styled("! ", theme.warning()));
+        }
         spans.extend(id.spans);
         if !t.score.is_empty() {
             spans.push(Span::styled(
@@ -1003,14 +1022,32 @@ fn problem(state: &mut State, frame: &mut Frame<'_>, area: Rect, theme: Theme) {
     } else {
         fmt::human(&test.reason)
     };
+    let stop = if report.deadline_source == "judge" {
+        "judge limit"
+    } else {
+        "local stop"
+    };
     let mut timing = format!(
-        "time {} / {} | memory {}",
+        "time {} ({stop} {}) | memory {}",
         fmt::duration(test.run.wall_us),
         fmt::time_limit(test.run.limit_us),
-        fmt::memory(&test.run.memory)
+        if test.run.memory.starts_with("unavailable") {
+            "not measured".into()
+        } else {
+            fmt::memory(&test.run.memory)
+        }
     );
-    if test.run.memory_limit.is_some() {
-        timing.push_str(&format!(" / {}", fmt::memory_limit(test.run.memory_limit)));
+    if let Some(memory) = report.judge.as_ref().and_then(|p| p.memory_bytes) {
+        timing.push_str(&format!(" (judge {})", crate::human::size(memory)));
+    }
+    if let Some(limit) = test.run.memory_limit.filter(|limit| {
+        report
+            .judge
+            .as_ref()
+            .and_then(|p| p.memory_bytes)
+            .is_none_or(|judge| *limit < judge)
+    }) {
+        timing.push_str(&format!(" (local limit {})", crate::human::size(limit)));
     }
     timing.push_str(&format!(
         " | {}",
@@ -1046,8 +1083,26 @@ fn problem(state: &mut State, frame: &mut Frame<'_>, area: Rect, theme: Theme) {
             ),
             Span::raw(format!(" {reason}")),
         ]),
-        safe_line(timing),
-        diagnostic_line(&difference, theme),
+        Line::from(Span::styled(
+            timing,
+            if test.over_judge.is_empty() {
+                theme.text()
+            } else {
+                theme.warning()
+            },
+        )),
+        if test.over_judge.is_empty() {
+            diagnostic_line(&difference, theme)
+        } else {
+            Line::from(Span::styled(
+                test.over_judge
+                    .iter()
+                    .map(|o| crate::judge_limits::warning(&test.id, o))
+                    .collect::<Vec<_>>()
+                    .join("; "),
+                theme.warning(),
+            ))
+        },
     ];
     frame.render_widget(
         block(&title, theme).border_style(if state.detail_focused {

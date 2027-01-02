@@ -269,6 +269,13 @@ class SubstitutionTests(unittest.TestCase):
         self.assertEqual(normalised('/tmp/cpf-docs-a1b2c3d4/home/notes /other/file', replacements=[('/tmp/cpf-docs-a1b2c3d4', '/tmp/cpf-demo')]), '/tmp/cpf-demo/home/notes /other/file')
         self.assertEqual(normalised('/home/someone/answer'), '/home/someone/answer')
 
+    def test_judge_detail_measurements_preserve_labelled_deadlines(self):
+        for label in ('local stop 10 s', 'judge limit 1 s'):
+            expected = f'time 12 ms ({label}) | memory 14.0 MiB (judge 256 MiB)'
+            for text in (f'time 2 ms ({label}) | memory 3.1 MiB (judge 256 MiB)',
+                         f'time 82 ms ({label}) | memory 9.4 MiB (judge 256 MiB)'):
+                self.assertEqual(normalised(text), expected)
+
     def test_measurements_preserve_limits_and_exit_status(self):
         expected = 'time 12 ms / 10 s | memory 14.0 MiB / 512 MiB | exit 0'
         for text in ('time 0.831 ms / 10 s | memory 14.2 MiB / 512 MiB | exit 0',

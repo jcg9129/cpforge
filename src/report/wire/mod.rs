@@ -1,4 +1,4 @@
-//! Canonical versioned JSON (job reports use schema 3). These pure encoders return compact UTF-8 bytes,
+//! Canonical versioned JSON (job reports use schema 4). These pure encoders return compact UTF-8 bytes,
 //! without a trailing newline. Transport and publication belong to callers.
 //!
 //! The engine owns all finalized evidence; encoding requires no supplemental metadata.
@@ -345,8 +345,8 @@ fn report_value(v: &e::ReportData, persist: Option<&ReportPersistence>) -> Resul
     {
         return Err(Error("pass_fail report has a score"));
     }
-    if v.schema != 3 || v.document != "job_report" || v.outcome != "finished" {
-        return Err(Error("expected finalized schema-3 job report"));
+    if v.schema != 4 || v.document != "job_report" || v.outcome != "finished" {
+        return Err(Error("expected finalized schema-4 job report"));
     }
     if v.cpf_version.len() > 32 || !v.cpf_version.is_ascii() {
         return Err(Error("invalid cpf version"));
@@ -446,13 +446,36 @@ fn report_value(v: &e::ReportData, persist: Option<&ReportPersistence>) -> Resul
         ),
         (
             "executions",
-            checked_array(&v.executions, 10_000, run::execution)?,
+            checked_array(&v.executions, 10_000, |execution| {
+                let mut value = run::execution(execution)?;
+                let over = v
+                    .target
+                    .as_ref()
+                    .and_then(|t| t.judge_limits.as_ref())
+                    .map_or_else(Vec::new, |p| {
+                        crate::judge_limits::for_execution(p, execution)
+                    });
+                if let Value::Object(fields) = &mut value {
+                    fields.push(("over_judge", judging::serialized(&over)?));
+                }
+                Ok(value)
+            })?,
         ),
         ("sessions", persistent::sessions(&meta.sessions)?),
         (
             "tests",
             checked_array(&v.tests, 10_000, |t| {
-                schema::test_in_session(t, &meta.sessions)
+                let mut value = schema::test_in_session(t, &meta.sessions)?;
+                if let Some(policy) = v.target.as_ref().and_then(|t| t.judge_limits.as_ref()) {
+                    if let Value::Object(fields) = &mut value {
+                        fields[0].1 = judging::serialized(&crate::judge_limits::for_test(
+                            policy,
+                            t,
+                            &v.executions,
+                        ))?;
+                    }
+                }
+                Ok(value)
             })?,
         ),
         (
@@ -853,3 +876,6 @@ mod run_twice_tests;
 mod session_tests;
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod judge_tests;

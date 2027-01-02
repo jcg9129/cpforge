@@ -319,6 +319,7 @@ mod tests {
         for configured in [false, true] {
             assert!(
                 !CacheArgs {
+                    judge: Default::default(),
                     cache: true,
                     no_cache: true
                 }
@@ -326,6 +327,7 @@ mod tests {
             );
             assert!(
                 CacheArgs {
+                    judge: Default::default(),
                     cache: true,
                     no_cache: false
                 }

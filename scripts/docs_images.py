@@ -107,7 +107,7 @@ SUBSTITUTIONS = (
 )
 # Explicit display contexts distinguish measurements from limits and test bytes.
 METRICS = (
-    ("detail wall time", rf"\btime (?P<value>{DURATION}) /", "12 ms"),
+    ("detail wall time", rf"\btime (?P<value>{DURATION})(?= /| \(local stop | \(judge limit )", "12 ms"),
     ("detail memory", rf"\bmemory (?P<value>{MEMORY})", "14.0 MiB"),
     ("transcript gaps", rf"\bgap (?P<value>{DURATION})", "1 ms"),
     ("formatted transcript offsets", r"[ !]\+(?P<value> *(?:<1 ms|[0-9]+(?:\.[0-9]+)? (?:ms|s)|[0-9]+m [0-9]{2}s))(?= +)", lambda m: "1 ms".rjust(len(m['value']))),

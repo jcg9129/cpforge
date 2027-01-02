@@ -82,7 +82,7 @@ fn three_cases_use_one_solution_process_and_fsck_accepts_the_job() {
     let text = String::from_utf8_lossy(&output.stdout);
     assert!(
         text.contains(&format!(
-            "{}/report.json: valid schema 3",
+            "{}/report.json: valid schema 4",
             report["job"]["dir"].as_str().unwrap()
         )),
         "{text}"

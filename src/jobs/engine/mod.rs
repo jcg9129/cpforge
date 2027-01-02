@@ -2870,6 +2870,29 @@ impl<'probe> Engine<'probe> {
             .saturating_add(details.warnings.len().saturating_sub(24) as u32);
         details.warnings.truncate(24);
 
+        if let Some(policy) = details
+            .target
+            .as_mut()
+            .and_then(|t| t.judge_limits.as_mut())
+        {
+            let measurements: Vec<_> = executions
+                .iter()
+                .filter(|e| crate::judge_limits::solution(&e.plan.role))
+                .filter_map(|e| match e.evidence.as_deref() {
+                    Some(ExecutionRecord::Started(root)) => {
+                        Some(crate::judge_limits::memory_measurement(&root.measurements).is_some())
+                    }
+                    _ => None,
+                })
+                .collect();
+            policy.memory_measured = if let Some(stress) = details.stress.as_ref() {
+                stress.judge_memory_measured
+            } else if measurements.is_empty() {
+                None
+            } else {
+                Some(measurements.iter().any(|measured| *measured))
+            };
+        }
         if let Some(target) = &mut details.target {
             if let Some(root) = executions
                 .iter()
@@ -2991,7 +3014,7 @@ impl<'probe> Engine<'probe> {
             let report = FinalizedReport {
                 data: Arc::new(ReportData {
                     details,
-                    schema: 3,
+                    schema: 4,
                     document: "job_report",
                     platform: if cfg!(windows) { "windows" } else { "unix" },
                     outcome: "finished",
@@ -4377,13 +4400,22 @@ fn report_details(
             }),
         target: target.map(|target| {
             let deadline = &target.run.deadline.milliseconds;
-            let source = match &deadline.provenance {
-                crate::config::Provenance::Cli { .. } => "cli",
-                crate::config::Provenance::Derived { .. } => "derived",
-                crate::config::Provenance::BuiltIn => "default",
-                _ => "configured",
+            let source = if target
+                .judge_limits
+                .as_ref()
+                .is_some_and(|p| p.enforced_deadline_ms.is_some())
+            {
+                "judge"
+            } else {
+                match &deadline.provenance {
+                    crate::config::Provenance::Cli { .. } => "cli",
+                    crate::config::Provenance::Derived { .. } => "derived",
+                    crate::config::Provenance::BuiltIn => "default",
+                    _ => "configured",
+                }
             };
             Target {
+                judge_limits: target.judge_limits.clone(),
                 debug: target.debug.clone().map(Into::into),
                 name: if target.output_only.is_some() {
                     Some("solution".into())

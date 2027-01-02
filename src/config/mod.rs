@@ -89,6 +89,7 @@ mod check;
 mod compose;
 mod env;
 pub(crate) mod file_io;
+pub mod judge_limits;
 mod judging;
 pub(crate) mod key_action;
 pub(crate) mod key_actions;

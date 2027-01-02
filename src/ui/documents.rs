@@ -30,6 +30,7 @@ pub fn envelope(v: &Value, kind: &str) -> Result<()> {
     if !(read::read_u32(member(v, "schema")?).map_err(|e| e.to_string())? == 1
         || matches!(kind, "job_report" | "fetch" | "status" | "ls" | "search") && v["schema"] == 2
         || matches!(kind, "status" | "ls" | "job_report") && v["schema"] == 3
+        || kind == "job_report" && v["schema"] == 4
         || kind == "fetch" && (v["schema"] == 3 || v["schema"] == 4))
         || text(member(v, "document")?)? != kind
         || !matches!(text(member(v, "platform")?)?, "unix" | "windows")
@@ -70,6 +71,7 @@ impl From<Vec<Problem>> for Workspace {
 
 #[derive(Clone, Debug, Default)]
 pub struct Problem {
+    pub judge: Option<crate::config::judge_limits::Policy>,
     pub id: String,
     pub name: String,
     pub title: Option<String>,
@@ -249,7 +251,12 @@ impl Run {
             .as_array()
             .into_iter()
             .flatten()
-            .find(|m| m["kind"] == "peak_memory")
+            .find(|m| {
+                matches!(
+                    m["kind"].as_str(),
+                    Some("peak_memory" | "peak_rss" | "peak_working_set" | "peak_job_commit")
+                ) && !m["value"].is_null()
+            })
             .map(|m| {
                 format!(
                     "{} bytes ({}, {})",
@@ -282,6 +289,7 @@ impl Run {
 
 #[derive(Clone, Debug)]
 pub struct Test {
+    pub over_judge: Vec<crate::judge_limits::OverJudge>,
     pub position: Option<String>,
     pub session: Option<Box<super::transcript::Session>>,
     pub id: String,
@@ -305,6 +313,8 @@ impl Test {
 }
 #[derive(Clone, Debug, Default)]
 pub struct Report {
+    pub judge: Option<crate::config::judge_limits::Policy>,
+    pub deadline_source: String,
     pub playback: Option<Box<super::transcript::Playback>>,
     pub problem: String,
     pub job: String,
@@ -330,6 +340,11 @@ impl Report {
         let size = serde_json::to_vec(v).map_err(|e| e.to_string())?.len();
         read::validate_job_source(v, size).map_err(|e| e.to_string())?;
         let mut result = Self {
+            judge: serde_json::from_value(v["target"]["judge_limits"].clone()).ok(),
+            deadline_source: v["target"]["run_deadline"]["source"]
+                .as_str()
+                .unwrap_or("default")
+                .into(),
             playback: super::transcript::Playback::parse(v),
             problem: v["problem"]["identity"].as_str().unwrap_or("").into(),
             job: v["job"]["id"].as_str().unwrap_or("").into(),
@@ -337,6 +352,9 @@ impl Report {
             elapsed_us: read::read_u64(&v["timing"]["duration_us"]).unwrap_or(0),
             ..Self::default()
         };
+        if let Some(policy) = &result.judge {
+            result.scores.extend(crate::judge_limits::notices(policy));
+        }
         let groups = v["result"]["score"]["groups"].as_array();
         for (index, t) in array(&v["tests"])?.iter().enumerate() {
             let group = groups
@@ -379,6 +397,7 @@ impl Report {
                 })
             });
             result.tests.push(Test {
+                over_judge: serde_json::from_value(t["over_judge"].clone()).unwrap_or_default(),
                 position,
                 session: super::transcript::Session::from_report(t, &run, v),
                 id: text(&t["id"])?.into(),

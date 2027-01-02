@@ -482,6 +482,14 @@ impl e::Context<'_> {
                         }
                         if shrinking.is_none() {
                             report.fold_run(role, execution)?;
+                            report.judge_observation(
+                                details
+                                    .target
+                                    .as_ref()
+                                    .and_then(|t| t.judge_limits.as_ref()),
+                                retirement.id,
+                                execution,
+                            );
                         }
                         super::report::run_warnings(details, retirement.id, execution);
                         diagnostics.push((
@@ -823,6 +831,14 @@ impl e::Context<'_> {
                 })?;
                 if shrinking.is_none() {
                     report.fold_run(role, &execution)?;
+                    report.judge_observation(
+                        details
+                            .target
+                            .as_ref()
+                            .and_then(|t| t.judge_limits.as_ref()),
+                        run.id,
+                        &execution,
+                    );
                 }
                 super::report::run_warnings(details, run.id, &execution);
                 if matches!(retirement.record.as_ref(), ExecutionRecord::Started(root)

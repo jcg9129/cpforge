@@ -223,7 +223,15 @@ fn run_defaults_multiselect_deadline_jobs_profiles_debug_and_cache_validation() 
     let mut form = Form::new(&workspace.state(), Task::Run);
     assert_eq!(
         form.argv().unwrap(),
-        ["--problem", "local:p", "test", "--jobs=1", "--events"]
+        [
+            "--problem",
+            "local:p",
+            "test",
+            "--jobs=1",
+            "--judge-time=warn",
+            "--judge-memory=warn",
+            "--events"
+        ]
     );
     assert!(
         matches!(&form.field("profile").kind, Kind::Choice(values) if values.contains(&"fast".into()))
@@ -248,6 +256,8 @@ fn run_defaults_multiselect_deadline_jobs_profiles_debug_and_cache_validation() 
             "--case",
             "literal id with spaces",
             "--jobs=4",
+            "--judge-time=warn",
+            "--judge-memory=warn",
             "--deadline=500ms",
             "--profile=fast",
             "--no-cache",
@@ -530,4 +540,24 @@ fn bracketed_paste_keeps_palette_filter_and_generic_forms_usable_without_running
         state.flows.form.as_ref().unwrap().fields[0].value,
         "https://cses.fi/problemset/task/1068"
     );
+}
+
+#[test]
+fn run_form_judge_modes_start_from_config_and_offer_independent_choices() {
+    let workspace = Workspace::new();
+    std::fs::write(
+        workspace.0.join("user.toml"),
+        "schema=1\n[judge_limits]\ntime='off'\nmemory='enforce'\n",
+    )
+    .unwrap();
+    let mut form = Form::new(&workspace.state(), Task::Run);
+    assert_eq!(form.value("judge_time"), "off");
+    assert_eq!(form.value("judge_memory"), "enforce");
+    assert!(
+        matches!(&form.field("judge_memory").kind, Kind::Choice(values) if values == &["off", "warn", "enforce"])
+    );
+    set(&mut form, "judge_time", "warn");
+    let argv = form.argv().unwrap();
+    assert!(argv.contains(&"--judge-time=warn".into()));
+    assert!(argv.contains(&"--judge-memory=enforce".into()));
 }

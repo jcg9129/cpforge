@@ -91,3 +91,16 @@ For complete examples, overrides, output-only and two-pass problems, use the
 [judging guide](https://github.com/jcg9129/cpforge/blob/main/docs/judging.md).
 The [comparator specification](https://github.com/jcg9129/cpforge/blob/main/docs/compare-spec.md)
 defines exact comparison rules. Next, [test an interactive solution](interactive.md).
+
+## Published judge limits and local limits
+
+[Judge limits](testing.md#judge-limits) default to warnings. Opt in to local
+enforcement with `--judge-time enforce` and/or `--judge-memory enforce`.
+These policies belong to the submitted solution. Every checker, validator
+and interactor keeps its own local deadline and explicit `limits`.
+The solution's judge wall stop is labelled with its source; `--deadline`
+overrides it for that invocation. Linux judge memory uses delegated cgroup
+v2, macOS uses sampled physical memory, and unavailable mechanisms fall back
+to warnings. Explicit limits still apply, with the smaller memory value
+winning when both requests use the same mechanism. Debug profiles suppress
+judge policies, including warnings.

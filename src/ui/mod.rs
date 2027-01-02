@@ -20,6 +20,8 @@ mod format;
 mod forms;
 mod history;
 mod hyperlinks;
+#[cfg(test)]
+mod judge_limits_tests;
 mod keys;
 mod menu;
 #[cfg(test)]
@@ -188,6 +190,7 @@ pub fn run(
     problem: Option<String>,
     config: Option<PathBuf>,
     ascii: bool,
+    judge: crate::config::judge_limits::Overrides,
 ) -> Result<ExitCode, Error> {
     if !io::stdin().is_terminal() || !io::stderr().is_terminal() {
         return Err(crate::cli::usage_error(
@@ -218,7 +221,7 @@ pub fn run(
     let mut terminal = Terminal::new(CrosstermBackend::new(io::stderr())).map_err(ui_error)?;
     let result = app(
         &mut terminal,
-        ProcessRunner { cwd, config },
+        ProcessRunner { cwd, config, judge },
         problem,
         ascii,
         settings,
@@ -277,6 +280,7 @@ fn app(
     settings: bindings::Settings,
 ) -> io::Result<ExitCode> {
     let mut state = State::with_theme(settings.theme);
+    state.judge_limits = runner.judge;
     state.bindings = bindings::Bindings::new(settings.keys);
     state.ascii = theme::ascii_mode(ascii);
     state.hyperlinks = hyperlinks::enabled(
@@ -573,11 +577,48 @@ fn load_workspace(
     let statuses = documents::status(&document(runner, request, stop)?)?;
     let root = crate::workspace::find_root(&runner.cwd).map_err(|e| e.to_string())?;
     let (metadata, _) = crate::organisation_read::problems(&root).map_err(|e| e.to_string())?;
+    let capabilities = crate::supervisor::capabilities();
     for record in metadata {
         if let Some(problem) = problems
             .iter_mut()
             .find(|p| p.id == record.selected.identity.to_string())
         {
+            let loaded = crate::config::load_config(&crate::workspace_files::request(
+                &root,
+                &runner.cwd,
+                &record.selected.dir,
+                runner.config.clone(),
+            ));
+            problem.judge = loaded.target().ok().and_then(|target| target.judge_limits);
+            if let Some(policy) = &mut problem.judge {
+                policy.override_modes(runner.judge);
+                policy.time_ms = record
+                    .fields()
+                    .and_then(|f| f.get("limits"))
+                    .and_then(|l| l.get("time_ms"))
+                    .and_then(toml_edit::Item::as_integer)
+                    .and_then(|n| u64::try_from(n).ok());
+                policy.memory_bytes = record
+                    .fields()
+                    .and_then(|f| f.get("limits"))
+                    .and_then(|l| l.get("memory_bytes"))
+                    .and_then(toml_edit::Item::as_integer)
+                    .and_then(|n| u64::try_from(n).ok());
+            }
+            if let (Ok(mut target), Some(policy)) = (loaded.target(), problem.judge.as_ref()) {
+                let published = Some((
+                    policy.time_ms.and_then(|n| u32::try_from(n).ok()),
+                    policy.memory_bytes,
+                ));
+                crate::judge_limits::plan(
+                    &mut target,
+                    published,
+                    runner.judge,
+                    crate::config::Platform::host(),
+                    &capabilities,
+                );
+                problem.judge = target.judge_limits;
+            }
             problem.url = record
                 .fields()
                 .and_then(|fields| fields.get("url"))

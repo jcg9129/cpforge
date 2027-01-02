@@ -33,6 +33,7 @@ enum Context {
     Cwd,
     Env,
     Limits,
+    JudgeLimits,
     Artifacts,
     Template,
     Io,
@@ -154,7 +155,9 @@ impl<'a> Validator<'a> {
                 Context::Language | Context::Profile | Context::SiteLanguage | Context::SiteProfile
             ) || matches!(
                 ctx,
-                Context::Stage { overlays: true, .. } | Context::Surface(Surface::SubmitStage)
+                Context::Stage { overlays: true, .. }
+                    | Context::JudgeLimits
+                    | Context::Surface(Surface::SubmitStage)
             );
             if syntax::overlay(key)
                 && (site || (overlaid && !matches!(ctx, Context::Env | Context::Commands)))
@@ -240,6 +243,7 @@ impl<'a> Validator<'a> {
                     "entry" if problem => self.nonempty(n),
                     "io" if problem => self.table(n, Context::Io, active, overlaid),
                     "compare" => self.compare(n),
+                    "judge_limits" => self.table(n, Context::JudgeLimits, active, overlaid),
                     "build" | "run" => self.table(
                         n,
                         Context::Stage {
@@ -308,6 +312,7 @@ impl<'a> Validator<'a> {
                 self.table(n, next, active, overlaid);
             }
             Context::Language | Context::Profile | Context::SiteLanguage | Context::SiteProfile => match key {
+                "judge_limits" => self.table(n, Context::JudgeLimits, active, overlaid),
                 "build" if matches!(n.value, RawValue::Boolean(false)) => {}
                 "build" | "run" => self.table(
                     n,
@@ -343,6 +348,14 @@ impl<'a> Validator<'a> {
                 "profiles" if matches!(ctx, Context::Language) => {
                     self.table(n, Context::Profiles, active, overlaid)
                 }
+                _ => self.unknown(n),
+            },
+            Context::JudgeLimits => match key {
+                "time" | "memory" => {
+                    if !matches!(n.string(), Some("off" | "warn" | "enforce")) {
+                        self.error(n, "expected one of off, warn, enforce");
+                    }
+                },
                 _ => self.unknown(n),
             },
             Context::Stage { command, policy, .. } => match key {

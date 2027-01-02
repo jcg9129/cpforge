@@ -24,6 +24,7 @@ pub struct Problem {
 }
 #[derive(Clone, Debug)]
 pub struct Target {
+    pub judge_limits: Option<crate::config::judge_limits::Policy>,
     pub debug: Option<crate::report::debug::DebugReport>,
     pub pattern: Option<String>,
     pub name: Option<String>,

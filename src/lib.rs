@@ -42,6 +42,7 @@ pub mod http;
 pub mod human;
 pub mod job_command;
 pub mod jobs;
+pub mod judge_limits;
 mod list;
 mod listen;
 pub mod names;
@@ -105,8 +106,12 @@ pub fn run(mut cli: Cli) -> Result<exit::ExitCode, Error> {
             return completions::register(shell).map(|()| exit::ExitCode::Success);
         }
         #[cfg(feature = "ui")]
-        Some(Command::Ui { ascii, reference }) => {
-            return ui::run(reference.or(cli.problem), cli.config, ascii);
+        Some(Command::Ui {
+            ascii,
+            reference,
+            judge,
+        }) => {
+            return ui::run(reference.or(cli.problem), cli.config, ascii, judge);
         }
         Some(Command::Fetch(args)) => return fetch_command::run(args, cli.config),
         Some(Command::Listen(args)) => return listen::run(args, cli.config),
@@ -125,7 +130,8 @@ pub fn run(mut cli: Cli) -> Result<exit::ExitCode, Error> {
         Some(Command::Quarantine { command }) => {
             return archive::quarantine::run(command, cli.config);
         }
-        Some(Command::SubmitPrep(args)) => {
+        Some(Command::SubmitPrep(mut args)) => {
+            args.cache.judge = args.judge_policy;
             return submit::run(args, cli.problem.as_deref(), cli.config);
         }
         Some(Command::Ls(args)) => return list::run(args, cli.config),
@@ -208,8 +214,10 @@ pub fn run(mut cli: Cli) -> Result<exit::ExitCode, Error> {
             debug: _,
             profile,
             deadline,
-            cache,
+            mut cache,
+            judge_policy,
         }) => {
+            cache.judge = judge_policy;
             // Raw mode does not flatten machine options: clap rejects them (2).
             return job_command::run_with_cache_config(
                 &job_command::RunCommand { deadline },
@@ -220,7 +228,8 @@ pub fn run(mut cli: Cli) -> Result<exit::ExitCode, Error> {
                 cache,
             );
         }
-        Some(Command::Stress(args)) => {
+        Some(Command::Stress(mut args)) => {
+            args.cache.judge = args.judge_policy;
             args.validate_playback()?;
             if let Some(cli::StressCommand::Ls { json }) = &args.command {
                 return stress_list::run(cli.problem.as_deref(), *json);
@@ -237,7 +246,8 @@ pub fn run(mut cli: Cli) -> Result<exit::ExitCode, Error> {
         }
         Some(Command::InteractorTest {
             debug: _,
-            cache,
+            mut cache,
+            judge_policy,
             cases,
             profile,
             deadline,
@@ -245,6 +255,7 @@ pub fn run(mut cli: Cli) -> Result<exit::ExitCode, Error> {
             eager,
             machine,
         }) => {
+            cache.judge = judge_policy;
             if let Some(selector) = replay_transcript {
                 return job_command::interactor_playback(
                     selector,
@@ -269,7 +280,8 @@ pub fn run(mut cli: Cli) -> Result<exit::ExitCode, Error> {
         Some(Command::Test {
             debug: _,
             jobs,
-            cache,
+            mut cache,
+            judge_policy,
             playback,
             command,
             rerun,
@@ -279,6 +291,7 @@ pub fn run(mut cli: Cli) -> Result<exit::ExitCode, Error> {
             deadline,
             machine,
         }) => {
+            cache.judge = judge_policy;
             if jobs.unwrap_or(1) > 1 && playback.replay_transcript.is_some() {
                 return Err(crate::cli::usage_error(
                     ErrorKind::ArgumentConflict,
@@ -287,7 +300,8 @@ pub fn run(mut cli: Cli) -> Result<exit::ExitCode, Error> {
                 .into());
             }
             if let Some(command) = command {
-                if jobs.is_some()
+                if judge_policy != crate::config::judge_limits::Overrides::default()
+                    || jobs.is_some()
                     || watch
                     || rerun.is_some()
                     || !cases.is_empty()

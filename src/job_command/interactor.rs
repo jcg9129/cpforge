@@ -20,11 +20,15 @@ impl Expectation {
 
 struct Solution<'a> {
     test: &'a TestRunCommand,
+    judge_notices: &'a Cell<bool>,
     list: &'static str,
     index: usize,
     expectation: Cell<Option<Expectation>>,
 }
 impl JobCommand for Solution<'_> {
+    fn take_judge_notices(&self) -> bool {
+        self.judge_notices.replace(false)
+    }
     fn kind(&self) -> JobKind {
         JobKind::Test
     }
@@ -132,6 +136,7 @@ pub(crate) fn run(
     cache: crate::cli::CacheArgs,
 ) -> Result<ExitCode, Error> {
     let test = TestRunCommand::new(cases, deadline)?;
+    let judge_notices = Cell::new(true);
     let cancel = CancelState::new();
     let signals = cfg!(any(target_os = "linux", target_os = "macos"))
         .then(|| CancelSignals::install(cancel.clone()))
@@ -150,6 +155,7 @@ pub(crate) fn run(
         let root = crate::workspace::find_root(&cwd)?;
         let probe = Solution {
             test: &test,
+            judge_notices: &judge_notices,
             list: "",
             index: 0,
             expectation: Cell::new(None),
@@ -166,6 +172,7 @@ pub(crate) fn run(
             profile.clone(),
             config_path.clone(),
             &mut refusal,
+            cache.judge,
         );
         check_cancel(&cancel)?;
         let mut first = planned?;
@@ -199,6 +206,7 @@ pub(crate) fn run(
             }
             let solution = Solution {
                 test: &test,
+                judge_notices: &judge_notices,
                 list,
                 index,
                 expectation: Cell::new(None),

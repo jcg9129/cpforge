@@ -93,7 +93,7 @@ def reports():
                 shape="interactive", seeds=dict(start="37", last=None), budget=None,
                 stop=dict(reason="replay_transcript", iteration=None),
                 iterations=dict(admitted="0", retired="0", saved=0, promoted=0, not_saved="0"),
-                runs="0", captured_bytes="0", binaries_bytes="0", classes=[], failures=[],
+                over_judge=[], over_judge_runs="0", over_judge_dropped="0", runs="0", captured_bytes="0", binaries_bytes="0", classes=[], failures=[],
                 failures_dropped="0", timing=[], replay=None, cleanup_failed=None)
         records.append(report)
     return records
@@ -139,8 +139,8 @@ def verify():
             assert all(stress[k] == "0" for k in ["runs", "captured_bytes", "binaries_bytes", "failures_dropped"])
     legacy = json.loads((ROOT / "schema1_passing.json").read_bytes())
     assert legacy["schema"] == 1 and legacy["replay"] is None
-    assert all(report["schema"] == 3 for report in full)
-    print("playback: 26 side/source/outcome/judge vectors, schema-3 test/stress reports, retained schema-1 report, 2 KiB bound")
+    assert all(report["schema"] == 4 for report in full)
+    print("playback: 26 side/source/outcome/judge vectors, schema-4 test/stress reports, retained schema-1 report, 2 KiB bound")
 
 
 if __name__ == "__main__":

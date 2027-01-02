@@ -96,6 +96,7 @@ pub fn read_document_kind(bytes: &[u8]) -> Result<crate::report::DocumentKind> {
                 Some("job_report" | "fetch" | "status" | "ls" | "search")
             ));
     let supported = supported
+        || (schema == Some(4) && value["document"] == "job_report")
         || (matches!(schema, Some(3 | 4)) && value["document"] == "fetch")
         || (schema == Some(3)
             && matches!(
