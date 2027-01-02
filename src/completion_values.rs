@@ -33,6 +33,10 @@ pub(crate) struct Value {
     pub description: String,
     // Preserve the established shell protocol, including its help text.
     pub shell_help: Option<String>,
+    /// The problem this value names, when it spells one. The shell lists every
+    /// spelling; the palette shows one row per problem.
+    #[cfg_attr(not(feature = "ui"), allow(dead_code))]
+    pub identity: Option<String>,
 }
 
 pub(crate) fn kind(path: &str, id: &str) -> Option<Kind> {
@@ -71,6 +75,7 @@ pub(crate) fn candidates(cwd: Option<&Path>, contests_only: bool, kind: Kind) ->
                 value: (*value).into(),
                 description: String::new(),
                 shell_help: None,
+                identity: None,
             })
             .collect();
     }
@@ -84,6 +89,7 @@ pub(crate) fn candidates(cwd: Option<&Path>, contests_only: bool, kind: Kind) ->
     };
     let mut values = BTreeMap::<String, String>::new();
     let mut details = BTreeMap::<String, String>::new();
+    let mut identities = BTreeMap::<String, String>::new();
     match kind {
         Kind::Problems | Kind::Objects | Kind::TabsAdd | Kind::TabTargets | Kind::Tags => {
             let problems = if matches!(kind, Kind::TabsAdd) && contests_only {
@@ -111,7 +117,18 @@ pub(crate) fn candidates(cwd: Option<&Path>, contests_only: bool, kind: Kind) ->
                     .iter()
                     .map(|p| p.identity.to_string())
                     .collect::<BTreeSet<_>>();
+                let mut names = BTreeMap::<String, usize>::new();
+                for problem in &problems {
+                    *names
+                        .entry(problem.identity.name().to_string())
+                        .or_default() += 1;
+                }
                 for problem in problems {
+                    let identity = problem.identity.to_string();
+                    identities.insert(identity.clone(), identity.clone());
+                    if names.get(problem.identity.name().as_str()) == Some(&1) {
+                        identities.insert(problem.identity.name().to_string(), identity);
+                    }
                     let description = format!("{} · {}", problem.title, problem.status);
                     details.insert(problem.identity.name().to_string(), description.clone());
                     details.insert(problem.identity.to_string(), description);
@@ -128,6 +145,7 @@ pub(crate) fn candidates(cwd: Option<&Path>, contests_only: bool, kind: Kind) ->
                                 if ids.contains(id) {
                                     let help = values.get(id).cloned().unwrap_or_else(|| id.into());
                                     let alias = format!("{contest}/{label}");
+                                    identities.insert(alias.clone(), id.into());
                                     if let Some(detail) = details.get(id).cloned() {
                                         details.insert(alias.clone(), detail);
                                     }
@@ -257,6 +275,7 @@ pub(crate) fn candidates(cwd: Option<&Path>, contests_only: bool, kind: Kind) ->
         .into_iter()
         .map(|(value, help)| Value {
             description: details.remove(&value).unwrap_or_else(|| help.clone()),
+            identity: identities.remove(&value),
             value,
             shell_help: Some(help),
         })
@@ -559,6 +578,7 @@ pub(crate) fn argument_values(
                     .map(ToString::to_string)
                     .unwrap_or_default(),
                 shell_help: value.get_help().map(ToString::to_string),
+                identity: None,
             })
             .collect();
     }

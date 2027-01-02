@@ -157,10 +157,14 @@ fn tree() -> ClapCommand {
 fn option<'a>(command: &'a ClapCommand, token: &str) -> Option<&'a clap::Arg> {
     command.get_arguments().find(|arg| {
         arg.get_long()
-            .is_some_and(|long| token == format!("--{long}"))
+            .into_iter()
+            .chain(arg.get_all_aliases().unwrap_or_default())
+            .any(|long| token == format!("--{long}"))
             || arg
                 .get_short()
-                .is_some_and(|short| token == format!("-{short}"))
+                .into_iter()
+                .chain(arg.get_all_short_aliases().unwrap_or_default())
+                .any(|short| token == format!("-{short}"))
     })
 }
 fn subcommand<'a>(command: &'a ClapCommand, name: &str) -> Option<&'a ClapCommand> {
@@ -292,7 +296,38 @@ fn suggestions(
         } else {
             format!("<{name}>")
         };
+        // The value source lists every spelling of a problem (name, site:name,
+        // contest/label). Offer one row per problem, inserting its shortest
+        // spelling and keeping the others in the label so they still match.
+        let mut spellings = std::collections::BTreeMap::<String, Vec<String>>::new();
+        for value in &values {
+            if let Some(identity) = &value.identity {
+                spellings
+                    .entry(identity.clone())
+                    .or_default()
+                    .push(value.value.clone());
+            }
+        }
+        let preferred = |identity: &str| {
+            spellings.get(identity).and_then(|words| {
+                words
+                    .iter()
+                    .min_by_key(|word| (word.contains(':'), word.contains('/'), word.len()))
+                    .cloned()
+            })
+        };
         for value in values {
+            let others = match &value.identity {
+                Some(identity) if preferred(identity).as_deref() != Some(value.value.as_str()) => {
+                    continue;
+                }
+                Some(identity) => spellings[identity]
+                    .iter()
+                    .filter(|word| **word != value.value)
+                    .cloned()
+                    .collect::<Vec<_>>(),
+                None => Vec::new(),
+            };
             let mut choice = Completion::new(value.value, value.description, start);
             let display = choice
                 .word
@@ -310,10 +345,14 @@ fn suggestions(
                         )
                 })
                 .map_or(choice.word.as_str(), |(_, native)| native);
-            choice.label = if display == choice.word {
+            choice.label = if display == choice.word && others.is_empty() {
                 format!("{display}  {}", choice.help)
             } else {
-                format!("{display}  {}  ({})", choice.help, choice.word)
+                let mut aliases = others;
+                if display != choice.word {
+                    aliases.insert(0, choice.word.clone());
+                }
+                format!("{display}  {}  ({})", choice.help, aliases.join(", "))
             };
             choice.argument = argument.clone();
             if let Some(flag) = equals_flag {
@@ -338,10 +377,16 @@ fn suggestions(
         for arg in command.get_arguments().filter(|arg| !arg.is_hide_set()) {
             let help = arg.get_help().map(ToString::to_string).unwrap_or_default();
             for word in arg
-                .get_long()
-                .map(|long| format!("--{long}"))
+                .get_long_and_visible_aliases()
                 .into_iter()
-                .chain(arg.get_short().map(|short| format!("-{short}")))
+                .flatten()
+                .map(|long| format!("--{long}"))
+                .chain(
+                    arg.get_short_and_visible_aliases()
+                        .into_iter()
+                        .flatten()
+                        .map(|short| format!("-{short}")),
+                )
             {
                 let mut choice = Completion::new(word, help.clone(), start);
                 if arg.is_require_equals_set()
@@ -615,6 +660,54 @@ fn plain_error(error: &str) -> String {
         .join(" ")
 }
 
+fn preview_reference(
+    cli: &crate::cli::Cli,
+    cwd: &std::path::Path,
+    reference: &str,
+) -> Result<String> {
+    use crate::cli::Command;
+    let root = crate::workspace::find_root(cwd).map_err(|error| error.to_string())?;
+    match &cli.command {
+        Some(Command::Status { .. }) if cli.problem.is_none() => {
+            // Status also accepts unqualified contest names and contest URLs.
+            crate::selection::select_many(&root, cwd, Some(reference), false, None)
+                .map_err(|error| plain_error(&error.to_string()))?;
+            if let Ok(problem) = crate::selection::lookup(&root, reference) {
+                return Ok(problem.identity.to_string());
+            }
+            return Ok(reference.into());
+        }
+        Some(Command::Tabs(_)) => {
+            let entry = crate::tabs::reference(&root, cwd, reference, false)
+                .map_err(|error| plain_error(&error.to_string()))?;
+            return Ok(match entry.kind {
+                crate::storage::tabs::Kind::Problem => entry.reference,
+                crate::storage::tabs::Kind::Contest => format!("contest:{}", entry.reference),
+            });
+        }
+        Some(Command::Tag(_) | Command::Untag(_) | Command::Archive(_)) => {
+            if let Some(contest) = reference
+                .strip_prefix("contest:")
+                .or_else(|| crate::selection::contest_url_key(reference).map(|_| reference))
+            {
+                crate::selection::lookup_contest(&root, contest)
+                    .map_err(|error| plain_error(&error.to_string()))?;
+                return Ok(reference.into());
+            }
+        }
+        _ => {}
+    }
+    crate::selection::resolve(&root, cwd, Some(reference))
+        .map(|problem| problem.identity.to_string())
+        .map_err(|error| {
+            if error.is_not_found() {
+                format!("Unknown problem: {reference}")
+            } else {
+                plain_error(&error.to_string())
+            }
+        })
+}
+
 /// Read-only validation: no reducer effects, subprocess, or storage admission.
 fn preview(state: &State) -> Result<String> {
     let input = state.palette.input.trim();
@@ -645,14 +738,9 @@ fn preview(state: &State) -> Result<String> {
     let remote = matches!(cli.command, Some(crate::cli::Command::Fetch(_)));
     if let Some(Some(reference)) = target(&prepared.argv)?
         && !remote
-        && !reference.starts_with("contest:")
     {
         let resolved = if let Some(cwd) = &state.palette.cwd {
-            let root = crate::workspace::find_root(cwd).map_err(|error| error.to_string())?;
-            crate::selection::resolve(&root, cwd, Some(&reference))
-                .map_err(|_| format!("Unknown problem: {reference}"))?
-                .identity
-                .to_string()
+            preview_reference(&cli, cwd, &reference)?
         } else {
             // Unit reducers have no filesystem. Use the same identity vocabulary
             // as their workspace document, when one has been loaded.
@@ -1433,8 +1521,20 @@ pub fn overlay(
         );
     } else {
         title = " Command palette | Tab insert | Enter run | Ctrl-F form | Esc close suggestions ";
+        // While an argument is still being typed and suggestions match it, an
+        // unresolved word is not an error yet.
+        let typing = !palette.suggestions_closed
+            && !palette.input.ends_with(char::is_whitespace)
+            && palette
+                .choices
+                .get(palette.selected)
+                .is_some_and(|choice| !choice.argument.is_empty());
         let preview = match preview(state) {
             Ok(preview) => Line::from(Span::styled(doc::clean(&preview), theme.dim())),
+            Err(_) if typing => Line::from(Span::styled(
+                "Keep typing, or press Tab to insert the highlighted suggestion",
+                theme.dim(),
+            )),
             Err(error) => Line::from(Span::styled(doc::clean(&error), theme.warning())),
         };
         lines.push(preview);
@@ -2180,10 +2280,18 @@ mod tests {
         assert!(choice.label.contains("Theatre Square") && choice.help.contains("solving"));
         assert!(!choice.indices.is_empty());
         assert_eq!(choice.argument, "<problem>");
+        // The full spelling is not a row of its own: it finds the problem's
+        // one row, where it is listed and highlighted in the label.
         let canonical = complete_at("switch codeforces:1-a", Some(&dir.0))
             .into_iter()
-            .find(|choice| choice.word == "codeforces:1-a")
+            .next()
             .unwrap();
+        assert!(canonical.word.ends_with("1-a"), "{}", canonical.word);
+        assert!(
+            canonical.label.contains("codeforces:1-a"),
+            "{}",
+            canonical.label
+        );
         let highlighted = canonical
             .label
             .chars()
@@ -2227,6 +2335,14 @@ mod tests {
                 .iter()
                 .any(|choice| choice.word == "--case")
         );
+        assert!(
+            complete("restore --as")
+                .iter()
+                .any(|choice| choice.word == "--as")
+        );
+        let tree = tree();
+        let restore = subcommand(&tree, "restore").unwrap();
+        assert_eq!(option(restore, "--as").unwrap().get_id(), "into");
         let ranked = rank(
             ["deep", "dp", "dynamic programming"]
                 .into_iter()
@@ -2332,6 +2448,12 @@ mod tests {
                 "--problem local:alpha test --case sample-1 --events",
             ),
             ("switch unknown", "Unknown problem: unknown"),
+            ("status round", "Runs: cpf status round"),
+            ("status contest:round", "Runs: cpf status contest:round"),
+            ("tag contest:round dp", "Runs: cpf tag contest:round dp"),
+            ("tag contest:absent dp", "no contest"),
+            ("tabs add round", "Runs: cpf tabs add contest:round"),
+            ("switch contest:round", "invalid problem reference"),
             ("nonesuch", "unrecognized subcommand"),
             ("mark", "required arguments"),
             ("switch 'alpha", "Unterminated quote"),
@@ -2342,6 +2464,28 @@ mod tests {
             assert!(state.palette.pending.is_none() && !state.palette.running && !state.busy);
         }
         assert!(!dir.path(".cpforge/lock").exists());
+    }
+
+    #[test]
+    fn preview_preserves_ambiguous_problem_diagnostics() {
+        let dir = completion_support::workspace();
+        for site in ["cses", "qoj"] {
+            completion_support::write(
+                &dir.0,
+                &format!("problems/{site}-1068/problem.toml"),
+                &format!("schema=1\n[problem]\nid='{site}:1068'\n"),
+            );
+        }
+        let mut state = State::new(true);
+        state.palette.cwd = Some(dir.0.clone());
+        open(&mut state);
+        state.palette.input = "switch 1068".into();
+        let error = preview(&state).unwrap_err();
+        assert!(
+            error.contains("cses:1068") && error.contains("qoj:1068"),
+            "{error}"
+        );
+        assert!(error.contains("use one of these identities"), "{error}");
     }
 
     #[test]
@@ -2415,6 +2559,28 @@ mod tests {
             .unwrap();
         assert!(press(&mut state, KeyCode::Tab).is_empty());
         assert!(state.palette.open);
+    }
+    #[test]
+    fn each_problem_is_offered_once_by_its_shortest_spelling() {
+        let dir = completion_support::workspace();
+        let choices = suggestions("switch ", Some(&dir.0), None);
+        let words: Vec<&str> = choices.iter().map(|choice| choice.word.as_str()).collect();
+        assert!(words.contains(&"alpha"), "{words:?}");
+        assert!(words.contains(&"atcoder-abc300_a"), "{words:?}");
+        for spelling in ["local:alpha", "atcoder:abc300_a", "round/A"] {
+            assert!(!words.contains(&spelling), "{spelling}: {words:?}");
+        }
+        // The other spellings stay in the label, so typing them still finds the row.
+        let row = choices
+            .iter()
+            .find(|choice| choice.word == "atcoder-abc300_a")
+            .unwrap();
+        assert!(row.label.contains("atcoder:abc300_a"), "{}", row.label);
+        assert!(row.label.contains("round/A"), "{}", row.label);
+        assert_eq!(
+            suggestions("switch round/A", Some(&dir.0), None)[0].word,
+            "atcoder-abc300_a"
+        );
     }
     #[test]
     fn values_follow_explicit_problem_and_workspace_selection() {

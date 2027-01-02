@@ -15,7 +15,12 @@ fn usage(message: impl Into<String>) -> Error {
     crate::cli::usage_error(clap::error::ErrorKind::InvalidValue, message).into()
 }
 
-fn reference(root: &Path, cwd: &Path, reference: &str, contest: bool) -> Result<Entry, Error> {
+pub(crate) fn reference(
+    root: &Path,
+    cwd: &Path,
+    reference: &str,
+    contest: bool,
+) -> Result<Entry, Error> {
     if reference == "." && !contest {
         let selected = selection::resolve(root, cwd, None)?;
         return Ok(Entry {
