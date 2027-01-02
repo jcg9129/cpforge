@@ -151,7 +151,10 @@ pub(crate) fn compare(
                 .iter()
                 .find(|m| m.kind == MetricKind::CpuTime && m.value.is_some());
             let measured = cpu.and_then(|m| m.value).unwrap_or(wall_us);
-            if measured > limit {
+            // A run stopped at the enforced judge time is already a time-limit
+            // verdict; a warning on top would repeat it.
+            let stopped = policy.enforced_deadline_ms == policy.time_ms && wall_us >= limit;
+            if measured > limit && !stopped {
                 over.push(OverJudge {
                     kind: "time".into(),
                     measured: measured.to_string(),
@@ -260,11 +263,11 @@ pub(crate) fn warning(id: &str, over: &OverJudge) -> String {
             crate::human::time_limit(Some(limit))
         )
     } else {
+        // The measuring method stays in the report; people need the numbers.
         format!(
-            "{id}: {}, over the judge's {} memory limit ({})",
+            "{id}: {}, over the judge's {} memory limit",
             crate::human::size(measured),
             crate::human::size(limit),
-            over.basis
         )
     }
 }
@@ -295,6 +298,25 @@ mod tests {
             reason: value.is_none().then(|| "unsupported_platform".into()),
             sampling: None,
         }
+    }
+    #[test]
+    fn a_run_stopped_at_the_enforced_judge_time_gets_no_time_warning() {
+        let mut policy = policy();
+        policy.time.mode = Mode::Enforce;
+        policy.enforced_deadline_ms = policy.time_ms;
+        let limit = policy.time_ms.unwrap() * 1000;
+        let cpu = [measurement(MetricKind::CpuTime, Some(limit + 5_000))];
+        assert!(
+            compare(&policy, limit + 8_000, &cpu)
+                .iter()
+                .all(|o| o.kind != "time")
+        );
+        policy.enforced_deadline_ms = None;
+        assert!(
+            compare(&policy, limit + 8_000, &cpu)
+                .iter()
+                .any(|o| o.kind == "time")
+        );
     }
     #[test]
     fn judge_limits_time_prefers_cpu_and_falls_back_to_labelled_wall() {
