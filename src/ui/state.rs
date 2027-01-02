@@ -426,6 +426,7 @@ pub enum Loaded {
         data: Box<super::transcript::Data>,
     },
     EditorPath(doc::Result<PathBuf>),
+    PreparedPath(doc::Result<PathBuf>),
     Detail {
         key: String,
         detail: Box<Detail>,
@@ -444,6 +445,7 @@ pub enum Msg {
     SwitchFinished(String),
     Watch(super::watch::Notice),
     Key(KeyEvent),
+    Paste(String),
     Mouse(MouseEvent),
     Resize(u16, u16),
     Tick,
@@ -471,6 +473,7 @@ pub enum Effect {
         session: Box<super::transcript::Session>,
     },
     LoadEditorPath(String),
+    LoadPreparedPath(PathBuf),
     Suspend(Foreground),
     Submit(String),
     LoadDetail {
@@ -535,9 +538,11 @@ fn update_inner(state: &mut State, msg: Msg) -> Vec<Effect> {
             super::stress::tick(state);
             state.dirty |= state.active;
             let context = binding_context(state);
+            let popup = state.bindings.popup_visible();
             let pending = state.bindings.hint().is_some();
             let targets = state.bindings.timeout(context, Instant::now());
-            state.dirty |= pending && state.bindings.hint().is_none();
+            state.dirty |= (pending && state.bindings.hint().is_none())
+                || popup != state.bindings.popup_visible();
             apply_targets(state, targets)
         }
         Msg::Resize(w, h) => {
@@ -545,6 +550,43 @@ fn update_inner(state: &mut State, msg: Msg) -> Vec<Effect> {
             state.size = (w, h);
             state.mouse.screen = None;
             state.mouse.dragging = None;
+            Vec::new()
+        }
+        Msg::Paste(text) => {
+            if !state.palette.open
+                && state.picker.is_none()
+                && state.screen == Screen::Guided
+                && let Some(form) = state.flows.task.as_mut()
+            {
+                form.paste(&text);
+                state.dirty = true;
+            } else if !super::confirmation::shown(state)
+                && (state.palette.open
+                    || state.filtering
+                    || (state.screen == Screen::Guided
+                        && state
+                            .flows
+                            .form
+                            .as_ref()
+                            .is_some_and(|form| !form.reviewing)))
+            {
+                // A paste is literal text, including newlines, never Enter or a shortcut.
+                for character in text.chars() {
+                    default_key_update(
+                        state,
+                        KeyEvent::new(KeyCode::Char(character), KeyModifiers::NONE),
+                    );
+                }
+            } else if let Some(picker) = state.picker.as_mut() {
+                picker.query.push_str(&text);
+                picker.selected = 0;
+                state.dirty = true;
+            } else if state.screen == Screen::Stress
+                && let Some(form) = state.stress.form.as_mut()
+            {
+                form.values[form.selected].extend(text.chars().take(128));
+                state.dirty = true;
+            }
             Vec::new()
         }
         Msg::Key(key) if key.kind != KeyEventKind::Release => key_update(state, key),
@@ -561,6 +603,13 @@ fn update_inner(state: &mut State, msg: Msg) -> Vec<Effect> {
                     state.timeline.accept(key, data);
                     Vec::new()
                 }
+                Loaded::PreparedPath(result) => match result {
+                    Ok(path) => vec![Effect::Suspend(Foreground::Editor(path))],
+                    Err(error) => {
+                        state.note = error;
+                        Vec::new()
+                    }
+                },
                 Loaded::EditorPath(result) => {
                     if !state.editor_pending || state.quit {
                         return Vec::new();
@@ -809,6 +858,9 @@ pub(super) fn binding_context(state: &State) -> Context {
     if super::flows::confirmation_shown(state) {
         return Context::FormReview;
     }
+    if state.screen == Screen::Guided && state.flows.task.is_some() {
+        return Context::Form;
+    }
     if state.screen == Screen::Guided
         && let Some(form) = &state.flows.form
     {
@@ -866,6 +918,12 @@ pub(super) fn key_update(state: &mut State, key: KeyEvent) -> Vec<Effect> {
         return super::confirmation::key(state, key);
     }
     state.bindings.screen = state.screen;
+    if state.bindings.popup_visible() {
+        let context = binding_context(state);
+        let targets = state.bindings.press(context, key.into(), Instant::now());
+        state.dirty = true;
+        return apply_targets(state, targets);
+    }
     if state.picker.is_some() {
         return super::picker::choices::key(state, key);
     }
@@ -1034,6 +1092,8 @@ pub(super) fn apply(state: &mut State, action: Action) -> Vec<Effect> {
             | Action::GoProblem
             | Action::FindTest
             | Action::FindFailure
+            | Action::AddTest
+            | Action::RunOptions
             | Action::ChooseTests
     ) {
         return super::menu::dispatch(state, action);
@@ -1153,7 +1213,7 @@ pub(super) fn apply(state: &mut State, action: Action) -> Vec<Effect> {
             return super::flows::inspect(state);
         }
         Action::StageSubmit if state.screen == Screen::Problem => {
-            return super::flows::submit(state);
+            return super::flows::open(state, "submit-prep");
         }
         Action::Stress if state.screen == Screen::Problem => return super::stress::open(state),
         Action::Timeline if state.screen == Screen::Problem => {

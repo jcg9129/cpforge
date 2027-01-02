@@ -355,7 +355,7 @@ class SubstitutionTests(unittest.TestCase):
 class DeterminismTests(unittest.TestCase):
     def test_two_generations_for_all_ids_then_committed_check(self):
         items = images.captures()
-        self.assertEqual(len(items), 63)
+        self.assertEqual(len(items), 64)
         with tempfile.TemporaryDirectory(dir=images.ROOT) as temp:
             committed = Path(temp)
             calls = []

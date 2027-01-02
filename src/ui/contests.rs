@@ -184,6 +184,7 @@ impl Picker {
         if let Some(menu) = &self.menu {
             super::menu::draw_menu(menu, &self.hits, frame, frame.area(), theme);
         }
+        super::bindings::draw_popup(&self.bindings, frame, frame.area(), theme, &self.hits);
         if let Some(state) = &self.confirmation {
             state.mouse.hits.clear();
             super::confirmation::view(state, frame, frame.area(), theme);
@@ -326,9 +327,11 @@ pub(crate) fn run(session: Session) -> Result<ExitCode, Error> {
             dirty = true;
         }
         let context = picker.context();
+        let popup = picker.bindings.popup_visible();
         let pending = picker.bindings.hint().is_some();
         let targets = picker.bindings.timeout(context, Instant::now());
-        dirty |= pending && picker.bindings.hint().is_none();
+        dirty |= (pending && picker.bindings.hint().is_none())
+            || popup != picker.bindings.popup_visible();
         let mut effect = if output.is_none() {
             picker.targets(targets)
         } else {

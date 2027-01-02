@@ -26,6 +26,7 @@ struct Pending {
     keys: Vec<Key>,
     context: Context,
     started: Instant,
+    shown: bool,
 }
 #[derive(Debug, Default)]
 pub struct Bindings {
@@ -117,6 +118,34 @@ impl Bindings {
             format!("{text} …")
         })
     }
+    pub fn popup_visible(&self) -> bool {
+        self.pending.as_ref().is_some_and(|p| p.shown)
+    }
+    pub fn continuations(&self) -> Vec<(String, String, Target)> {
+        let Some(pending) = self.pending.as_ref().filter(|p| p.shown) else {
+            return Vec::new();
+        };
+        self.effective(pending.context)
+            .into_iter()
+            .filter(|binding| {
+                binding.keys.len() > pending.keys.len() && binding.keys.starts_with(&pending.keys)
+            })
+            .map(|binding| {
+                let key = binding.keys[pending.keys.len()..]
+                    .iter()
+                    .map(|key| key.label())
+                    .collect::<Vec<_>>()
+                    .join(" ");
+                let label = match &binding.target {
+                    Target::Action(action) => action.description().to_owned(),
+                    Target::Command(name) => format!("Run {name}"),
+                    Target::Mode(name) => format!("Enter {name} mode"),
+                    Target::None => "Unbound".into(),
+                };
+                (key, label, binding.target)
+            })
+            .collect()
+    }
     pub fn timeout(&mut self, context: Context, now: Instant) -> Vec<Target> {
         let Some(pending) = &self.pending else {
             return Vec::new();
@@ -125,18 +154,24 @@ impl Bindings {
             self.pending = None;
             return Vec::new();
         }
-        if now.duration_since(pending.started) < Duration::from_secs(1) {
+        if pending.shown {
             return Vec::new();
         }
-        let first = pending.keys[0];
-        self.pending = None;
-        self.single(context, first).into_iter().collect()
+        if now.duration_since(pending.started) >= Duration::from_millis(300) {
+            self.pending.as_mut().expect("pending").shown = true;
+            return Vec::new();
+        }
+        Vec::new()
     }
     pub fn press(&mut self, context: Context, key: Key, now: Instant) -> Vec<Target> {
         let mut result = self.timeout(context, now);
-        if key.code == ratatui::crossterm::event::KeyCode::Esc && self.leave_mode() {
-            return result;
+        if key.code == ratatui::crossterm::event::KeyCode::Esc {
+            let pending = self.pending.take().is_some();
+            if self.leave_mode() || pending {
+                return result;
+            }
         }
+        let popup = self.popup_visible();
         let mut keys = self
             .pending
             .take()
@@ -151,9 +186,12 @@ impl Bindings {
                 keys,
                 context,
                 started: now,
+                shown: false,
             });
         } else if let Some(binding) = effective.iter().find(|binding| binding.keys == keys) {
             result.push(binding.target.clone());
+        } else if popup {
+            // A displayed continuation chooser consumes an unbound key.
         } else if keys.len() > 1 {
             if let Some(target) = self.single(context, keys[0]) {
                 result.push(target);
@@ -239,4 +277,51 @@ pub fn load_settings(
             super::theme::truecolor(std::env::var("COLORTERM").ok().as_deref()),
         ),
     })
+}
+
+pub fn draw_popup(
+    bindings: &Bindings,
+    frame: &mut ratatui::Frame<'_>,
+    area: ratatui::layout::Rect,
+    theme: super::theme::Theme,
+    hits: &super::mouse::Hits,
+) {
+    use ratatui::{
+        layout::Rect,
+        widgets::{Block, Borders, Clear, Paragraph},
+    };
+    let rows = bindings.continuations();
+    if rows.is_empty() {
+        return;
+    }
+    let width = area.width.saturating_sub(4).min(70);
+    let height = area.height.saturating_sub(4).min(rows.len() as u16 + 3);
+    let popup = Rect::new(
+        area.right().saturating_sub(width + 2),
+        area.bottom().saturating_sub(height + 2),
+        width,
+        height,
+    );
+    frame.render_widget(Clear, popup);
+    frame.render_widget(
+        Block::default()
+            .title(format!(
+                " {} · choose continuation · Esc cancel ",
+                bindings.hint().unwrap_or_default()
+            ))
+            .borders(Borders::ALL)
+            .style(theme.text()),
+        popup,
+    );
+    hits.add(area, super::mouse::Target::Sequence, None);
+    let inner = super::mouse::inner(popup);
+    for (i, (key, label, _)) in rows.into_iter().take(usize::from(inner.height)).enumerate() {
+        let rect = Rect::new(inner.x, inner.y + i as u16, inner.width, 1);
+        frame.render_widget(
+            Paragraph::new(format!("{}  {}", key, super::documents::clean(&label)))
+                .style(theme.accent()),
+            rect,
+        );
+        hits.add(rect, super::mouse::Target::Sequence, Some(i));
+    }
 }

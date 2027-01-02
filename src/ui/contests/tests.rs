@@ -501,7 +501,7 @@ fn delayed_menu_binding_uses_the_captured_contest_after_refresh() {
     use std::time::{Duration, Instant};
     let mut picker = picker(&[]);
     let (keys, diagnostics) =
-        crate::config::key_tests::configured("[ui.keys.global]\n'v v'='open'", Platform::Linux);
+        crate::config::key_tests::configured("[ui.keys.global]\n'v v'='open_url'", Platform::Linux);
     assert!(diagnostics.is_empty(), "{diagnostics:?}");
     picker.bindings = Bindings::new(keys);
     picker.open_menu(false);
@@ -518,7 +518,8 @@ fn delayed_menu_binding_uses_the_captured_contest_after_refresh() {
     let targets = picker
         .bindings
         .timeout(Context::Contests, Instant::now() + Duration::from_secs(2));
-    assert_eq!(picker.targets(targets), Effect::OpenUrl(url));
+    assert!(targets.is_empty() && picker.bindings.popup_visible());
+    assert_eq!(key(&mut picker, "v"), Effect::OpenUrl(url));
 }
 
 #[test]

@@ -312,7 +312,8 @@ fn fold_keys_and_header_click_do_not_open_or_switch_problems() {
 #[test]
 fn space_toggles_flags_and_inserts_text_in_forms_and_menu_is_clickable() {
     let mut state = fixture(Screen::Workspace);
-    super::flows::open(&mut state, "test");
+    state.palette.input = "test".into();
+    super::flows::from_palette(&mut state);
     let form = state.flows.form.as_mut().unwrap();
     form.selected = form
         .fields
@@ -519,9 +520,15 @@ fn delayed_menu_shortcuts_keep_the_captured_identity() {
     press(&mut state, "s");
     assert!(state.menu.is_some());
     state.problems.swap(0, 1);
-    std::thread::sleep(std::time::Duration::from_millis(1010));
-    assert!(matches!(state::update(&mut state, Msg::Tick).as_slice(),
-        [Effect::Switch(id)] if id == "local:a"));
+    state.bindings.timeout(
+        Context::Screen(Screen::Workspace),
+        std::time::Instant::now() + std::time::Duration::from_millis(300),
+    );
+    assert!(state.bindings.popup_visible());
+    assert!(state::update(&mut state, Msg::Tick).is_empty());
+    assert!(
+        matches!(press(&mut state, "s").as_slice(), [Effect::LoadEditorPath(id)] if id == "local:a")
+    );
 }
 
 #[test]
@@ -926,7 +933,8 @@ fn configured_command_footer_is_visible_and_clickable_for_the_viewed_target() {
 fn form_menus_can_quit_during_edit_and_review() {
     for reviewing in [false, true] {
         let mut state = fixture(Screen::Workspace);
-        super::flows::open(&mut state, "fetch");
+        state.palette.input = "fetch".into();
+        super::flows::from_palette(&mut state);
         state.flows.form.as_mut().unwrap().reviewing = reviewing;
         menu::open(&mut state, false);
         let quit = entry(&state, Action::Quit);

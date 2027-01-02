@@ -101,19 +101,10 @@ impl Model {
         matches!(self.kind, Kind::Tags | Kind::RunTests)
     }
     pub fn visible(&self) -> Vec<usize> {
-        let pattern = Pattern::new(&self.query);
-        let mut rows: Vec<_> = self
-            .rows
-            .iter()
-            .enumerate()
-            .filter_map(|(i, row)| {
-                pattern
-                    .score(&Candidate::new(&row.text()))
-                    .map(|score| (i, score))
-            })
-            .collect();
-        rows.sort_by_key(|(_, score)| std::cmp::Reverse(*score));
-        rows.into_iter().map(|(i, _)| i).collect()
+        matching(
+            self.rows.iter().enumerate().map(|(i, row)| (i, row.text())),
+            &self.query,
+        )
     }
     fn add_name(&self) -> Option<&str> {
         let name = self.query.trim();
@@ -695,6 +686,21 @@ fn highlighted(text: &str, pattern: &Pattern, theme: Theme) -> Line<'static> {
             .collect::<Vec<_>>(),
     )
 }
+/// Shared fuzzy ranking for task-form choices and the workspace pickers.
+pub fn matching(values: impl IntoIterator<Item = (usize, String)>, query: &str) -> Vec<usize> {
+    let pattern = Pattern::new(query);
+    let mut rows: Vec<_> = values
+        .into_iter()
+        .filter_map(|(i, value)| {
+            pattern
+                .score(&Candidate::new(&value))
+                .map(|score| (i, score))
+        })
+        .collect();
+    rows.sort_by_key(|(_, score)| std::cmp::Reverse(*score));
+    rows.into_iter().map(|(i, _)| i).collect()
+}
+
 /// Reused by the standalone switch picker and every workspace chooser.
 pub struct Rows<'a> {
     pub rows: &'a [Choice],

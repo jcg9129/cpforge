@@ -536,6 +536,13 @@ pub struct Registration {
     pub inferred_answer: Option<String>,
 }
 
+#[derive(Debug, Default)]
+pub(crate) struct AddOptions {
+    pub id: Option<String>,
+    pub replace: bool,
+    pub disabled: bool,
+}
+
 /// Warnings survive both successful publications and later failures.
 #[derive(Debug)]
 pub struct Mutation<T> {
@@ -891,7 +898,7 @@ impl TestStore {
         self.add_validated(guard, input, answer, origin, group, None, |_| Ok(()))
     }
 
-    #[allow(clippy::too_many_arguments)] // Optional provenance is committed with the catalog entry.
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn add_validated(
         &self,
         guard: &WorkspaceGuard<'_>,
@@ -902,9 +909,47 @@ impl TestStore {
         stress_failure: Option<&str>,
         validate: impl Fn(&TestEntry) -> Result<(), String>,
     ) -> Result<AddOutcome, StoreError> {
+        self.add_with_options(
+            guard,
+            input,
+            answer,
+            origin,
+            group,
+            stress_failure,
+            &AddOptions::default(),
+            validate,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)] // Optional provenance is committed with the catalog entry.
+    pub(crate) fn add_with_options(
+        &self,
+        guard: &WorkspaceGuard<'_>,
+        input: &CapturedFile,
+        answer: Option<&CapturedFile>,
+        origin: Origin,
+        group: Option<&str>,
+        stress_failure: Option<&str>,
+        options: &AddOptions,
+        validate: impl Fn(&TestEntry) -> Result<(), String>,
+    ) -> Result<AddOutcome, StoreError> {
         storage::crash::point("test_add.locked");
         let allocated = mutation(|_| {
             let catalog = self.mutable_catalog(guard)?;
+            if let Some(id) = &options.id {
+                Identifier::new(id).map_err(|e| e.to_string())?;
+                let collision = catalog
+                    .entries
+                    .iter()
+                    .find(|e| collision_key(e.id.as_str()) == collision_key(id));
+                if let Some(existing) = collision {
+                    if !options.replace || existing.id.as_str() != id {
+                        return Err(format!(
+                            "test id {id} already exists; choose another id or explicitly replace"
+                        ));
+                    }
+                }
+            }
             self.allocate(guard, &catalog, answer.is_some(), origin)
         })
         .map_err(|mut error| {
@@ -912,6 +957,10 @@ impl TestStore {
             error
         })?;
         let mut entry = allocated.value;
+        if let Some(id) = &options.id {
+            entry.id = Identifier::new(id).expect("validated id");
+        }
+        entry.enabled = !options.disabled;
         entry.group = group
             .map(|name| Identifier::new(name).map(|_| name.to_owned()))
             .transpose()
@@ -971,6 +1020,16 @@ impl TestStore {
                 |document| check_catalog(document, &path),
                 |document| {
                     validate(&entry)?;
+                    if options.replace {
+                        let tables = document
+                            .get_mut("test")
+                            .and_then(Item::as_array_of_tables_mut);
+                        if let Some(tables) = tables {
+                            tables.retain(|table| {
+                                table.get("id").and_then(Item::as_str) != Some(entry.id.as_str())
+                            });
+                        }
+                    }
                     insert_entry(document, &path, &entry)?;
                     if let Some(failure) = stress_failure {
                         let table = document["test"]
@@ -1011,8 +1070,30 @@ impl TestStore {
         let directory = guard
             .check_path(self.directory.join("tests"))
             .map_err(|error| error.to_string())?;
+        self.allocate_in(&directory, catalog, with_answer, origin)
+    }
+
+    /// Read-only suggestion using the same portable occupancy rules as Add.
+    #[cfg(feature = "ui")]
+    pub(crate) fn next_custom_id(&self) -> Result<String, String> {
+        self.allocate_in(
+            &self.directory.join("tests"),
+            &self.catalog()?,
+            true,
+            Origin::Custom,
+        )
+        .map(|entry| entry.id.to_string())
+    }
+
+    fn allocate_in(
+        &self,
+        directory: &Path,
+        catalog: &Catalog,
+        with_answer: bool,
+        origin: Origin,
+    ) -> Result<TestEntry, String> {
         let mut occupied = BTreeSet::new();
-        match fs::read_dir(&directory) {
+        match fs::read_dir(directory) {
             Ok(entries) => {
                 for entry in entries {
                     let entry = entry.map_err(|error| error.to_string())?;

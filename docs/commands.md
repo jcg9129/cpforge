@@ -163,7 +163,8 @@ There is no UI listener in this command.
 ```text
 cpf init [<path>]
 cpf layout [site|flat] [--apply]
-cpf add <name> [--contest <name>] [--label <label>] [--language <language>]
+cpf add <name> [--title <title>] [--contest <name>] [--label <label>] [--language <language>]
+    [--template <file> | --no-template]
 cpf current [--path]
 cpf switch [<reference>]
 cpf edit [<problem>] [--path]
@@ -502,7 +503,8 @@ platforms where cpf cannot supervise runs yet (Windows), the line reads
 ## Test catalog commands
 
 ```text
-cpf test add --input <file-or-> [--answer <file-or->] [--group <name>]
+cpf test add (--input <file-or-> | --input-text <text>)
+    [--answer <file-or-> | --answer-text <text>] [--id <id>] [--replace] [--disabled] [--group <name>]
 cpf test add --from-stress <failure-id> [--group <name>]
 cpf test register <input> [--answer <file> | --no-answer] [--id <id>]
 cpf test ls
@@ -546,6 +548,12 @@ destination. There is no fallback to paths relative to that problem:
 from the workspace root, for example, use
 `cpf --problem A test register problems/local/A/tests/example.in`. Files can be
 links to regular data; registration never copies or changes them.
+
+`--input-text` and `--answer-text` carry literal text as one argument each,
+including whitespace and trailing newlines. `--id` chooses a stable id;
+`--disabled` creates it disabled. A duplicate id refuses without `--replace`.
+Replacement publishes fresh files, then replaces the catalog entry; the
+previous data files stay in `tests/`. `--replace` requires `--id`.
 
 `cpf test add --input <file> [--answer <file>]` copies a new custom test and
 prints its id (`custom-1`, `custom-2`, ...). Omit `--answer` for no reference
@@ -1077,6 +1085,8 @@ the palette remains available for every command.
 <!-- ui-keys:start -->
 | Screen | Keys | Action |
 |---|---|---|
+| Problem | `a` | Add test… |
+| Problem | `` | Run tests with options… |
 | Workspace, Problem, Stress | `` | Run tests… |
 | All | `` | Go to problem… |
 | Problem | `` | Go to test… |
@@ -1094,6 +1104,7 @@ the palette remains available for every command.
 | Workspace | `s` | Switch workspace selection |
 | Problem | `s` | Switch workspace selection |
 | Guided form | `v` | Open page in browser |
+| Guided form | `e` | Open prepared file |
 | Workspace | `v` | Open page in browser |
 | Problem | `v` | Open page in browser |
 | Submission result | `v` | Open page in browser |
@@ -1139,7 +1150,7 @@ the palette remains available for every command.
 | Workspace | `r` | Refresh workspace |
 | Problem | `W` | Toggle watch for selected problem |
 | Problem | `A` | Watch: cancel running job on change |
-| Problem | `u` | Prepare and test stage submission |
+| Problem | `u` | Prepare submission |
 | Problem | `H` | Open job History |
 | Problem | `S` | Open stress failures |
 | Problem | `I` | Open retained transcript timeline |
@@ -1296,8 +1307,10 @@ global. `"none"` removes a binding from its own scope. Text fields receive
 printable characters, Backspace, Enter and Esc first. Esc always leaves a mode.
 Sequences contain up to four keys separated by spaces. `leader` expands to
 `ui.keys.leader`; help displays the expanded spelling, such as `ctrl-a f`.
-The footer shows the pending prefix. After one second without another key,
-the first key runs alone if bound; the rest of the prefix is discarded.
+The footer shows the pending prefix. After about 300 ms, a popup lists the
+effective continuation keys and their labels. Its timeout stays suspended
+while visible. Press a continuation or click a row to run it; Esc or an
+unbound key closes it without running anything.
 
 Action strings use the shorthand values below. Inline action tables require
 exactly the listed parameters; aliases accept no parameters. Boolean parameters
@@ -1312,6 +1325,8 @@ The table is checked against the Rust catalogue by unit tests and
 <!-- ui-actions:start -->
 | Action | Parameters | String shorthand | Description |
 |---|---|---|---|
+| `add_test` | — | `"add_test"` | Add test… |
+| `run_options` | — | `"run_options"` | Run tests with options… |
 | `choose_tests` | — | `"choose_tests"` | Run tests… |
 | `go_problem` | — | `"go_problem"` | Go to problem… |
 | `find_test` | — | `"find_test"` | Go to test… |
@@ -1360,7 +1375,7 @@ The table is checked against the Rust catalogue by unit tests and
 | `filter` | — | `"filter"` | Filter (query: words, tag:dp, -status:solved, OR) |
 | `edit` | — | `"edit"` | Edit solution |
 | `refresh` | — | `"refresh"` | Refresh workspace |
-| `stage_submit` | — | `"stage_submit"` | Prepare and test stage submission |
+| `stage_submit` | — | `"stage_submit"` | Prepare submission |
 | `stress` | — | `"stress"` | Open stress failures |
 | `timeline` | — | `"timeline"` | Open retained transcript timeline |
 | `run_selected_test` | — | `"run_selected_test"` | Run selected test |
@@ -1559,7 +1574,9 @@ runs it. PageUp/PageDown scroll the argv. Esc leaves review, then returns to
 the preceding screen. Job forms use plain `--events` on the live screen;
 other commands have captured output.
 
-On Problem, `u` runs `submit-prep --events` for that problem. The live screen
+On Problem, `u` opens the Prepare submission form for that problem. Choose a
+profile, testing and clipboard options, then activate Prepare. It runs
+`submit-prep --events` with those explicit options. The live screen
 shows stage executions and supports the usual cancellation keys. The final
 result shows the published version (if any), artifact test result, publication
 and clipboard outcome. The UI also reads the retained job report after exit;
@@ -1567,9 +1584,9 @@ missing reports and child refusals, including Windows exit 10, appear inline.
 Configuration must select stage mode; otherwise the child's refusal of
 `--events` is shown. `y` continues to request source copy explicitly.
 
-On Workspace, `F` opens the fetch form. Its reference accepts the command's
-site URL or existing problem/contest reference, with the documented selection
-options. Fetch uses `--json` and shows committed (created or updated), unchanged,
+On Workspace, `F` opens the task fetch form. Its URL accepts the command's
+site problem or contest URL. A saved HTML file may be selected with the file
+browser; empty fallback creation is an explicit checkbox. Fetch uses `--json` and shows committed (created or updated), unchanged,
 conflicting and failed problems, then refreshes Workspace. Fetch history has
 captured text output because it has no machine document.
 The fetch form has a `--create-on-failure` toggle. Without it, a failed
@@ -3484,10 +3501,14 @@ problem-kind checks.
 
 ```
 cpf [--problem <ref>] submit-prep --path
-cpf [--problem <ref>] submit-prep [--source-copy] [--no-test] [--profile <p>]
+cpf [--problem <ref>] submit-prep [--source-copy] [--test | --no-test] [--profile <p>]
                                   [--judge <name>] [--copy | --no-copy]
                                   [--cache] [--no-cache] [--json | --events]
 ```
+
+`--test` explicitly enables artifact testing in stage mode even when
+`submit.test` is false; `--no-test` skips it. These flags conflict. `--test`
+requires stage mode, and cannot be combined with `--source-copy`.
 
 `cpf submit-prep --path` prints the absolute current primary path, or the
 version's `files/` directory when it has no primary, on one line. It accepts

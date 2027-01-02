@@ -93,7 +93,7 @@ j = "filter"
     assert!(state.quit);
 }
 #[test]
-fn sequence_completion_leader_timeout_fallback_and_context_change() {
+fn sequence_completion_leader_popup_timeout_suspension_and_context_change() {
     let mut keys = bindings(
         r#"
 [ui.keys]
@@ -122,10 +122,12 @@ leader = "ctrl-a"
         keys.timeout(context, now + Duration::from_millis(999))
             .is_empty()
     );
-    assert_eq!(
-        keys.timeout(context, now + Duration::from_secs(1)),
-        [Target::Action(Action::RunTests { failed: false })]
+    assert!(keys.popup_visible());
+    assert!(
+        keys.timeout(context, now + Duration::from_secs(30))
+            .is_empty()
     );
+    keys.clear_pending();
     keys.press(context, "t".parse().unwrap(), now);
     assert_eq!(
         keys.press(context, "t".parse().unwrap(), now),
@@ -136,6 +138,7 @@ leader = "ctrl-a"
         keys.timeout(context, now + Duration::from_secs(1))
             .is_empty()
     );
+    keys.clear_pending();
     for key in ["a", "b", "c"] {
         assert!(keys.press(context, key.parse().unwrap(), now).is_empty());
     }
@@ -180,7 +183,8 @@ esc = "quit"
                 "filter" => state.filtering = true,
                 "palette" => super::palette::open(&mut state),
                 "form" => {
-                    super::flows::open(&mut state, "fetch");
+                    state.palette.input = "fetch".into();
+                    super::flows::from_palette(&mut state);
                 }
                 "stress" => {
                     state.screen = Screen::Stress;
@@ -308,15 +312,15 @@ fn configured_key_grammar_matches_terminal_parser() {
 }
 
 #[test]
-fn tick_executes_timeout_and_text_focus_clears_a_pending_prefix() {
+fn tick_shows_popup_and_text_focus_clears_a_pending_prefix() {
     let mut state = State::new(true);
     state.bindings = bindings("[ui.keys.workspace]\n'q q'='filter'\n'ctrl-a f'='quit'");
     let context = Context::Screen(Screen::Workspace);
     let before = Instant::now() - Duration::from_secs(2);
     state.bindings.press(context, "q".parse().unwrap(), before);
     state::update(&mut state, Msg::Tick);
-    assert!(state.quit);
-    state.quit = false;
+    assert!(!state.quit && state.bindings.popup_visible());
+    press(&mut state, "esc");
     press(&mut state, "ctrl-a");
     state.filtering = true;
     press(&mut state, "f");
@@ -379,4 +383,101 @@ fn switch_is_rebindable_and_copy_y_does_not_overlap() {
     assert!(
         matches!(press(&mut state, "y").as_slice(), [Effect::Submit(id)] if id == "local:viewed")
     );
+}
+
+#[test]
+fn sequence_popup_appears_at_300ms_suspends_timeout_consumes_escape_and_unbound_keys() {
+    let context = Context::Screen(Screen::Workspace);
+    let now = Instant::now();
+    for cancel in ["esc", "x"] {
+        let mut keys = bindings("[ui.keys.workspace]\n'g r'='refresh'\n'g q'='quit'\nx='quit'");
+        keys.press(context, "g".parse().unwrap(), now);
+        assert!(
+            keys.timeout(context, now + Duration::from_millis(299))
+                .is_empty()
+        );
+        assert!(!keys.popup_visible());
+        assert!(
+            keys.timeout(context, now + Duration::from_millis(300))
+                .is_empty()
+        );
+        assert!(keys.popup_visible());
+        let rows = keys.continuations();
+        assert_eq!(rows.len(), 2);
+        assert!(
+            rows.iter()
+                .any(|(key, label, _)| key == "r" && label.contains("Refresh"))
+        );
+        assert!(
+            keys.timeout(context, now + Duration::from_secs(60))
+                .is_empty()
+        );
+        assert!(
+            keys.press(
+                context,
+                cancel.parse().unwrap(),
+                now + Duration::from_secs(61)
+            )
+            .is_empty()
+        );
+        assert!(!keys.popup_visible() && keys.hint().is_none());
+    }
+    let mut defaults = Bindings::default();
+    defaults.press(context, "z".parse().unwrap(), now);
+    defaults.timeout(context, now + Duration::from_millis(300));
+    assert!(
+        defaults
+            .continuations()
+            .iter()
+            .any(|(key, _, _)| key == "t")
+    );
+    assert!(
+        defaults
+            .continuations()
+            .iter()
+            .any(|(key, _, _)| key == "T")
+    );
+}
+
+#[test]
+fn sequence_popup_click_uses_effective_binding_and_closes_without_prefix_fallback() {
+    use ratatui::crossterm::event::{MouseButton, MouseEvent, MouseEventKind};
+    let mut state = State::new(true);
+    state.bindings = bindings("[ui.keys.workspace]\n'g x'='filter'\n'g q'='quit'");
+    let context = Context::Screen(Screen::Workspace);
+    let now = Instant::now();
+    state.bindings.press(context, "g".parse().unwrap(), now);
+    state
+        .bindings
+        .timeout(context, now + Duration::from_millis(300));
+    let index = state
+        .bindings
+        .continuations()
+        .iter()
+        .position(|(key, _, _)| key == "x")
+        .unwrap();
+    let mut terminal = Terminal::new(TestBackend::new(100, 30)).unwrap();
+    terminal.draw(|f| super::view::view(&mut state, f)).unwrap();
+    let text = super::test_support::buffer_text(terminal.backend().buffer());
+    assert!(text.contains("choose continuation"));
+    let hit = state
+        .mouse
+        .hits
+        .snapshot()
+        .into_iter()
+        .find(|h| h.target == super::mouse::Target::Sequence && h.index == Some(index))
+        .unwrap();
+    assert!(
+        state::update(
+            &mut state,
+            Msg::Mouse(MouseEvent {
+                kind: MouseEventKind::Down(MouseButton::Left),
+                column: hit.area.x,
+                row: hit.area.y,
+                modifiers: KeyModifiers::NONE
+            })
+        )
+        .is_empty()
+    );
+    assert!(state.filtering && !state.quit && !state.bindings.popup_visible());
 }

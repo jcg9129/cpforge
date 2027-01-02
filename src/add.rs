@@ -16,11 +16,20 @@ use crate::storage::{
 };
 use crate::workspace::{Report, cleanup_warning, find_root, publication_warnings};
 
+#[derive(Debug, Default)]
+pub(crate) struct Options {
+    pub title: Option<String>,
+    pub template: Option<PathBuf>,
+    pub no_template: bool,
+    pub config_path: Option<PathBuf>,
+}
+
 pub(crate) fn add(
     name: &str,
     contest: Option<&str>,
     label: Option<&str>,
     language: Option<&str>,
+    options: &Options,
 ) -> Result<(), Error> {
     let name = Identifier::new(name)
         .map_err(|error| Error::Workspace(format!("invalid problem name: {error}; use ASCII letters, digits, hyphens, underscores or dots (start with a letter or digit)")))?;
@@ -52,6 +61,7 @@ pub(crate) fn add(
         contest.as_ref(),
         label,
         language,
+        options,
         &now,
         &mut report,
     );
@@ -64,12 +74,14 @@ pub(crate) fn add(
     result
 }
 
+#[allow(clippy::too_many_arguments)]
 fn add_locked(
     guard: &WorkspaceGuard<'_>,
     name: &Identifier,
     contest: Option<&Identifier>,
     label: Option<&str>,
     language: Option<&str>,
+    options: &Options,
     now: &str,
     report: &mut Report,
 ) -> Result<(), Error> {
@@ -90,7 +102,7 @@ fn add_locked(
     let created = if problem_exists(guard, name)? {
         false
     } else {
-        create_problem(guard, name, language, now, report)?
+        create_problem(guard, name, language, options, now, report)?
     };
     let directory =
         crate::workspace::layout::problem(guard.root(), &ProblemIdentity::local(name.clone()))?;
@@ -162,6 +174,7 @@ fn create_problem(
     guard: &WorkspaceGuard<'_>,
     name: &Identifier,
     language: Option<&str>,
+    options: &Options,
     now: &str,
     report: &mut Report,
 ) -> Result<bool, Error> {
@@ -173,6 +186,7 @@ fn create_problem(
             appdata: std::env::var_os("APPDATA"),
         },
         current_dir: guard.root().to_path_buf(),
+        config_path: options.config_path.clone(),
         workspace_root: Some(guard.root().to_path_buf()),
         problem_file: Some(
             crate::workspace::layout::problem(guard.root(), &ProblemIdentity::local(name.clone()))?
@@ -182,7 +196,7 @@ fn create_problem(
         operation: Operation::Other,
         ..ConfigRequest::default()
     });
-    materialize_problem(guard, name, language, &loaded, now, report)
+    materialize_problem(guard, name, language, &loaded, options, now, report)
 }
 
 type ProblemMaterial = (DocumentMut, Option<(String, Vec<u8>)>);
@@ -261,11 +275,13 @@ pub(crate) fn fetch_material(
 }
 
 /// Resolve the prospective record before staging or publishing any files.
+#[allow(clippy::too_many_arguments)]
 fn materialize_problem(
     guard: &WorkspaceGuard<'_>,
     name: &Identifier,
     language: Option<&str>,
     loaded: &crate::config::LoadedConfig,
+    options: &Options,
     now: &str,
     report: &mut Report,
 ) -> Result<bool, Error> {
@@ -289,7 +305,22 @@ fn materialize_problem(
     {
         report.warnings.push(diagnostic.to_string());
     }
-    let template = if let Some(target) = target {
+    let template = if options.no_template {
+        None
+    } else if let Some(path) = &options.template {
+        let target = target.ok_or_else(|| {
+            Error::Config("a template override requires a resolved language".into())
+        })?;
+        let [destination] = target.solution_files.as_slice() else {
+            return Err(Error::Config(
+                "a template requires exactly one solution file".into(),
+            ));
+        };
+        Some((
+            solution_destination(destination.value.components())?,
+            read_template(path)?,
+        ))
+    } else if let Some(target) = target {
         target
             .template_destination()
             .map_err(|error| Error::Config(error.to_string()))?
@@ -310,6 +341,9 @@ fn materialize_problem(
     .parse::<DocumentMut>()
     .expect("generated problem");
     document["problem"]["created_at"] = value(now);
+    if let Some(title) = &options.title {
+        document["problem"]["title"] = value(title);
+    }
     let created = publish_problem(
         guard,
         name,
@@ -800,6 +834,7 @@ mod tests {
                 &name,
                 Some("cpp"),
                 &loaded,
+                &Options::default(),
                 "2026-11-24T10:00:00.000Z",
                 &mut report,
             );

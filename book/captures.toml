@@ -297,7 +297,11 @@ wait = "Problems"
 absent = ["Loading"]
 [[capture.steps]]
 keys = "F"
-wait = "Guided form"
+wait = "Problem or contest URL"
+
+[[capture.steps]]
+keys = "https://cses.fi/problemset/task/1068"
+wait = "Detected problem"
 
 [[capture]]
 id = "ui-archive"
@@ -737,3 +741,23 @@ wait = "Edit tags of sum"
 keys = " \u001b[B "
 wait = "Changes: +dp -greedy"
 contains = ["[x]", "[ ]"]
+
+[[capture]]
+id = "ui-add-test"
+columns = 100
+lines = 32
+setup = "ui"
+cwd = "."
+command = "cpf ui"
+[[capture.steps]]
+wait = "Problems"
+absent = ["Loading"]
+[[capture.steps]]
+keys = "\r"
+wait = "Tests"
+[[capture.steps]]
+keys = "a"
+wait = "Add test"
+[[capture.steps]]
+keys = "\t1 2\r\t\t3\r"
+wait = "Expected output"

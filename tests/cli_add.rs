@@ -1352,3 +1352,40 @@ fn linked_site_group_is_a_finding_for_every_scan() {
             .is_symlink()
     );
 }
+
+#[test]
+fn title_template_override_and_no_template_are_applied_before_publication() {
+    let workspace = Workspace::new();
+    let source = workspace.path("custom template.py");
+    fs::write(&source, b"# exact custom template\r\n\n").unwrap();
+    success(&workspace.add(&[
+        "named",
+        "--title",
+        "A human title",
+        "--language",
+        "python",
+        "--template",
+        source.to_str().unwrap(),
+    ]));
+    let record: toml_edit::DocumentMut =
+        fs::read_to_string(workspace.path("problems/named/problem.toml"))
+            .unwrap()
+            .parse()
+            .unwrap();
+    assert_eq!(record["problem"]["title"].as_str(), Some("A human title"));
+    assert_eq!(
+        fs::read(workspace.path("problems/named/main.py")).unwrap(),
+        b"# exact custom template\r\n\n"
+    );
+    success(&workspace.add(&["empty", "--language", "python", "--no-template"]));
+    assert!(!workspace.path("problems/empty/main.py").exists());
+    let failure = workspace.add(&[
+        "missing",
+        "--language",
+        "python",
+        "--template",
+        "missing.py",
+    ]);
+    assert!(!failure.status.success());
+    assert!(!workspace.path("problems/missing").exists());
+}

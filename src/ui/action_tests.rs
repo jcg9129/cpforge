@@ -335,6 +335,7 @@ fn every_action_and_parameter_is_reachable_in_its_original_contexts() {
                 StressControl,
             ],
         ),
+        (AddTest, &[On(Screen::Problem)]),
         (StageSubmit, &[On(Screen::Problem)]),
         (Stress, &[On(Screen::Problem)]),
         (Timeline, &[On(Screen::Problem)]),
@@ -632,7 +633,8 @@ fn filter_palette_and_guided_fields_receive_q_j_slash_as_text() {
     assert!(palette.palette.open && !palette.quit);
 
     let mut guided = State::new(true);
-    super::flows::open(&mut guided, "test");
+    guided.palette.input = "test".into();
+    super::flows::from_palette(&mut guided);
     let form = guided.flows.form.as_mut().unwrap();
     form.selected = form
         .fields

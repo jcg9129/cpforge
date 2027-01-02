@@ -25,6 +25,7 @@ use super::{
 #[derive(Debug, Default)]
 pub struct Model {
     pub form: Option<Box<Form>>,
+    pub task: Option<Box<super::task_forms::Form>>,
     pub previous: Screen,
     pub title: String,
     pub lines: Vec<String>,
@@ -34,6 +35,7 @@ pub struct Model {
     pub stage: bool,
     pub stage_summary: bool,
     pub submit_url: Option<String>,
+    pub artifact: Option<std::path::PathBuf>,
     pub terminal: Vec<String>,
     pub archive: Option<Confirmation>,
 }
@@ -66,6 +68,7 @@ pub struct Output {
     pub lines: Vec<String>,
     pub hash: Option<String>,
     pub submit_url: Option<String>,
+    pub artifact: Option<std::path::PathBuf>,
 }
 
 fn request(argv: &[String]) -> Request {
@@ -81,8 +84,10 @@ fn begin(state: &mut State, title: &str) {
     }
     model.title = title.into();
     model.form = None;
+    model.task = None;
     model.stage_summary = false;
     model.submit_url = None;
+    model.artifact = None;
     model.lines.clear();
     model.archive = None;
     model.scroll = 0;
@@ -101,6 +106,12 @@ fn available(state: &mut State) -> bool {
 }
 pub fn open(state: &mut State, name: &str) -> Vec<Effect> {
     if !available(state) {
+        return Vec::new();
+    }
+    if let Some(task) = super::task_forms::open_kind(name) {
+        let form = super::task_forms::Form::new(state, task);
+        begin(state, form.title());
+        state.flows.task = Some(Box::new(form));
         return Vec::new();
     }
     match Form::new(name) {
@@ -171,6 +182,7 @@ pub(super) fn capture(state: &mut State, argv: Vec<String>, plan: bool) -> Vec<E
     state.flows.running = true;
     state.busy = true;
     state.flows.form = None;
+    state.flows.task = None;
     state.flows.scroll = 0;
     state.flows.lines = vec![format!(
         "Running: {}",
@@ -196,10 +208,12 @@ pub fn start_stage(state: &mut State, argv: Vec<String>) -> Vec<Effect> {
     state.flows.previous = previous;
     state.flows.stage = true;
     state.flows.stage_summary = false;
-    state.flows.title = "Stage submission".into();
+    state.flows.title = "Prepare submission result".into();
+    state.flows.artifact = None;
     state.flows.lines.clear();
     state.flows.terminal.clear();
     state.flows.form = None;
+    state.flows.task = None;
     state.flows.archive = None;
     // Keep the request's global problem selector in argv. JobStarted and the
     // final report supply the admitted identity; do not infer another target.
@@ -217,6 +231,7 @@ pub fn is_stage(argv: &[String]) -> bool {
     crate::cli::Cli::try_parse_from(std::iter::once("cpf").chain(argv.iter().map(String::as_str)))
         .ok().is_some_and(|cli| matches!(cli.command, Some(crate::cli::Command::SubmitPrep(args)) if !args.source_copy))
 }
+#[cfg(test)]
 pub fn submit(state: &mut State) -> Vec<Effect> {
     if !available(state) {
         return Vec::new();
@@ -245,6 +260,7 @@ pub fn text_focused(state: &State) -> bool {
             .form
             .as_ref()
             .is_some_and(|form| !form.reviewing)
+            || state.flows.task.is_some()
             || confirmation_shown(state))
 }
 /// Preserve text-editor precedence, including confirmation phrases.
@@ -254,6 +270,9 @@ pub fn key(state: &mut State, key: KeyEvent) -> Option<Vec<Effect>> {
     }
     if KeyMap::defaults().resolve(state.screen, key.into()) == Some(Action::Interrupt) {
         return None;
+    }
+    if state.flows.task.is_some() {
+        return Some(super::task_forms::key(state, key));
     }
     if text_focused(state) {
         if key.code == KeyCode::Esc {
@@ -301,6 +320,39 @@ pub fn apply(state: &mut State, action: Action) -> Option<Vec<Effect>> {
         return None;
     }
     state.dirty = true;
+    if action == Action::Edit && state.flows.stage_summary {
+        return Some(
+            state
+                .flows
+                .artifact
+                .clone()
+                .map_or_else(Vec::new, |path| vec![Effect::LoadPreparedPath(path)]),
+        );
+    }
+    if state.flows.task.is_some() {
+        return Some(match action {
+            Action::Back => super::task_forms::activate(state, super::task_forms::Control::Cancel),
+            Action::Accept => super::task_forms::key(
+                state,
+                KeyEvent::new(
+                    KeyCode::Enter,
+                    ratatui::crossterm::event::KeyModifiers::NONE,
+                ),
+            ),
+            Action::Field { previous } => super::task_forms::key(
+                state,
+                KeyEvent::new(
+                    if previous {
+                        KeyCode::BackTab
+                    } else {
+                        KeyCode::Tab
+                    },
+                    ratatui::crossterm::event::KeyModifiers::NONE,
+                ),
+            ),
+            _ => Vec::new(),
+        });
+    }
     if action == Action::Back {
         if let Some(form) = state.flows.form.as_mut().filter(|f| f.reviewing) {
             form.reviewing = false;
@@ -338,7 +390,7 @@ pub fn apply(state: &mut State, action: Action) -> Option<Vec<Effect>> {
                     if form.command == "archive" {
                         return Some(capture(state, argv, true));
                     }
-                    let prepared = match palette::prepare(&forms::command_line(&argv)) {
+                    let prepared = match palette::prepare_argv(argv) {
                         Ok(prepared) => prepared,
                         Err(error) => {
                             form.error = error;
@@ -349,6 +401,7 @@ pub fn apply(state: &mut State, action: Action) -> Option<Vec<Effect>> {
                     // all other commands use precisely the palette execution path.
                     let previous = state.flows.previous;
                     state.flows.form = None;
+                    state.flows.task = None;
                     state.screen = previous;
                     return Some(palette::execute(state, prepared));
                 }
@@ -534,6 +587,7 @@ pub fn plan(bytes: &[u8]) -> doc::Result<Output> {
         lines,
         hash: Some(hash),
         submit_url: None,
+        artifact: None,
     })
 }
 pub fn fetch(bytes: &[u8]) -> doc::Result<Output> {
@@ -563,6 +617,17 @@ pub fn fetch(bytes: &[u8]) -> doc::Result<Output> {
                 _ => string(problem, "outcome")?,
             }
         ));
+        if matches!(
+            problem["placeholder"].as_str(),
+            Some("created" | "existing")
+        ) {
+            lines.push("  Empty problem: no samples fetched; fetching did not succeed".into());
+        } else if matches!(
+            problem["outcome"].as_str(),
+            Some("created" | "updated" | "unchanged")
+        ) {
+            lines.push("  Fetched problem: statement and sample results above".into());
+        }
         for key in ["failure", "warnings", "findings"] {
             if let Some(entry) = problem.get(key).filter(|v| !v.is_null()) {
                 lines.push(format!("  {key}: {}", doc::clean(&entry.to_string())));
@@ -583,6 +648,7 @@ pub fn fetch(bytes: &[u8]) -> doc::Result<Output> {
         lines,
         hash: None,
         submit_url: None,
+        artifact: None,
     })
 }
 pub fn archive(bytes: &[u8]) -> doc::Result<Output> {
@@ -631,6 +697,7 @@ pub fn archive(bytes: &[u8]) -> doc::Result<Output> {
         lines,
         hash: None,
         submit_url: None,
+        artifact: None,
     })
 }
 pub fn stage(value: &Value) -> doc::Result<Output> {
@@ -640,6 +707,7 @@ pub fn stage(value: &Value) -> doc::Result<Output> {
             lines: vec![message],
             hash: None,
             submit_url: None,
+            artifact: None,
         });
     }
     let report = doc::Report::parse(value)?;
@@ -692,6 +760,8 @@ pub fn stage(value: &Value) -> doc::Result<Output> {
         clipboard["message"].as_str(),
     ) {
         lines.push(line);
+    } else {
+        lines.push("Copying: not requested (file only)".into());
     }
     for test in report.tests {
         lines.push(format!(
@@ -716,6 +786,14 @@ pub fn stage(value: &Value) -> doc::Result<Output> {
         lines: lines.into_iter().map(|s| doc::clean(&s)).collect(),
         hash: None,
         submit_url,
+        artifact: if submission["path"]["truncated"] == false {
+            serde_json::to_vec(&submission["path"]["head"])
+                .ok()
+                .and_then(|bytes| crate::report::wire::decode_native(&bytes).ok())
+                .map(std::path::PathBuf::from)
+        } else {
+            None
+        },
     })
 }
 pub fn diagnostics(output: &Captured) -> Vec<String> {
@@ -766,6 +844,7 @@ fn capture_output(output: &Captured, argv: &[String], is_plan: bool) -> Output {
             lines: captured_lines(output),
             hash: None,
             submit_url: None,
+            artifact: None,
         };
     };
     match parsed {
@@ -787,6 +866,7 @@ fn capture_output(output: &Captured, argv: &[String], is_plan: bool) -> Output {
                 lines,
                 hash: None,
                 submit_url: None,
+                artifact: None,
             }
         }
     }
@@ -828,6 +908,7 @@ pub fn work(runner: &ProcessRunner, work: Work, stop: &AtomicBool) -> Loaded {
                 lines: doctor::load(runner, stop),
                 hash: None,
                 submit_url: None,
+                artifact: None,
             }),
         },
         Work::StageReport { epoch, job } => Loaded {
@@ -863,6 +944,7 @@ pub fn loaded(state: &mut State, loaded: Loaded) -> Vec<Effect> {
         Ok(output) => {
             if loaded.stage {
                 state.flows.submit_url = output.submit_url;
+                state.flows.artifact = output.artifact;
                 state.flows.stage_summary = true;
             }
             if let Some(mut argv) = loaded.plan {
@@ -963,6 +1045,7 @@ pub fn runner(state: &mut State, event: RunnerEvent) -> Vec<Effect> {
                     state.flows.lines = result
                         .map(|r| {
                             state.flows.submit_url = r.submit_url;
+                            state.flows.artifact = r.artifact;
                             r.lines
                         })
                         .unwrap_or_else(|e| vec![doc::clean(&e)]);
@@ -1015,6 +1098,17 @@ pub fn view(state: &State, frame: &mut Frame<'_>, area: Rect, theme: Theme) {
         .mouse
         .hits
         .add(area, super::mouse::Target::Guided, None);
+    if let Some(form) = &state.flows.task {
+        super::task_forms::draw(
+            form,
+            frame,
+            area,
+            theme,
+            state.palette.config.as_deref(),
+            &state.mouse.hits,
+        );
+        return;
+    }
     if let Some(form) = &state.flows.form {
         forms::view(
             form,
@@ -1077,6 +1171,23 @@ pub fn view(state: &State, frame: &mut Frame<'_>, area: Rect, theme: Theme) {
         .style(theme.text()),
         area,
     );
+    if state.flows.stage_summary && state.flows.artifact.is_some() && area.height > 2 {
+        let rect = Rect::new(
+            area.x + 1,
+            area.bottom() - 2,
+            area.width.saturating_sub(2),
+            1,
+        );
+        frame.render_widget(
+            Paragraph::new("[ e Open prepared file ] · Copy manually if clipboard copying failed")
+                .style(theme.accent()),
+            rect,
+        );
+        state
+            .mouse
+            .hits
+            .add(rect, super::mouse::Target::Footer(Action::Edit), None);
+    }
 }
 
 #[cfg(test)]
@@ -1099,6 +1210,7 @@ mod tests {
     fn planned(state: &mut State) {
         open(state, "archive");
         state.flows.form = None;
+        state.flows.task = None;
         let epoch = state.flows.epoch;
         loaded(
             state,
@@ -1147,6 +1259,7 @@ mod tests {
         let mut state = State::new(true);
         open(&mut state, "archive");
         state.flows.form = None;
+        state.flows.task = None;
         assert!(
             !plan(&serde_json::to_vec(&fixtures[1]).unwrap())
                 .unwrap()
@@ -1253,6 +1366,7 @@ mod tests {
                     lines: vec!["Refused: busy".into()],
                     hash: None,
                     submit_url: None,
+                    artifact: None,
                 }),
             },
         );
@@ -1424,6 +1538,7 @@ mod tests {
         assert!(result.contains("v-20261124T153012345Z-1a2b3c4d"));
         assert!(result.contains("Artifact test: tested | result passed | 1 tests"));
         assert!(!result.contains("Clipboard:"));
+        assert!(result.contains("Copying: not requested (file only)"));
         assert!(result.contains("Preparation: selected"));
         assert!(result.contains("Publication: published"));
         assert!(result.contains("Publication:"));
@@ -1472,6 +1587,57 @@ mod tests {
         );
     }
     #[test]
+    fn clipboard_failure_retains_the_prepared_file_and_its_open_button() {
+        use ratatui::crossterm::event::{MouseButton, MouseEvent, MouseEventKind};
+        let mut report = crate::report::wire::read::read_json(STAGE).unwrap();
+        report["submission"]["clipboard"] =
+            serde_json::json!({"kind":"failed","reason":"io","message":"clipboard unavailable"});
+        let output = stage(&report).unwrap();
+        let artifact = output.artifact.clone().expect("published artifact");
+        assert!(output.lines.iter().any(|line| line.contains("copy failed")));
+        let mut state = State::new(true);
+        state.screen = Screen::Guided;
+        state.problem = Some("local:a".into());
+        state.problems.push(doc::Problem {
+            id: "local:a".into(),
+            name: "a".into(),
+            ..Default::default()
+        });
+        state.live.problem = "local:a".into();
+        state.flows.title = "Prepare submission result".into();
+        state.flows.stage_summary = true;
+        state.flows.artifact = Some(artifact.clone());
+        state.flows.lines = output.lines;
+        let mut terminal =
+            ratatui::Terminal::new(ratatui::backend::TestBackend::new(100, 30)).unwrap();
+        terminal
+            .draw(|frame| super::super::view::view(&mut state, frame))
+            .unwrap();
+        let text = super::super::test_support::buffer_text(terminal.backend().buffer());
+        assert!(text.contains("Open prepared file"));
+        let hit = state
+            .mouse
+            .hits
+            .snapshot()
+            .into_iter()
+            .find(|hit| hit.target == super::super::mouse::Target::Footer(Action::Edit))
+            .unwrap();
+        let effects = state::update(
+            &mut state,
+            Msg::Mouse(MouseEvent {
+                kind: MouseEventKind::Down(MouseButton::Left),
+                column: hit.area.x,
+                row: hit.area.y,
+                modifiers: KeyModifiers::NONE,
+            }),
+        );
+        assert!(
+            matches!(effects.as_slice(), [Effect::LoadPreparedPath(path)] if path == &artifact),
+            "effects={effects:?}; note={}",
+            state.note
+        );
+    }
+    #[test]
     fn palette_and_form_stage_commands_share_job_admission() {
         let prepared = palette::prepare("submit --no-copy").unwrap();
         assert!(prepared.job && is_stage(&prepared.argv));
@@ -1498,13 +1664,26 @@ mod tests {
         press(&mut state, KeyCode::Esc);
         assert_eq!(state.screen, Screen::Problem);
         assert!(state.flows.archive.is_none());
-        let effects = press(&mut state, KeyCode::Char('u'));
+        assert!(press(&mut state, KeyCode::Char('u')).is_empty());
+        assert!(state.flows.task.is_some());
+        let effects = super::super::task_forms::activate(
+            &mut state,
+            super::super::task_forms::Control::Submit,
+        );
         let [Effect::Start(request)] = effects.as_slice() else {
             panic!("expected stage job")
         };
         assert_eq!(
             request.args,
-            ["--problem", "local:a", "submit-prep", "--events"].map(std::ffi::OsString::from)
+            [
+                "--problem",
+                "local:a",
+                "submit-prep",
+                "--test",
+                "--no-copy",
+                "--events"
+            ]
+            .map(std::ffi::OsString::from)
         );
         assert!(state.active && state.flows.stage);
         assert!(state.flows.archive.is_none());
@@ -1584,6 +1763,7 @@ mod tests {
         state.screen = Screen::Problem;
         state.problem = Some("local:a".into());
         press(&mut state, KeyCode::Char('u'));
+        super::super::task_forms::activate(&mut state, super::super::task_forms::Control::Submit);
         assert_eq!(state.screen, Screen::Live);
         assert!(press(&mut state, KeyCode::Char('u')).is_empty());
         press(&mut state, KeyCode::Esc);
@@ -1640,13 +1820,16 @@ mod tests {
     fn assigned_keys_and_palette_form_respect_text_focus_and_busy_operations() {
         let mut state = State::new(true);
         press(&mut state, KeyCode::Char('F'));
-        assert_eq!(state.flows.form.as_ref().unwrap().command, "fetch");
+        assert_eq!(
+            state.flows.task.as_ref().unwrap().task,
+            super::super::task_forms::Task::Fetch
+        );
         for c in "https://cses.fi/problemset/task/1?x=y".chars() {
             press(&mut state, KeyCode::Char(c));
         }
         assert!(!state.palette.open && !state.help);
         assert!(
-            state.flows.form.as_ref().unwrap().fields[0]
+            state.flows.task.as_ref().unwrap().fields[0]
                 .value
                 .ends_with("?x=y")
         );
@@ -1695,6 +1878,7 @@ mod tests {
                             ],
                             hash: None,
                             submit_url: None,
+                            artifact: None,
                         },
                     };
                     let effects = loaded(

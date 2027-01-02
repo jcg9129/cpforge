@@ -422,6 +422,8 @@ fn build_descriptors() -> Vec<Descriptor> {
                 | Action::Notes
                 | Action::FindTest
                 | Action::FindFailure
+                | Action::AddTest
+                | Action::RunOptions
                 | Action::ChooseTests
                 | Action::OpenUrl => TargetKind::Problem,
                 _ => TargetKind::Workspace,
@@ -485,6 +487,9 @@ fn build_descriptors() -> Vec<Descriptor> {
                     Action::Back | Action::Quit | Action::CopySource,
                 ) => "Close submission result",
                 (Scope::Context(Context::StressForm), Action::Accept) => "Start stress search",
+                (Scope::Context(Context::Screen(Screen::Guided)), Action::Edit) => {
+                    "Open prepared file"
+                }
                 (Scope::Context(Context::StressConfirm), Action::Accept) => {
                     "Apply promotion to test"
                 }
@@ -549,6 +554,8 @@ pub fn confirm_class(action: Action) -> super::confirmation::Class {
         | Action::GoProblem
         | Action::FindTest
         | Action::FindFailure
+        | Action::AddTest
+        | Action::RunOptions
         | Action::ChooseTests
         | Action::TabNext
         | Action::TabPrev

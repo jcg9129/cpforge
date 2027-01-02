@@ -380,12 +380,21 @@ pub fn run(mut cli: Cli) -> Result<exit::ExitCode, Error> {
             contest,
             label,
             language,
+            title,
+            template,
+            no_template,
         }) => {
             return add::add(
                 &name,
                 contest.as_deref(),
                 label.as_deref(),
                 language.as_deref(),
+                &add::Options {
+                    title,
+                    template,
+                    no_template,
+                    config_path: cli.config,
+                },
             )
             .map(|()| exit::ExitCode::Success);
         }

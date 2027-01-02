@@ -306,6 +306,12 @@ impl Picker {
         if key.kind == KeyEventKind::Release {
             return Effect::None;
         }
+        if self.bindings.popup_visible() {
+            let targets = self
+                .bindings
+                .press(self.context(), key.into(), Instant::now());
+            return self.targets(targets);
+        }
         if let Some(menu) = &mut self.menu {
             return match crate::ui::menu::input(menu, &mut self.bindings, key) {
                 crate::ui::menu::Input::Run(index) => self.run_menu(index),
@@ -737,6 +743,19 @@ impl Picker {
         let Some(hit) = self.hits.at(event.column, event.row) else {
             return Effect::None;
         };
+        if self.bindings.popup_visible() {
+            if event.kind == MouseEventKind::Down(MouseButton::Left) {
+                let row = hit
+                    .index
+                    .filter(|_| hit.target == Target::Sequence)
+                    .and_then(|i| self.bindings.continuations().get(i).cloned());
+                self.bindings.clear_pending();
+                if let Some((_, _, target)) = row {
+                    return self.targets(vec![target]);
+                }
+            }
+            return Effect::None;
+        }
         if let Some(menu) = &mut self.menu {
             if hit.target != Target::Menu {
                 return Effect::None;

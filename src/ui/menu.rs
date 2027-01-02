@@ -224,6 +224,27 @@ pub fn entries(state: &State, target: &Captured) -> Vec<Entry> {
             descriptor,
         });
     }
+    if state.flows.task.is_some() && target.context == Context::Form {
+        entries.retain(|entry| {
+            matches!(
+                entry.descriptor.action,
+                Action::Actions
+                    | Action::Palette
+                    | Action::Help
+                    | Action::Accept
+                    | Action::Back
+                    | Action::Quit
+            )
+        });
+        for entry in &mut entries {
+            if entry.descriptor.action == Action::Accept {
+                entry.descriptor.label = "Activate focused control";
+            }
+            if entry.descriptor.action == Action::Back {
+                entry.descriptor.label = "Cancel form";
+            }
+        }
+    }
     entries.sort_by_key(|e| e.descriptor.section);
     entries
 }
@@ -348,6 +369,8 @@ pub fn availability(state: &State, target: &Captured, action: Action) -> Result<
     if matches!(
         action,
         Action::RunTests { .. }
+            | Action::AddTest
+            | Action::RunOptions
             | Action::ChooseTests
             | Action::SetStatus
             | Action::Tags
@@ -374,6 +397,10 @@ pub fn availability(state: &State, target: &Captured, action: Action) -> Result<
         )?;
     }
     match action {
+        Action::Edit if target.context == Context::Screen(Screen::Guided) => require(
+            state.flows.stage_summary && state.flows.artifact.is_some(),
+            "No prepared file is available",
+        ),
         Action::TabGo { n } => require(
             usize::from(n) <= state.work_tab_count,
             "No work tab at this position",
@@ -686,6 +713,8 @@ pub fn dispatch(state: &mut State, action: Action) -> Vec<Effect> {
         Action::FindFailure => {
             super::picker::choices::open(state, super::picker::choices::Kind::Failure)
         }
+        Action::AddTest => super::flows::open(state, "test-add"),
+        Action::RunOptions => super::flows::open(state, "test"),
         Action::ChooseTests => {
             super::picker::choices::open(state, super::picker::choices::Kind::RunTests)
         }
@@ -883,8 +912,17 @@ pub fn draw_menu(
 
 pub fn footer(state: &State, frame: &mut Frame<'_>, area: Rect, theme: super::theme::Theme) {
     let target = Captured::new(state);
+    let mut rows = entries(state, &target);
+    if state.flows.task.is_some() {
+        rows.retain(|entry| {
+            matches!(
+                entry.descriptor.action,
+                Action::Actions | Action::Palette | Action::Help
+            )
+        });
+    }
     footer_entries(
-        &entries(state, &target),
+        &rows,
         &state.bindings,
         (target.context, Context::Screen(state.screen)),
         &state.mouse.hits,

@@ -14,6 +14,7 @@ mod details;
 mod doctor;
 mod documents;
 mod events;
+mod file_browser;
 mod flows;
 mod format;
 mod forms;
@@ -31,6 +32,7 @@ mod polish_tests;
 mod runner;
 mod state;
 mod stress;
+mod task_forms;
 #[cfg(test)]
 mod test_support;
 mod theme;
@@ -59,7 +61,10 @@ use ratatui::{
     crossterm::{
         self,
         cursor::{Hide, Show},
-        event::{self, DisableMouseCapture, EnableMouseCapture, Event},
+        event::{
+            self, DisableBracketedPaste, DisableMouseCapture, EnableBracketedPaste,
+            EnableMouseCapture, Event,
+        },
         terminal::{EnterAlternateScreen, LeaveAlternateScreen, disable_raw_mode, enable_raw_mode},
     },
 };
@@ -74,6 +79,7 @@ fn restore() {
     let _ = crossterm::execute!(
         io::stderr(),
         DisableMouseCapture,
+        DisableBracketedPaste,
         Show,
         LeaveAlternateScreen,
         crossterm::style::ResetColor
@@ -201,8 +207,14 @@ pub fn run(
     let _signals = SignalHandlers::install().map_err(ui_error)?;
     let _restore = Restore;
     enable_raw_mode().map_err(ui_error)?;
-    crossterm::execute!(io::stderr(), EnterAlternateScreen, EnableMouseCapture, Hide)
-        .map_err(ui_error)?;
+    crossterm::execute!(
+        io::stderr(),
+        EnterAlternateScreen,
+        EnableMouseCapture,
+        EnableBracketedPaste,
+        Hide
+    )
+    .map_err(ui_error)?;
     let mut terminal = Terminal::new(CrosstermBackend::new(io::stderr())).map_err(ui_error)?;
     let result = app(
         &mut terminal,
@@ -382,6 +394,7 @@ fn app(
                         io::stderr(),
                         EnterAlternateScreen,
                         EnableMouseCapture,
+                        EnableBracketedPaste,
                         Hide
                     )?;
                     terminal.clear()?;
@@ -440,6 +453,7 @@ fn app(
         if event::poll(Duration::from_millis(10))? {
             let msg = match event::read()? {
                 Event::Key(key) => Some(Msg::Key(key)),
+                Event::Paste(text) => Some(Msg::Paste(text)),
                 Event::Mouse(mouse) => Some(Msg::Mouse(mouse)),
                 Event::Resize(w, h) => Some(Msg::Resize(w, h)),
                 _ => None,
@@ -480,6 +494,13 @@ fn load_effect(runner: &ProcessRunner, effect: Effect, stop: &AtomicBool) -> Loa
             key,
             data: Box::new(transcript::Data::load(&runner.cwd, &job, &session)),
         },
+        Effect::LoadPreparedPath(path) => Loaded::PreparedPath((|| {
+            let root = crate::workspace::find_root(&runner.cwd).map_err(|e| e.to_string())?;
+            let checked =
+                crate::storage::checked_path(&root, &path, false).map_err(|e| e.to_string())?;
+            crate::tests_store::open_regular(&checked).map_err(|e| e.to_string())?;
+            Ok(checked)
+        })()),
         Effect::LoadEditorPath(problem) => Loaded::EditorPath(editor_path(runner, &problem, stop)),
         Effect::Submit(problem) => Loaded::Submission(
             document(runner, Request::submit(problem), stop)

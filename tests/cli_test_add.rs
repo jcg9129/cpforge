@@ -770,3 +770,103 @@ fn partial_registration_failure_reports_paths_step_and_cause_and_removes_capture
     );
     workspace.no_captures();
 }
+
+#[test]
+fn literal_text_named_disabled_collision_and_explicit_replacement_keep_old_files() {
+    let workspace = Workspace::new();
+    let input = "  1\t2\r\n\n  ";
+    let answer = " 3 \n\n";
+    success(
+        workspace.run(&[
+            "add",
+            "--id",
+            "edge",
+            "--input-text",
+            input,
+            "--answer-text",
+            answer,
+            "--disabled",
+        ]),
+        "edge",
+    );
+    let catalog = workspace.catalog();
+    let entry = catalog["test"]
+        .as_array_of_tables()
+        .unwrap()
+        .get(0)
+        .unwrap();
+    assert_eq!(entry["enabled"].as_bool(), Some(false));
+    let old_input = entry["input"].as_str().unwrap().to_owned();
+    let old_answer = entry["answer"].as_str().unwrap().to_owned();
+    assert_eq!(
+        fs::read(workspace.path("problems/A").join(&old_input)).unwrap(),
+        input.as_bytes()
+    );
+    assert_eq!(
+        fs::read(workspace.path("problems/A").join(&old_answer)).unwrap(),
+        answer.as_bytes()
+    );
+    let before = fs::read(workspace.path("problems/A/tests.toml")).unwrap();
+    let collision = workspace.run(&["add", "--id", "edge", "--input-text", "replacement"]);
+    assert!(!collision.status.success());
+    assert!(String::from_utf8_lossy(&collision.stderr).contains("already exists"));
+    assert_eq!(
+        fs::read(workspace.path("problems/A/tests.toml")).unwrap(),
+        before
+    );
+    success(
+        workspace.run(&[
+            "add",
+            "--id",
+            "edge",
+            "--replace",
+            "--input-text",
+            "new\n",
+            "--answer-text=",
+        ]),
+        "edge",
+    );
+    let catalog = workspace.catalog();
+    let entries = catalog["test"].as_array_of_tables().unwrap();
+    assert_eq!(entries.len(), 1);
+    assert_eq!(entries.get(0).unwrap()["enabled"].as_bool(), Some(true));
+    let new_input = entries.get(0).unwrap()["input"].as_str().unwrap();
+    assert_ne!(new_input, old_input);
+    assert_eq!(
+        fs::read(workspace.path("problems/A").join(new_input)).unwrap(),
+        b"new\n"
+    );
+    assert_eq!(
+        fs::read(workspace.path("problems/A").join(old_input)).unwrap(),
+        input.as_bytes()
+    );
+    assert_eq!(
+        fs::read(workspace.path("problems/A").join(old_answer)).unwrap(),
+        answer.as_bytes()
+    );
+    workspace.no_captures();
+}
+
+#[test]
+fn literal_input_and_path_answer_can_be_combined_without_reinterpreting_text() {
+    let workspace = Workspace::new();
+    success(
+        workspace.run(&[
+            "add",
+            "--input-text=--not-an-option\n",
+            "--answer",
+            "answer",
+        ]),
+        "custom-1",
+    );
+    assert_eq!(
+        fs::read(workspace.path("problems/A/tests/custom-1.in")).unwrap(),
+        b"--not-an-option\n"
+    );
+    assert_eq!(
+        fs::read(workspace.path("problems/A/tests/custom-1.ans")).unwrap(),
+        ANSWER
+    );
+    let invalid = workspace.run(&["add", "--input", "input", "--input-text=x"]);
+    assert_eq!(invalid.status.code(), Some(2));
+}

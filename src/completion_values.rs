@@ -609,9 +609,11 @@ pub(crate) fn argument_values(
 #[cfg(test)]
 fn free_text(path: &str, id: &str) -> Option<&'static str> {
     match (path, id) {
-        (_, "config" | "path" | "input" | "answer" | "from_html" | "root" | "to" | "into") => {
-            Some("user supplied filesystem path")
-        }
+        (
+            _,
+            "config" | "path" | "input" | "answer" | "template" | "from_html" | "root" | "to"
+            | "into",
+        ) => Some("user supplied filesystem path"),
         (
             _,
             "deadline" | "time" | "shrink_time" | "created" | "updated" | "solved" | "archived_in",
@@ -625,7 +627,9 @@ fn free_text(path: &str, id: &str) -> Option<&'static str> {
         ) => Some("opaque run, transaction or failure identifier"),
         (_, "site" | "judge") => Some("judge site name"),
         (_, "status") => Some("workflow status names are user-defined"),
-        ("add", "name" | "label") | ("test register", "id") | ("test add", "group") => {
+        ("add", "name" | "label" | "title")
+        | ("test register", "id")
+        | ("test add", "group" | "id" | "input_text" | "answer_text") => {
             Some("new user-defined name")
         }
         ("fetch", "extra_references" | "only") => Some("remote references or remote task labels"),

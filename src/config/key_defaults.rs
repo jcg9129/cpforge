@@ -23,6 +23,18 @@ pub fn rows() -> &'static [Row] {
 }
 const DEFAULTS: &[Row] = &[
     Row {
+        scope: Scope::Context(Context::Screen(Screen::Problem)),
+        description: Some("Add test…"),
+        menu_actions: &[],
+        bindings: &[("a", Action::AddTest)],
+    },
+    Row {
+        scope: Scope::Context(Context::Screen(Screen::Problem)),
+        description: Some("Run tests with options…"),
+        menu_actions: &[Action::RunOptions],
+        bindings: &[],
+    },
+    Row {
         scope: Scope::Screens(&[Screen::Workspace, Screen::Problem, Screen::Stress]),
         description: Some("Run tests…"),
         menu_actions: &[Action::ChooseTests],
@@ -110,7 +122,7 @@ const DEFAULTS: &[Row] = &[
         scope: Scope::Context(Context::Screen(Screen::Guided)),
         description: None,
         menu_actions: &[],
-        bindings: &[("v", Action::OpenUrl)],
+        bindings: &[("v", Action::OpenUrl), ("e", Action::Edit)],
     },
     Row {
         scope: Scope::Context(Context::Screen(Screen::Workspace)),
@@ -264,7 +276,7 @@ const DEFAULTS: &[Row] = &[
     },
     Row {
         scope: Scope::Context(Context::Screen(Screen::Problem)),
-        description: Some("Prepare and test stage submission"),
+        description: Some("Prepare submission"),
         menu_actions: &[],
         bindings: &[("u", Action::StageSubmit)],
     },

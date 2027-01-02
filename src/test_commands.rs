@@ -139,8 +139,31 @@ pub(crate) fn run(
     // Capture both streams before creating or acquiring a workspace lock.
     // A failure drops any earlier capture and has published nothing.
     let captures = if let TestCommand::Add {
+        input_text: Some(input),
+        answer_text,
+        answer,
+        ..
+    } = &command
+    {
+        let capture = |text: &str| {
+            CapturedFile::from_reader(&mut text.as_bytes())
+                .map_err(|e| Error::Workspace(format!("cannot capture text: {e}")))
+        };
+        Some((
+            capture(input)?,
+            match answer_text {
+                Some(text) => Some(capture(text)?),
+                None => answer
+                    .as_deref()
+                    .map(CapturedFile::from_source)
+                    .transpose()
+                    .map_err(|e| Error::Workspace(format!("cannot capture answer: {e}")))?,
+            },
+        ))
+    } else if let TestCommand::Add {
         input: Some(input),
         answer,
+        answer_text,
         ..
     } = &command
     {
@@ -149,7 +172,17 @@ pub(crate) fn run(
                 Error::Workspace(format!("cannot capture {}: {error}", path.display()))
             })
         };
-        Some((capture(input)?, answer.as_deref().map(capture).transpose()?))
+        Some((
+            capture(input)?,
+            if let Some(text) = answer_text {
+                Some(
+                    CapturedFile::from_reader(&mut text.as_bytes())
+                        .map_err(|e| Error::Workspace(e.to_string()))?,
+                )
+            } else {
+                answer.as_deref().map(capture).transpose()?
+            },
+        ))
     } else if let TestCommand::Add {
         from_stress: Some(id),
         ..
@@ -191,7 +224,12 @@ pub(crate) fn run(
     }
     match command {
         TestCommand::Add {
-            from_stress, group, ..
+            from_stress,
+            group,
+            id,
+            replace,
+            disabled,
+            ..
         } => {
             let (input, answer) = captures.as_ref().expect("pre-lock captures");
             if let Some(failure) = &from_stress {
@@ -206,7 +244,7 @@ pub(crate) fn run(
             }
             let config_error = std::cell::Cell::new(false);
             let outcome = store
-                .add_validated(
+                .add_with_options(
                     &guard,
                     input,
                     answer.as_ref(),
@@ -217,6 +255,11 @@ pub(crate) fn run(
                     },
                     group.as_deref(),
                     from_stress.as_deref(),
+                    &crate::tests_store::AddOptions {
+                        id,
+                        replace,
+                        disabled,
+                    },
                     |entry| {
                         let Some(name) = entry.group.as_deref() else {
                             return Ok(());

@@ -11,6 +11,11 @@ use super::state::{Effect, Screen, State};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Target {
+    Sequence,
+    TaskControl,
+    TaskOverlay,
+    TaskOverlayAccept,
+    TaskOverlayCancel,
     Confirmation,
     Picker,
     PickerFilter,
@@ -159,6 +164,23 @@ pub fn update(state: &mut State, event: MouseEvent) -> Vec<Effect> {
     if super::confirmation::shown(state) {
         return super::confirmation::mouse(state, event);
     }
+    if state.bindings.popup_visible() {
+        if event.kind == MouseEventKind::Down(MouseButton::Left) {
+            let target = state
+                .mouse
+                .hits
+                .at(event.column, event.row)
+                .filter(|hit| hit.target == Target::Sequence)
+                .and_then(|hit| hit.index)
+                .and_then(|i| state.bindings.continuations().get(i).cloned());
+            state.bindings.clear_pending();
+            state.dirty = true;
+            if let Some((_, _, target)) = target {
+                return super::state::apply_targets(state, vec![target]);
+            }
+        }
+        return Vec::new();
+    }
     if matches!(event.kind, MouseEventKind::Up(MouseButton::Left)) {
         state.mouse.dragging = None;
         return Vec::new();
@@ -192,6 +214,9 @@ pub fn update(state: &mut State, event: MouseEvent) -> Vec<Effect> {
             state.dirty = true;
         }
         return Vec::new();
+    }
+    if state.flows.task.is_some() && state.screen == Screen::Guided {
+        return super::task_forms::mouse(state, event);
     }
     if let Some(hit) = state.mouse.hits.at(event.column, event.row)
         && let Target::Footer(action) = hit.target

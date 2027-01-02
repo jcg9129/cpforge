@@ -1130,3 +1130,15 @@ fn rejected_artifact_names_failed_test_and_shows_compiler_or_no_tests_diagnostic
     );
     assert!(!text.lines().any(|l| l.starts_with("path:")), "{text}");
 }
+
+#[test]
+fn explicit_test_option_overrides_a_disabled_configured_artifact_test() {
+    let t = Tested::new();
+    t.config("cpp", "test=false\n");
+    let output = t.f.run(&["--test", "--json"], &[], 0);
+    let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(report["submission"]["tested"], true);
+    t.tests(&report, "passed");
+    let invalid = t.f.command(&["--test", "--no-test"], &[]).output().unwrap();
+    assert_eq!(invalid.status.code(), Some(2));
+}

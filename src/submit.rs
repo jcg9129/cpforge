@@ -162,10 +162,10 @@ fn preflight(
     let mut loaded = config::load_config(&request);
     let mode = loaded.submit_mode(args.source_copy).map_err(config_error)?;
     if mode == SubmitMode::SourceCopy
-        && (args.profile.is_some() || args.judge.is_some() || args.events)
+        && (args.profile.is_some() || args.judge.is_some() || args.events || args.test)
     {
         return Err(usage(
-            "source-copy mode does not accept --profile, --judge or --events",
+            "source-copy mode does not accept --profile, --judge, --events or --test",
         ));
     }
     if mode == SubmitMode::Stage {
@@ -216,7 +216,7 @@ fn preflight(
             .submit()
             .map_err(config_error)?
             .expect("stage mode has a submit table");
-        let test = submit.test.value && !args.no_test;
+        let test = (submit.test.value || args.test) && !args.no_test;
         if cfg!(windows) {
             return Err(Error::Infrastructure(
                 "submit-prep stage mode is unsupported on Windows".into(),

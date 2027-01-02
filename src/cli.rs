@@ -334,6 +334,15 @@ pub enum Command {
         /// Problem label within the contest (requires --contest).
         #[arg(long, requires = "contest")]
         label: Option<String>,
+        /// Human title recorded for a newly created problem.
+        #[arg(long)]
+        title: Option<String>,
+        /// Override the configured template file for a newly created problem.
+        #[arg(long, conflicts_with = "no_template")]
+        template: Option<PathBuf>,
+        /// Create without copying a template.
+        #[arg(long)]
+        no_template: bool,
         /// Language recorded for the new problem and used for its template.
         #[arg(long)]
         language: Option<String>,
@@ -372,10 +381,25 @@ pub enum TestCommand {
         /// Input path, or - for stdin (captured before locking).
         #[arg(
             long,
-            required_unless_present = "from_stress",
-            conflicts_with = "from_stress"
+            required_unless_present_any = ["from_stress", "input_text"],
+            conflicts_with_all = ["from_stress", "input_text"]
         )]
         input: Option<PathBuf>,
+        /// Literal input text; preserves whitespace and trailing newlines.
+        #[arg(long, allow_hyphen_values = true, conflicts_with = "from_stress")]
+        input_text: Option<String>,
+        /// Literal reference answer text, including an empty answer.
+        #[arg(long, allow_hyphen_values = true, conflicts_with_all = ["answer", "from_stress"])]
+        answer_text: Option<String>,
+        /// Stable test id (otherwise allocate the next free custom id).
+        #[arg(long, value_parser = identifier, conflicts_with = "from_stress")]
+        id: Option<String>,
+        /// Replace this id's catalog entry, retaining its previous data files.
+        #[arg(long, requires = "id", conflicts_with = "from_stress")]
+        replace: bool,
+        /// Create the test disabled.
+        #[arg(long, conflicts_with = "from_stress")]
+        disabled: bool,
         /// Register the input and validated answer of a saved stress failure.
         #[arg(long, value_parser = failure_id, conflicts_with = "answer", value_name = "ID")]
         from_stress: Option<String>,
@@ -793,13 +817,16 @@ pub enum StressCommand {
 #[derive(Debug, Args)]
 pub struct SubmitArgs {
     /// Print the current submission path without preparing a new version
-    #[arg(long, conflicts_with_all = ["source_copy", "no_test", "profile", "debug", "judge", "copy", "no_copy", "json", "events", "no_cache", "cache"])]
+    #[arg(long, conflicts_with_all = ["source_copy", "no_test", "test", "profile", "debug", "judge", "copy", "no_copy", "json", "events", "no_cache", "cache"])]
     pub path: bool,
     #[command(flatten)]
     pub cache: CacheArgs,
     /// Copy solution sources instead of running a submission stage
     #[arg(long, conflicts_with_all = ["profile", "debug", "judge", "events"])]
     pub source_copy: bool,
+    /// Test the prepared artifact even when submit.test is disabled in config.
+    #[arg(long, conflicts_with_all = ["no_test", "source_copy"])]
+    pub test: bool,
     /// Skip artifact tests in stage mode
     #[arg(long)]
     pub no_test: bool,

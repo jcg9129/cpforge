@@ -56,6 +56,11 @@ filtering explicitly when the first letter is also a shortcut. Esc closes
 one layer. `?` opens the same runnable, grouped descriptions with your
 effective keys.
 
+After a sequence prefix such as `z`, a continuation popup appears after about
+300 ms. It lists the effective keys and actions, including configured bindings.
+It waits while visible: press a continuation or click a row to run it. Esc or
+an unbound key closes it without running anything.
+
 ![Action menu for a problem](images/generated/ui-actions.svg)
 
 Contest headers fold with `h` or Left, unfold with Right, and toggle when
@@ -96,6 +101,27 @@ Every enabled test starts checked; click a row or press Space to toggle it,
 then choose **Enter apply** to run the checked tests. The optional `t`
 shortcut runs every enabled test directly.
 
+For a deadline, parallel jobs or another profile, choose **Actions → Run tests
+with options…**. Open **Tests** to select cases, set the deadline (for example
+`500ms`), choose 1–4 jobs and a profile, then click **Run**. **Advanced** contains
+Debug and No cache. The command alternative is
+`cpf --problem local:p test --jobs=4 --deadline=500ms --profile=fast --no-cache --events`.
+
+To add a case, choose **Actions → Add test…** (or `a` on Problem). Keep the
+suggested free ID or choose another, enter multiline Input and Expected
+output, and set Enabled. Enter in either text field inserts a newline;
+whitespace and the final newline are preserved. Use each field's **Browse /
+import** button to choose a file instead. Tab moves between controls;
+**Add test** runs and **Cancel** closes without changes. A duplicate ID offers
+**Pick a new ID** or **Replace existing ID**; replacement then requires the
+usual Apply/Cancel review and keeps the previous data files.
+
+![Add-test form](images/generated/ui-add-test.svg)
+
+The equivalent command is
+`cpf --problem local:p test add --id custom-2 --input-text='1 2' --answer-text='3'`.
+For files, use `cpf --problem local:p test add --id custom-2 --input input.txt --answer answer.txt`.
+
 ![Live test screen](images/generated/ui-live.svg)
 
 The Live screen shows each test as it is queued, runs and finishes. When the
@@ -132,15 +158,17 @@ with `[` and `]`, and the focused pane with Tab.
 | `R` | Rerun failed interactive sessions with their recorded seeds. |
 | `L` | Show the last job's stderr, for example a compile error. |
 
-**6. Submit.** Choose **Actions → Prepare and test stage submission** (or
-`u`): cpf runs your submission tool (for example one that inlines your library), tests the file
-it produced, and records it as a new version. The result shows the version,
-the artifact test and whether the file was copied to the clipboard
-(`[submit] clipboard = true`). Without a submission tool, `y` prepares a
-plain copy of your source instead. See [Submit an inlined solution](submitting.md).
+**6. Prepare a submission.** Choose **Actions → Prepare submission** (or `u`).
+Choose a profile, whether to test the prepared file, and whether to copy it to
+the clipboard or only write it. Click **Prepare**. The result reports
+preparation, testing and copying separately. “Prepared” means a local file;
+you still submit it on the judge's website. If copying fails, the file stays
+available: click **Open prepared file** to copy it manually.
 
-Press `v` on the result to open the judge's submit page; with the clipboard
-enabled, paste the file there.
+The command alternative is `cpf --problem local:p submit-prep --test --no-copy --events`;
+use `--no-test` instead of `--test` to skip testing and `--copy` to request the clipboard explicitly.
+`y` prepares a source copy. See [Submit an inlined solution](submitting.md).
+Press `v` on the result to open the judge's submission page.
 
 **7. Mark it solved.** Choose **Actions → Set problem status…**, then choose
 **solved** in the picker. The current status is marked and each choice has a
@@ -384,19 +412,34 @@ after review refuses Apply and asks you to plan again.
 
 ## Fetch problems
 
-Choose **Actions → Fetch problems** (or `F` on Workspace), then paste a
-problem or contest URL. **Add local problem…** opens the existing local
-problem form. **Browse contests** opens a form to choose Codeforces or
-AtCoder, then the contest picker; browsing and fetching leave the workspace
-selection unchanged:
+Choose **Actions → Fetch problems** (or `F` on Workspace). Paste a problem
+or contest URL; the detected target appears as you type. To use a saved HTML
+page, choose **Browse / import html file** and select the file. Its canonical
+or Open Graph URL fills the form when available; otherwise enter the original URL. Enable **Create an empty problem if fetching fails**
+only when you want that fallback. Click **Fetch**, review the changes and
+choose **Apply**, or **Cancel**. The result distinguishes fetched problems
+from empty placeholders and refreshes Workspace; workspace selection stays
+unchanged.
 
 ![Fetch form](images/generated/ui-fetch.svg)
 
-The result lists the problems created, updated or unchanged, and the
-Workspace refreshes. `--create-on-failure` creates an empty problem when the
-page cannot be read. For pages that block automated access, save them in the
-browser and use [`cpf fetch --from-html`](fetching.md#sites-that-block-automated-requests)
-from the shell.
+Alternatives: `cpf fetch https://cses.fi/problemset/task/1068 --json --no-switch`,
+`cpf fetch https://cses.fi/problemset/task/1068 --from-html saved.html --json --no-switch`,
+or add `--create-on-failure` for an approved empty fallback.
+
+Choose **Actions → Add local problem…** for a local task. Enter Name and Title,
+choose Contest (or none), Language and Template, and check the displayed
+destination. An existing destination is refused before running. Click
+**Create**, or **Cancel**. The command alternative is
+`cpf add new --title='A human title' --language=python --no-template`;
+`--template path/to/template.py` selects a template file instead.
+
+The file browser starts in the workspace or current problem directory. Type
+a fuzzy filter, select a directory (directories come first) and press Enter
+to open it; `..` goes to its parent. Enter on a file chooses it, and Esc
+cancels. Paths are shown relative to the workspace when inside it.
+
+**Browse contests** still opens the site form and contest picker.
 
 ## Run any command
 
@@ -442,7 +485,11 @@ result screen you can scroll with PageUp / PageDown; Esc returns.
 
 ![Command result screen](images/generated/ui-result.svg)
 
-Ctrl-F turns `test`, `stress`, `fetch`, `archive`, `submit-prep`, `add`,
+The task forms use human labels, a collapsed **Advanced** fold and collapsed
+**Command details** showing the literal argv. Enter activates the focused
+control; use the labelled action button to run.
+
+Ctrl-F keeps the generic clap forms: it turns `test`, `stress`, `fetch`, `archive`, `submit-prep`, `add`,
 `tag` or `mark` into a form with one field per option and its help:
 
 ![Guided test form](images/generated/ui-form.svg)

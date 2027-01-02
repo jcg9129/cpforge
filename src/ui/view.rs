@@ -503,6 +503,7 @@ pub(super) fn view_in(state: &mut State, frame: &mut Frame<'_>, area: Rect) {
     super::menu::draw(state, frame, area, theme);
     super::picker::choices::draw(state, frame, area, theme);
     super::confirmation::view(state, frame, body, theme);
+    super::bindings::draw_popup(&state.bindings, frame, area, theme, &state.mouse.hits);
     let url = if let Some(submission) = &state.submission {
         submission.url.as_deref()
     } else if super::browser::stage_result(state) {
@@ -2239,6 +2240,18 @@ mod tests {
                     Target::Footer(super::super::actions::Action::Actions)
                 );
                 assert!(footer.iter().all(|h| h.area.right() <= width));
+                if width >= 80 {
+                    for action in [
+                        super::super::actions::Action::Palette,
+                        super::super::actions::Action::Help,
+                    ] {
+                        assert!(
+                            footer
+                                .iter()
+                                .any(|hit| hit.target == Target::Footer(action))
+                        );
+                    }
+                }
             }
         }
     }

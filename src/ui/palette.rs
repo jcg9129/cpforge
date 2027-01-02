@@ -458,7 +458,11 @@ pub struct Prepared {
 /// Validate with clap before classifying: a token used as an option value can
 /// never accidentally select a destructive command or bypass its confirmation.
 pub fn prepare(input: &str) -> Result<Prepared> {
-    let mut argv = split(input)?;
+    prepare_argv(split(input)?)
+}
+
+/// Admit literal arguments from widgets without shell/string reparsing.
+pub fn prepare_argv(mut argv: Vec<String>) -> Result<Prepared> {
     if argv.is_empty() {
         return Err("Enter a cpf command".into());
     }
@@ -602,6 +606,7 @@ fn command_class(command: &crate::cli::Command) -> super::confirmation::Class {
             command: Some(command),
             ..
         } => match command {
+            T::Add { replace: true, .. } => Class::Recoverable,
             T::Add { .. } | T::Ls | T::Register { .. } | T::Enable { .. } | T::Disable { .. } => {
                 Class::Instant
             }
@@ -1314,6 +1319,7 @@ fn review(state: &mut State, mut prepared: Prepared, mut lines: Vec<String>) -> 
         }
     }
     let (title, mut undo, summary) = match command {
+        Some(crate::cli::Command::Test { command: Some(crate::cli::TestCommand::Add { id, replace: true, .. }), .. }) => (format!("Replace test {}", id.as_deref().unwrap_or("selection")), "Undo: previous data files remain in tests/; register them again".into(), "Publish new test files and replace this catalog entry; previous input and answer files are retained".into()),
         Some(crate::cli::Command::Restore { snapshot, into, .. }) => {
             let destination = into.as_deref().map_or_else(
                 || "problems/ and contests/ at the snapshot's recorded identities".into(),
@@ -1901,11 +1907,9 @@ pub fn apply(state: &mut State, action: Action) -> Option<Vec<Effect>> {
 }
 
 fn result_len(palette: &Palette) -> usize {
-    palette.result.as_ref().map_or(1, |result| {
-        5 + result.stdout.iter().filter(|b| **b == b'\n').count()
-            + result.stderr.iter().filter(|b| **b == b'\n').count()
-    })
+    result_lines(palette).count()
 }
+
 fn result_lines(palette: &Palette) -> Box<dyn Iterator<Item = Line<'static>> + '_> {
     let Some(result) = &palette.result else {
         return Box::new(std::iter::once(Line::from(if palette.running {
@@ -1914,6 +1918,12 @@ fn result_lines(palette: &Palette) -> Box<dyn Iterator<Item = Line<'static>> + '
             "No output"
         })));
     };
+    if !result.stdout_truncated
+        && let Ok(mut fetched) = super::flows::fetch(&result.stdout)
+    {
+        fetched.lines.extend(super::flows::diagnostics(result));
+        return Box::new(fetched.lines.into_iter().map(Line::from));
+    }
     let header = Line::from(format!(
         "cpf {}{}",
         crate::human::process_exit(result.code),
