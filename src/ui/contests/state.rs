@@ -132,6 +132,9 @@ pub(super) enum Effect {
 }
 #[derive(Debug)]
 pub(super) struct Picker {
+    pub confirmation: Option<Box<crate::ui::state::State>>,
+    fetch_pending: Option<(Vec<OsString>, String)>,
+    fetch_signature: String,
     pub menu: Option<Box<crate::ui::menu::Menu>>,
     pub hits: crate::ui::mouse::Hits,
     pub session: Session,
@@ -155,6 +158,9 @@ impl Picker {
             String::new()
         };
         Self {
+            confirmation: None,
+            fetch_pending: None,
+            fetch_signature: String::new(),
             menu: None,
             hits: Default::default(),
             session,
@@ -219,7 +225,84 @@ impl Picker {
                 && self.search.selected == rows.len() - 1
                 && rows.last().is_some_and(|row| row.phase == Phase::Ended))
     }
+    fn selected_signature(&self) -> String {
+        self.tasks.as_ref().map_or(String::new(), |tasks| {
+            format!(
+                "{}:{:?}",
+                tasks.contest.identity,
+                tasks
+                    .rows
+                    .iter()
+                    .map(|t| (&t.identity, &t.label, t.selected))
+                    .collect::<Vec<_>>()
+            )
+        })
+    }
+    fn review_fetch(&mut self, args: Vec<OsString>, first: String) -> Effect {
+        use crate::ui::confirmation::{Class, Confirmation, Pending};
+        let mut state = crate::ui::state::State::with_theme(crate::ui::theme::Theme::resolve(
+            &crate::config::theme::UserTheme::default(),
+            false,
+            false,
+        ));
+        let tasks = self.tasks.as_ref().unwrap();
+        let mut lines = vec!["Create or update problem.toml, tests.toml and tests/sample-* for selected problems. Prior sample revisions and edited files are retained; update .cpforge/fetch/ history and rebuildable .cpforge/cache/ pages.".into()];
+        lines.extend(
+            tasks
+                .rows
+                .iter()
+                .filter(|t| t.selected)
+                .map(|t| format!("Fetch {} ({})", t.identity, t.label)),
+        );
+        state.flows.archive = Some(Confirmation::new(
+            &state,
+            format!("Fetch contest {}", tasks.contest.identity),
+            lines,
+            "Undo: register previous sample revisions from tests/".into(),
+            Class::Recoverable,
+            Pending::Shell,
+        ));
+        self.fetch_signature = self.selected_signature();
+        self.fetch_pending = Some((args, first));
+        self.confirmation = Some(Box::new(state));
+        Effect::None
+    }
+    fn confirmation_current(&mut self) -> bool {
+        if self.fetch_signature == self.selected_signature() {
+            return true;
+        }
+        self.confirmation = None;
+        self.fetch_pending = None;
+        self.note = "Selected tasks changed; nothing changed. Fetch again to review".into();
+        false
+    }
+    fn finish_confirmation(&mut self) -> Effect {
+        let state = self.confirmation.as_ref().unwrap();
+        if state.flows.archive.is_some() {
+            return Effect::None;
+        }
+        let approved = state.confirmation_answered;
+        self.note = state.note.clone();
+        self.confirmation = None;
+        let (args, first) = self.fetch_pending.take().unwrap();
+        if approved {
+            Effect::Fetch { args, first }
+        } else {
+            Effect::None
+        }
+    }
     pub fn key(&mut self, key: KeyEvent) -> Effect {
+        if self.confirmation.is_some() {
+            if !self.confirmation_current() {
+                return Effect::None;
+            }
+            crate::ui::state::update(
+                self.confirmation.as_mut().unwrap(),
+                crate::ui::state::Msg::Key(key),
+            );
+            return self.finish_confirmation();
+        }
+
         if key.kind == KeyEventKind::Release {
             return Effect::None;
         }
@@ -358,10 +441,8 @@ impl Picker {
                                     args.extend(["--only".into(), row.label.clone().into()]);
                                 }
                             }
-                            return Effect::Fetch {
-                                args,
-                                first: first.identity.clone(),
-                            };
+                            let first = first.identity.clone();
+                            return self.review_fetch(args, first);
                         }
                         self.note = "select at least one task".into();
                     }
@@ -643,6 +724,14 @@ impl Picker {
         self.apply(action)
     }
     pub fn mouse(&mut self, event: ratatui::crossterm::event::MouseEvent) -> Effect {
+        if self.confirmation.is_some() {
+            if !self.confirmation_current() {
+                return Effect::None;
+            }
+            crate::ui::confirmation::mouse(self.confirmation.as_mut().unwrap(), event);
+            return self.finish_confirmation();
+        }
+
         use crate::ui::mouse::Target;
         use ratatui::crossterm::event::{MouseButton, MouseEventKind};
         let Some(hit) = self.hits.at(event.column, event.row) else {

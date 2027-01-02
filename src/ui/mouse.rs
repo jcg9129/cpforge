@@ -11,6 +11,7 @@ use super::state::{Effect, Screen, State};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Target {
+    Confirmation,
     Picker,
     PickerFilter,
     PickerAccept,
@@ -155,6 +156,9 @@ pub fn inner(area: Rect) -> Rect {
 }
 
 pub fn update(state: &mut State, event: MouseEvent) -> Vec<Effect> {
+    if super::confirmation::shown(state) {
+        return super::confirmation::mouse(state, event);
+    }
     if matches!(event.kind, MouseEventKind::Up(MouseButton::Left)) {
         state.mouse.dragging = None;
         return Vec::new();
@@ -213,7 +217,7 @@ pub fn update(state: &mut State, event: MouseEvent) -> Vec<Effect> {
     }
     // A pending yes/no confirmation applies to the selection it was asked
     // about; pointer input must not move that selection underneath it.
-    if state.stress.confirm.is_some() || state.flows.archive.is_some() {
+    if state.flows.archive.is_some() {
         state.mouse.dragging = None;
         if event.kind == MouseEventKind::Down(MouseButton::Right) {
             super::menu::open(state, false);

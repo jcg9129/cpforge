@@ -83,6 +83,7 @@ pub struct State {
     pub stress: Box<super::stress::Model>,
     pub active: bool,
     pub quit: bool,
+    pub confirmation_answered: bool,
     pub dirty: bool,
     pub note: String,
     pub size: (u16, u16),
@@ -163,6 +164,7 @@ impl State {
             stress: Box::default(),
             active: false,
             quit: false,
+            confirmation_answered: false,
             dirty: true,
             note: "Loading workspace...".into(),
             size: (80, 24),
@@ -807,9 +809,6 @@ pub(super) fn binding_context(state: &State) -> Context {
     if super::flows::confirmation_shown(state) {
         return Context::FormReview;
     }
-    if state.screen == Screen::Stress && state.stress.confirm.is_some() {
-        return Context::StressConfirm;
-    }
     if state.screen == Screen::Guided
         && let Some(form) = &state.flows.form
     {
@@ -863,6 +862,9 @@ pub(super) fn apply_targets(
     effects
 }
 pub(super) fn key_update(state: &mut State, key: KeyEvent) -> Vec<Effect> {
+    if super::confirmation::shown(state) {
+        return super::confirmation::key(state, key);
+    }
     state.bindings.screen = state.screen;
     if state.picker.is_some() {
         return super::picker::choices::key(state, key);
@@ -998,6 +1000,22 @@ fn default_key_update(state: &mut State, key: KeyEvent) -> Vec<Effect> {
 /// The sole application-level action dispatcher. Screen modules implement
 /// transitions in terms of actions, without knowing their configured keys.
 pub(super) fn apply(state: &mut State, action: Action) -> Vec<Effect> {
+    if super::confirmation::shown(state) {
+        return match action {
+            Action::Accept => {
+                let apply = !state.flows.archive.as_ref().unwrap().cancel;
+                super::confirmation::answer(state, apply)
+            }
+            Action::Back => super::confirmation::cancel(state),
+            _ => Vec::new(),
+        };
+    }
+    if state.active
+        && (matches!(action, Action::Interrupt | Action::CancelJob) && state.live.cancels > 0)
+    {
+        return super::confirmation::action(state, action);
+    }
+
     if action == Action::Actions {
         super::menu::open(state, false);
         return Vec::new();
@@ -1037,7 +1055,7 @@ pub(super) fn apply(state: &mut State, action: Action) -> Vec<Effect> {
         state.dirty = true;
         state.note = if state.live.cancels == 1 {
             if state.bindings.user.bindings.is_empty() {
-                "Cancellation requested; x again forces termination".into()
+                "Cancellation requested; x again reviews force termination".into()
             } else {
                 let context = Context::Screen(state.screen);
                 let key = state
@@ -1045,8 +1063,11 @@ pub(super) fn apply(state: &mut State, action: Action) -> Vec<Effect> {
                     .hint_for(context, Action::CancelJob)
                     .or_else(|| state.bindings.hint_for(context, Action::Interrupt));
                 key.map_or_else(
-                    || "Cancellation requested; repeat cancellation to force termination".into(),
-                    |key| format!("Cancellation requested; {key} again forces termination"),
+                    || {
+                        "Cancellation requested; repeat cancellation to review force termination"
+                            .into()
+                    },
+                    |key| format!("Cancellation requested; {key} again reviews force termination"),
                 )
             }
         } else {
@@ -1874,6 +1895,12 @@ mod tests {
             [Effect::Cancel]
         ));
         key(&mut s, KeyCode::Char('x'));
+        assert_eq!(s.live.cancels, 1);
+        assert!(s.flows.archive.is_some());
+        assert!(matches!(
+            key(&mut s, KeyCode::Enter).as_slice(),
+            [Effect::Cancel]
+        ));
         assert_eq!(s.live.cancels, 2);
         for bytes in [
             include_bytes!("../report/wire/fixtures/header.json").as_slice(),

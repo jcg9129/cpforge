@@ -105,7 +105,11 @@ fn plan_contest(args: &crate::cli::ArchiveArgs, config: Option<PathBuf>) -> Resu
     let cwd = std::env::current_dir().map_err(|e| Error::Workspace(e.to_string()))?;
     let workspace = crate::workspace::find_root(&cwd)?;
     let lock = storage::WorkspaceLock::new(&workspace)?;
-    let guard = lock.acquire("contest archive plan")?;
+    let guard = if args.apply {
+        lock.acquire("contest archive plan")?
+    } else {
+        lock.inspect("contest archive plan")?
+    };
     crate::workspace_commands::recovery_warnings(&guard);
     check_jobs(&guard)?;
     let (contests, _invalid) = crate::organisation_read::contests(&workspace)?;

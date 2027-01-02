@@ -143,19 +143,7 @@ pub fn render(
     hits.add(list_area, Target::Stress, None);
     hits.scroll(detail_area, Target::Output, 0);
     list(model, frame, list_area, theme, hits);
-    if let Some(id) = &model.confirm {
-        text(
-            frame,
-            detail_area,
-            "Promote to test",
-            vec![
-                safe(format!("Failure: {id}")),
-                safe("The command cannot report the target test id before mutation."),
-                safe("Enter confirms | Esc cancels"),
-            ],
-            theme,
-        );
-    } else if let Some((id, input)) = &model.detail {
+    if let Some((id, input)) = &model.detail {
         let limit = input
             .input
             .lines

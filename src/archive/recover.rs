@@ -47,7 +47,11 @@ pub(super) fn run(
     }
     let lock = storage::WorkspaceLock::new(&workspace)?;
     let paths = {
-        let guard = lock.acquire("archive recovery inventory")?;
+        let guard = if apply {
+            lock.acquire("archive recovery inventory")?
+        } else {
+            lock.inspect("archive recovery inventory")?
+        };
         crate::workspace_commands::recovery_warnings(&guard);
         let parent = guard.check_path(workspace.join(".cpforge").join("archive"))?;
         if let Some(txn) = selected {
@@ -60,7 +64,11 @@ pub(super) fn run(
     let mut incomplete = false;
     let mut readable = false;
     for path in paths {
-        let guard = lock.acquire("archive recovery lease")?;
+        let guard = if apply {
+            lock.acquire("archive recovery lease")?
+        } else {
+            lock.inspect("archive recovery lease")?
+        };
         guard.check_path(&path)?;
         let Some(name) = path
             .file_name()

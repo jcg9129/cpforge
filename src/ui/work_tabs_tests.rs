@@ -1035,3 +1035,49 @@ fn right_click_tab_opens_its_actions_without_switching_selection() {
             .any(|(_, e)| matches!(e, Effect::Switch(_)))
     );
 }
+
+#[test]
+fn quit_buttons_cover_background_jobs_and_refuse_changed_owners() {
+    for apply in [false, true] {
+        let runner = fake::Runner::default();
+        let mut shell = shell(&["a", "b"]);
+        let owner = shell.current;
+        begin(&mut shell, &runner, owner);
+        shell.action(Action::TabNext);
+        press(&mut shell, KeyCode::Char('q'));
+        let mut terminal = Terminal::new(TestBackend::new(100, 30)).unwrap();
+        terminal.draw(|frame| shell.draw(frame)).unwrap();
+        let text = crate::ui::test_support::buffer_text(terminal.backend().buffer());
+        assert!(text.contains("Quit UI with running jobs"));
+        assert!(text.contains("Cancel job in tab 1 a"));
+        let hit = shell
+            .current_state()
+            .mouse
+            .hits
+            .snapshot()
+            .into_iter()
+            .find(|hit| {
+                hit.target == crate::ui::mouse::Target::Confirmation
+                    && hit.index == Some(usize::from(!apply))
+            })
+            .unwrap();
+        shell.input(Msg::Mouse(MouseEvent {
+            kind: MouseEventKind::Down(MouseButton::Left),
+            column: hit.area.x,
+            row: hit.area.y,
+            modifiers: KeyModifiers::NONE,
+        }));
+        assert_eq!(shell.quit, apply);
+        assert_eq!(runner.cancelled(0), apply);
+    }
+    let runner = fake::Runner::default();
+    let mut shell = shell(&["a", "b"]);
+    let owner = shell.current;
+    begin(&mut shell, &runner, owner);
+    press(&mut shell, KeyCode::Char('q'));
+    finish(&runner, 0, 0);
+    shell.drain_events();
+    press(&mut shell, KeyCode::Enter);
+    assert!(!shell.quit);
+    assert!(shell.current_state().note.contains("Running jobs changed"));
+}

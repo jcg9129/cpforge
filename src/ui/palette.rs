@@ -450,6 +450,7 @@ pub struct Prepared {
     pub job: bool,
     pub console: bool,
     pub destructive: bool,
+    pub confirm: super::confirmation::Class,
     pub plan: Option<Vec<String>>,
 }
 /// Validate with clap before classifying: a token used as an option value can
@@ -487,22 +488,18 @@ pub fn prepare(input: &str) -> Result<Prepared> {
             argv.insert(position, "--events".into());
         }
     }
-    let child = command.subcommand_name();
-    let applying = command
-        .try_get_one::<bool>("apply")
-        .ok()
-        .flatten()
-        .copied()
-        .unwrap_or(false);
-    let destructive = matches!(name, "prune")
-        || (name == "cache" && child == Some("clear"))
-        || (matches!(name, "archive" | "clean") && applying)
-        || (name == "quarantine"
-            && child == Some("purge")
-            && command
-                .subcommand()
-                .is_some_and(|(_, sub)| sub.get_flag("apply")));
-    let plan = if destructive && matches!(name, "archive" | "clean" | "quarantine") {
+    use super::confirmation::Class;
+    let cli = crate::cli::Cli::try_parse_from(
+        std::iter::once("cpf").chain(argv.iter().map(String::as_str)),
+    )
+    .map_err(|e| e.to_string())?;
+    let confirm = command_class(cli.command.as_ref().ok_or("Enter a subcommand")?);
+    let destructive = confirm != Class::Instant;
+    let plan = if destructive
+        && matches!(
+            name,
+            "archive" | "clean" | "quarantine" | "layout" | "fsck" | "gitignore"
+        ) {
         let mut plan = Vec::new();
         let mut skip = false;
         for arg in &argv {
@@ -510,7 +507,7 @@ pub fn prepare(input: &str) -> Result<Prepared> {
                 skip = false;
                 continue;
             }
-            if arg == "--apply" {
+            if arg == "--apply" || (name == "gitignore" && arg == "--write") {
                 continue;
             }
             if arg == "--plan" {
@@ -522,6 +519,12 @@ pub fn prepare(input: &str) -> Result<Prepared> {
             }
             plan.push(arg.clone());
         }
+        if name == "archive"
+            && command.get_one::<String>("target").is_some()
+            && !plan.iter().any(|s| s == "--json")
+        {
+            add_options(&mut plan, ["--json".into()]);
+        }
         Some(plan)
     } else {
         None
@@ -531,8 +534,103 @@ pub fn prepare(input: &str) -> Result<Prepared> {
         job,
         console,
         destructive,
+        confirm,
         plan,
     })
+}
+
+/// Exhaustive CLI classification. A new command cannot silently inherit Instant.
+fn command_class(command: &crate::cli::Command) -> super::confirmation::Class {
+    use super::confirmation::Class;
+    use crate::cli::{Command as C, QuarantineCommand as Q, TestCommand as T};
+    match command {
+        C::Archive(args) => {
+            if args.apply {
+                Class::Recoverable
+            } else {
+                Class::Instant
+            }
+        }
+        C::Clean { apply } | C::Fsck { apply } => {
+            if *apply {
+                Class::Unrecoverable
+            } else {
+                Class::Instant
+            }
+        }
+        C::Layout { apply, .. } => {
+            if *apply {
+                Class::Recoverable
+            } else {
+                Class::Instant
+            }
+        }
+        C::Gitignore { write } => {
+            if *write {
+                Class::Unrecoverable
+            } else {
+                Class::Instant
+            }
+        }
+        C::Quarantine { command } => match command {
+            Q::Ls => Class::Instant,
+            Q::Purge { apply, .. } => {
+                if *apply {
+                    Class::Unrecoverable
+                } else {
+                    Class::Instant
+                }
+            }
+        },
+        C::Cache { command } => match command {
+            crate::cli::CacheCommand::Clear { .. } => Class::Recoverable,
+        },
+        C::Prune => Class::Unrecoverable,
+        C::Restore { .. } => Class::Recoverable,
+        C::Fetch(args) => {
+            if args.history {
+                Class::Instant
+            } else {
+                Class::Recoverable
+            }
+        }
+        C::Test {
+            command: Some(command),
+            ..
+        } => match command {
+            T::Add { .. } | T::Ls | T::Register { .. } | T::Enable { .. } | T::Disable { .. } => {
+                Class::Instant
+            }
+        },
+        C::Ui { .. }
+        | C::Listen(_)
+        | C::Contests(_)
+        | C::Tabs(_)
+        | C::Tag(_)
+        | C::Untag(_)
+        | C::Mark { .. }
+        | C::Notes { .. }
+        | C::Ls(_)
+        | C::Search(_)
+        | C::Stress(_)
+        | C::InteractorTest { .. }
+        | C::SubmitPrep(_)
+        | C::Config { .. }
+        | C::Completions { .. }
+        | C::Doctor
+        | C::Cmd { .. }
+        | C::Build { .. }
+        | C::Run { .. }
+        | C::Test { command: None, .. }
+        | C::Status { .. }
+        | C::Adopt { .. }
+        | C::Ignore { .. }
+        | C::Current { .. }
+        | C::Switch { .. }
+        | C::Edit { .. }
+        | C::Add { .. }
+        | C::Init { .. } => Class::Instant,
+    }
 }
 
 /// Semantic target slots, using the same typed command grammar as dispatch.
@@ -629,6 +727,38 @@ fn freeze_argv(argv: &mut Vec<String>, selection: &str) -> Result<()> {
     Err("Could not freeze the selection target".into())
 }
 
+pub(super) fn bind_target(argv: &mut Vec<String>, identity: &str) -> Result<()> {
+    let Some(Some(reference)) = target(argv)? else {
+        return Ok(());
+    };
+    if reference == identity {
+        return Ok(());
+    }
+    for index in 0..argv.len() {
+        let replacement = if argv[index] == reference {
+            identity.to_owned()
+        } else if argv[index] == format!("--problem={reference}") {
+            format!("--problem={identity}")
+        } else {
+            continue;
+        };
+        let mut candidate = argv.clone();
+        candidate[index] = replacement;
+        if target(&candidate).ok() == Some(Some(Some(identity.into()))) {
+            *argv = candidate;
+            return Ok(());
+        }
+    }
+    Err("Could not capture the command target identity".into())
+}
+fn add_options(argv: &mut Vec<String>, options: impl IntoIterator<Item = String>) {
+    let at = argv
+        .iter()
+        .position(|word| word == "--")
+        .unwrap_or(argv.len());
+    argv.splice(at..at, options);
+}
+
 fn prepare_for(state: &State) -> Result<Prepared> {
     let mut prepared = prepare(&state.palette.input)?;
     if (prepared.job || prepared.console) && (state.active || state.busy) {
@@ -645,6 +775,45 @@ fn prepare_for(state: &State) -> Result<Prepared> {
         }
     }
     Ok(prepared)
+}
+
+/// The only fetched root files replaced in place are the adapter-owned checker
+/// and attachment. Unlike sample revisions, their old bytes are not retained.
+fn overwritten_fetch_asset(state: &State, argv: &[String]) -> Option<String> {
+    let cli = crate::cli::Cli::try_parse_from(
+        std::iter::once("cpf").chain(argv.iter().map(String::as_str)),
+    )
+    .ok()?;
+    let crate::cli::Command::Fetch(args) = cli.command? else {
+        return None;
+    };
+    if args.history {
+        return None;
+    }
+    let reference = args.reference?;
+    let identity = match crate::sites::resolve(&reference) {
+        Ok(crate::sites::Resolved::Problem(problem)) => problem.identity.to_string(),
+        _ => state
+            .problems
+            .iter()
+            .find(|p| p.id == reference || p.name == reference)
+            .map_or(reference, |p| p.id.clone()),
+    };
+    let asset = if identity.starts_with("librarychecker:") {
+        "checker.cpp"
+    } else if identity.starts_with("ojuz:") {
+        "attachments.zip"
+    } else {
+        return None;
+    };
+    let cwd = state.palette.cwd.as_deref()?;
+    let root = crate::workspace::find_root(cwd).ok()?;
+    let selected = crate::selection::resolve(&root, cwd, Some(&identity)).ok()?;
+    let path = selected.dir.join(asset);
+    std::fs::symlink_metadata(&path).ok()?;
+    Some(crate::workspace::layout::display_relative(
+        path.strip_prefix(&root).ok()?,
+    ))
 }
 
 fn plain_error(error: &str) -> String {
@@ -723,10 +892,30 @@ fn preview(state: &State) -> Result<String> {
                     .as_ref()
                     .is_some_and(|entry| entry.descriptor.id == input))
     }) {
-        if let Some(reason) = choice.action.and_then(|entry| entry.availability.err()) {
+        if let Some(reason) = choice
+            .action
+            .as_ref()
+            .and_then(|entry| entry.availability.as_ref().err().cloned())
+        {
             return Err(reason);
         }
-        return Ok(format!("Runs: {}", choice.label));
+        let confirms = choice.action.as_ref().is_some_and(|entry| {
+            matches!(
+                entry.descriptor.confirm,
+                super::confirmation::Class::Recoverable
+                    | super::confirmation::Class::Unrecoverable
+                    | super::confirmation::Class::FetchOverwrite
+            )
+        });
+        return Ok(format!(
+            "{}: {}",
+            if confirms {
+                "Enter shows what will change"
+            } else {
+                "Runs"
+            },
+            choice.label
+        ));
     }
     let mut prepared = prepare_for(state).map_err(|error| plain_error(&error))?;
     let cli = crate::cli::Cli::try_parse_from(
@@ -766,7 +955,12 @@ fn preview(state: &State) -> Result<String> {
         }
     }
     Ok(format!(
-        "Runs: cpf {}",
+        "{}: cpf {}",
+        if prepared.destructive {
+            "Enter shows what will change"
+        } else {
+            "Runs"
+        },
         prepared
             .argv
             .iter()
@@ -812,8 +1006,10 @@ pub struct Palette {
     pub history_index: Option<usize>,
     pub draft: String,
     pub pending: Option<Prepared>,
-    pub confirmation: String,
-    pub ready: bool,
+    pub reviewed_plan: Option<Vec<u8>>,
+    pub reviewed_stderr: Vec<u8>,
+    pub rechecking: bool,
+    pub plan_workspace: String,
     pub result: Option<Box<Captured>>,
     pub scroll: usize,
     pub previous: Screen,
@@ -871,10 +1067,210 @@ pub fn open(state: &mut State) {
     state.palette.selected = 0;
     state.palette.history_index = None;
     state.palette.pending = None;
-    state.palette.confirmation.clear();
     state.dirty = true;
 }
-pub(super) fn execute(state: &mut State, prepared: Prepared) -> Vec<Effect> {
+pub(super) fn execute(state: &mut State, mut prepared: Prepared) -> Vec<Effect> {
+    state.dirty = true;
+    if let Ok(Some(Some(reference))) = target(&prepared.argv)
+        && let Some(identity) = state
+            .problems
+            .iter()
+            .find(|p| p.name == reference || p.id == reference)
+            .map(|p| p.id.clone())
+    {
+        if let Err(error) = bind_target(&mut prepared.argv, &identity) {
+            state.note = error;
+            return Vec::new();
+        }
+        if let Some(plan) = &mut prepared.plan {
+            if let Err(error) = bind_target(plan, &identity) {
+                state.note = error;
+                return Vec::new();
+            }
+        }
+    }
+    if overwritten_fetch_asset(state, &prepared.argv).is_some() {
+        prepared.confirm = super::confirmation::Class::Unrecoverable;
+        prepared.destructive = true;
+    }
+    if !prepared.destructive {
+        return execute_unchecked(state, prepared);
+    }
+    state.palette.open = false;
+    state.palette.reviewed_plan = None;
+    state.palette.rechecking = false;
+    state.palette.plan_workspace = super::confirmation::workspace(state);
+    if let Some(argv) = prepared.plan.clone() {
+        state.palette.pending = Some(prepared);
+        state.palette.epoch = state.palette.epoch.wrapping_add(1);
+        state.palette.running = true;
+        state.note = "Preparing plan; no action applied".into();
+        return vec![Effect::Palette(Work {
+            epoch: state.palette.epoch,
+            argv,
+            plan: true,
+        })];
+    }
+    review(state, prepared, Vec::new())
+}
+fn review(state: &mut State, mut prepared: Prepared, mut lines: Vec<String>) -> Vec<Effect> {
+    use super::confirmation::{Class, Confirmation, Pending};
+    let archive = crate::cli::Cli::try_parse_from(
+        std::iter::once("cpf").chain(prepared.argv.iter().map(String::as_str)),
+    )
+    .ok()
+    .and_then(|cli| match cli.command {
+        Some(crate::cli::Command::Archive(args)) if args.target.is_some() => Some(args),
+        _ => None,
+    });
+    if let Some(args) = &archive {
+        let output = state
+            .palette
+            .reviewed_plan
+            .as_deref()
+            .ok_or_else(|| "Archive plan is missing".to_owned())
+            .and_then(super::flows::plan);
+        match output {
+            Ok(output)
+                if args
+                    .plan
+                    .as_ref()
+                    .is_none_or(|hash| Some(hash) == output.hash.as_ref()) => {}
+            Ok(_) => {
+                state.note = "Requested archive plan changed; nothing applied. Plan again".into();
+                return Vec::new();
+            }
+            Err(error) => {
+                state.note = format!("Invalid archive plan: {error}; nothing applied. Plan again");
+                return Vec::new();
+            }
+        }
+    }
+    // Archive's machine plan supplies both the display and the CLI's atomic
+    // stale-plan guard, including when --plan was explicitly typed.
+    if let Some(bytes) = state.palette.reviewed_plan.as_deref()
+        && let Ok(output) = super::flows::plan(bytes)
+        && let Some(hash) = output.hash
+    {
+        let mut argv = prepared.plan.clone().unwrap();
+        // JSON is a transport for the review, not a change to the command's
+        // requested result format.
+        if !prepared.argv.iter().any(|arg| arg == "--json") {
+            argv.retain(|arg| arg != "--json");
+        }
+        add_options(&mut argv, ["--apply".into(), "--plan".into(), hash]);
+        if let Some(identity) = output
+            .lines
+            .iter()
+            .find_map(|line| line.strip_prefix("Target argument: "))
+            .or_else(|| {
+                output
+                    .lines
+                    .iter()
+                    .find_map(|line| line.strip_prefix("Target identity: "))
+            })
+        {
+            if let Err(error) = bind_target(&mut argv, identity) {
+                state.note = error;
+                return Vec::new();
+            }
+        }
+        prepared.argv = argv;
+        if output.irreversible {
+            prepared.confirm = Class::Unrecoverable;
+        }
+        lines = output.lines;
+    }
+    let cli = crate::cli::Cli::try_parse_from(
+        std::iter::once("cpf").chain(prepared.argv.iter().map(String::as_str)),
+    )
+    .ok();
+    let command = cli.as_ref().and_then(|cli| cli.command.as_ref());
+    let (title, mut undo, summary) = match command {
+        Some(crate::cli::Command::Restore { snapshot, into, .. }) => (format!("Restore snapshot {snapshot}"), "Undo: archive the restored copy".into(), format!("Create restored problem / contest files{}; existing destinations are refused", into.as_ref().map_or(String::new(), |dir| format!(" in {dir}/")))),
+        Some(crate::cli::Command::Fetch(args)) => (format!("Fetch {}", args.reference.as_deref().unwrap_or("selection")), "Undo: prior sample revisions remain in tests/; enable or register them again".into(), "Create or update problem metadata, tests.toml and tests/sample-*.in / .ans; edited samples and previous revisions are retained. Record fetch history in .cpforge/fetch/ and rebuildable HTTP cache in .cpforge/cache/".into()),
+        Some(crate::cli::Command::Archive(args)) => (format!("Archive {}", args.target.as_deref().unwrap_or("transaction")), "Undo: cpf restore <snapshot> (snapshot ID is shown after Apply)".into(), "Create a snapshot and apply the reviewed cleanup".into()),
+        Some(crate::cli::Command::Cache { .. }) => ("Clear build cache".into(), "Undo: builds recreate cache entries automatically".into(), "Remove idle build-cache entries in .cpforge/cache/builds/; busy keys are kept".into()),
+        Some(crate::cli::Command::Prune) => ("Prune workspace history".into(), "Cannot be undone".into(), "Remove inactive job history in .cpforge/runs/ under configured retention; evict rebuildable build-cache entries in .cpforge/cache/builds/. Saved job reports, transcripts and inputs are lost; archive snapshots are retained".into()),
+        Some(crate::cli::Command::Clean { .. }) => ("Clean workspace history and cache".into(), "Cannot be undone".into(), "Delete inactive job directories in .cpforge/runs/ and disposable .cpforge/cache/ contents; saved reports, transcripts and inputs are lost".into()),
+        Some(crate::cli::Command::Quarantine { .. }) => ("Purge quarantined files".into(), "Cannot be undone".into(), "Delete selected .cpforge/quarantine/ entries; files omitted from snapshots cannot be recovered".into()),
+        Some(crate::cli::Command::Layout { layout, .. }) => (format!("Change workspace layout to {}", layout.as_deref().unwrap_or("current")), "Undo: cpf layout <previous-layout> --apply".into(), "Move problem directories and update workspace layout".into()),
+        Some(crate::cli::Command::Fsck { .. }) => ("Repair workspace records".into(), "Cannot be undone".into(), "Repair dangling membership, orphan facts, sequence and interrupted fetch records".into()),
+        Some(crate::cli::Command::Gitignore { .. }) => ("Update .gitignore".into(), "Cannot be undone: existing managed-block contents are replaced".into(), "Replace the managed cpforge block in .gitignore; preserve other lines".into()),
+        _ => ("Apply command".into(), "Cannot be undone".into(), "Apply the reviewed command".into()),
+    };
+    if let Some(path) = overwritten_fetch_asset(state, &prepared.argv) {
+        prepared.confirm = Class::Unrecoverable;
+        lines.insert(0, format!("May overwrite {path} when it matches its previous download; edited files are kept. Previous downloaded bytes have no local undo"));
+    }
+    if let Some(crate::cli::Command::Layout { .. }) = command
+        && let Some(cwd) = state.palette.cwd.as_deref()
+        && let Ok(root) = crate::workspace::find_root(cwd)
+        && let Ok(layout) = crate::workspace::layout::Layout::read(&root)
+    {
+        undo = format!("Undo: cpf layout {} --apply", layout.as_str());
+    }
+    if matches!(command, Some(crate::cli::Command::Fsck { .. })) {
+        prepared.confirm = Class::Unrecoverable;
+    }
+    if prepared.confirm == Class::Unrecoverable {
+        undo = "Cannot be undone".into();
+    }
+    if let Some(crate::cli::Command::Fetch(args)) = command {
+        let identity =
+            args.reference
+                .as_ref()
+                .and_then(|reference| match crate::sites::resolve(reference) {
+                    Ok(crate::sites::Resolved::Problem(problem)) => {
+                        Some(problem.identity.to_string())
+                    }
+                    _ => state
+                        .problems
+                        .iter()
+                        .find(|p| p.id == *reference || p.name == *reference)
+                        .map(|p| p.id.clone()),
+                });
+        if let Some(path) = identity
+            .as_deref()
+            .and_then(|identity| super::confirmation::problem_path(state, identity))
+        {
+            lines.insert(0, format!("Workspace target: {path}/ (problem.toml, tests.toml, tests/ and any downloaded root asset)"));
+        }
+    }
+
+    lines.insert(0, summary);
+    lines.extend(
+        argv_lines(&state.palette, &prepared, state.size.0.max(40))
+            .into_iter()
+            .map(|line| line.to_string()),
+    );
+    state.flows.archive = Some(Confirmation::new(
+        state,
+        title,
+        lines,
+        undo,
+        prepared.confirm,
+        Pending::Palette(prepared),
+    ));
+    state.dirty = true;
+    Vec::new()
+}
+pub(super) fn apply_reviewed(state: &mut State, prepared: Prepared) -> Vec<Effect> {
+    if let Some(argv) = prepared.plan.clone() {
+        state.palette.pending = Some(prepared);
+        state.palette.rechecking = true;
+        state.palette.epoch = state.palette.epoch.wrapping_add(1);
+        state.palette.running = true;
+        state.note = "Checking the reviewed plan before Apply".into();
+        return vec![Effect::Palette(Work {
+            epoch: state.palette.epoch,
+            argv,
+            plan: true,
+        })];
+    }
+    execute_unchecked(state, prepared)
+}
+pub(super) fn execute_unchecked(state: &mut State, prepared: Prepared) -> Vec<Effect> {
     state.palette.open = false;
     state.palette.pending = None;
     if let Ok(cli) = crate::cli::Cli::try_parse_from(
@@ -932,6 +1328,46 @@ pub fn loaded(state: &mut State, loaded: Loaded) -> Vec<Effect> {
     }
     state.palette.running = false;
     state.dirty = true;
+    if loaded.plan && state.palette.pending.is_some() {
+        let prepared = state.palette.pending.take().unwrap();
+        match loaded.result {
+            Ok(result)
+                if result.code == Some(0)
+                    && result.error.is_none()
+                    && !result.stdout_truncated
+                    && !result.stderr_truncated =>
+            {
+                if state.palette.plan_workspace != super::confirmation::workspace(state) {
+                    state.note =
+                        "Workspace changed; nothing changed. Enter the command to plan again"
+                            .into();
+                    state.palette.rechecking = false;
+                    return Vec::new();
+                }
+                if state.palette.rechecking {
+                    state.palette.rechecking = false;
+                    if state.palette.reviewed_plan.as_deref() != Some(result.stdout.as_slice())
+                        || state.palette.reviewed_stderr != result.stderr
+                    {
+                        state.note =
+                            "Plan changed; nothing changed. Enter the command to plan again".into();
+                        return Vec::new();
+                    }
+                    return execute_unchecked(state, prepared);
+                }
+                state.palette.reviewed_stderr = result.stderr.clone();
+                state.palette.reviewed_plan = Some(result.stdout.clone());
+                return review(state, prepared, super::flows::captured_lines(&result));
+            }
+            Ok(result) => {
+                state.palette.result = Some(result);
+                state.note = "Plan failed; nothing applied. Enter the command to plan again".into();
+            }
+            Err(error) => state.note = error,
+        }
+        state.palette.rechecking = false;
+        return Vec::new();
+    }
     // A command that ran (not a dry-run plan) may have changed status, tags,
     // tests or problems: reload the workspace list so it shows the change.
     let effects = if loaded.plan {
@@ -941,14 +1377,13 @@ pub fn loaded(state: &mut State, loaded: Loaded) -> Vec<Effect> {
     };
     match loaded.result {
         Ok(result) => {
-            state.palette.ready = result.code == Some(0) && result.error.is_none();
-            if loaded.plan && !state.palette.ready {
+            let ready = result.code == Some(0) && result.error.is_none();
+            if loaded.plan && !ready {
                 state.note = "Plan failed; destructive command will not run".into();
             }
             state.palette.result = Some(result);
         }
         Err(error) => {
-            state.palette.ready = false;
             state.palette.result = Some(Box::new(Captured {
                 error: Some(error.clone()),
                 ..Captured::default()
@@ -1097,23 +1532,13 @@ pub fn key(state: &mut State, key: KeyEvent) -> Option<Vec<Effect>> {
         KeyCode::Esc => return Some(super::state::apply(state, Action::Back)),
         KeyCode::Enter => return Some(super::state::apply(state, Action::Accept)),
         KeyCode::Backspace => {
-            if state.palette.pending.is_some() {
-                state.palette.confirmation.pop();
-            } else {
-                state.palette.input.pop();
-                refresh(state);
-            }
+            state.palette.input.pop();
+            refresh(state);
             return Some(Vec::new());
         }
         KeyCode::Char(c) if !key.modifiers.contains(KeyModifiers::CONTROL) => {
-            if state.palette.pending.is_some() {
-                if state.palette.ready {
-                    state.palette.confirmation.push(c);
-                }
-            } else {
-                state.palette.input.push(c);
-                refresh(state);
-            }
+            state.palette.input.push(c);
+            refresh(state);
             return Some(Vec::new());
         }
         _ => {}
@@ -1211,30 +1636,6 @@ pub fn apply(state: &mut State, action: Action) -> Option<Vec<Effect>> {
         return Some(Vec::new());
     }
     state.dirty = true;
-    if state.palette.pending.is_some() {
-        match action {
-            Action::Back => {
-                state.palette.open = false;
-                state.palette.pending = None;
-            }
-            Action::Accept if state.palette.ready && state.palette.confirmation == "y" => {
-                let prepared = state.palette.pending.take().unwrap();
-                return Some(execute(state, prepared));
-            }
-            Action::Page { down: true } => {
-                state.palette.scroll = state
-                    .palette
-                    .scroll
-                    .saturating_add(10)
-                    .min(confirmation_len(&state.palette, state.size.0).saturating_sub(1))
-            }
-            Action::Page { down: false } => {
-                state.palette.scroll = state.palette.scroll.saturating_sub(10)
-            }
-            _ => {}
-        }
-        return Some(Vec::new());
-    }
     match action {
         Action::GuidedForm => {
             return Some(super::flows::from_palette(state));
@@ -1324,23 +1725,6 @@ pub fn apply(state: &mut State, action: Action) -> Option<Vec<Effect>> {
                     state.note = plain_error(&error);
                 }
                 Ok(prepared) => {
-                    if prepared.destructive {
-                        state.palette.ready = prepared.plan.is_none();
-                        state.palette.confirmation.clear();
-                        state.palette.scroll = 0;
-                        state.palette.result = None;
-                        state.palette.epoch = state.palette.epoch.wrapping_add(1);
-                        let effect = prepared.plan.as_ref().map(|argv| {
-                            Effect::Palette(Work {
-                                epoch: state.palette.epoch,
-                                argv: argv.clone(),
-                                plan: true,
-                            })
-                        });
-                        state.palette.running = effect.is_some();
-                        state.palette.pending = Some(prepared);
-                        return Some(effect.into_iter().collect());
-                    }
                     return Some(execute(state, prepared));
                 }
             }
@@ -1428,13 +1812,6 @@ fn argv_lines(palette: &Palette, prepared: &Prepared, width: u16) -> Vec<Line<'s
     lines.push(Line::from(text));
     lines
 }
-fn confirmation_len(palette: &Palette, width: u16) -> usize {
-    palette
-        .pending
-        .as_ref()
-        .map_or(0, |prepared| argv_lines(palette, prepared, width).len())
-        + result_len(palette)
-}
 pub fn result_view(
     palette: &Palette,
     frame: &mut Frame<'_>,
@@ -1493,135 +1870,107 @@ pub fn overlay(
         format!(": {}", doc::clean(&palette.input)),
         theme.accent(),
     ))];
-    let title;
-    if let Some(prepared) = &palette.pending {
-        hits.scroll(
-            popup,
-            super::mouse::Target::Palette,
-            confirmation_len(palette, area.width)
-                .saturating_sub(usize::from(height.saturating_sub(4))),
-        );
-        title = " Confirm | PgUp/PgDn plan | Esc cancel ";
+    let title = " Command palette | Tab insert | Enter run | Ctrl-F form | Esc close suggestions ";
+    // While an argument is still being typed and suggestions match it, an
+    // unresolved word is not an error yet.
+    let typing = !palette.suggestions_closed
+        && !palette.input.ends_with(char::is_whitespace)
+        && palette
+            .choices
+            .get(palette.selected)
+            .is_some_and(|choice| !choice.argument.is_empty());
+    let preview = match preview(state) {
+        Ok(preview) => Line::from(Span::styled(doc::clean(&preview), theme.dim())),
+        Err(_) if typing => Line::from(Span::styled(
+            "Keep typing, or press Tab to insert the highlighted suggestion",
+            theme.dim(),
+        )),
+        Err(error) => Line::from(Span::styled(doc::clean(&error), theme.warning())),
+    };
+    lines.push(preview);
+    if let Some(target) = &target {
         lines.push(Line::from(Span::styled(
-            if palette.ready {
-                format!("Type y then Enter to execute: {}", palette.confirmation)
-            } else if palette.running {
-                "Reviewing plan...".into()
-            } else {
-                "Plan failed; Esc to cancel".into()
-            },
+            doc::clean(target),
             theme.warning(),
         )));
+    }
+    let choice = (!palette.suggestions_closed)
+        .then(|| palette.choices.get(palette.selected))
+        .flatten();
+    let detail = choice.map_or_else(
+        || "Tab shows suggestions".into(),
+        |choice| {
+            if choice.argument.is_empty() {
+                choice.help.clone()
+            } else {
+                format!("Completing {}: {}", choice.argument, choice.help)
+            }
+        },
+    );
+    lines.push(Line::from(Span::styled(doc::clean(&detail), theme.dim())));
+    let start = palette.selected.saturating_sub(2);
+    let rows = Rect::new(
+        popup.x + 1,
+        popup.y + 4 + u16::from(target.is_some()),
+        popup.width.saturating_sub(2),
+        popup
+            .height
+            .saturating_sub(5 + u16::from(target.is_some()))
+            .min(5),
+    );
+    if !palette.suggestions_closed {
+        hits.rows(
+            rows,
+            super::mouse::Target::Palette,
+            start..palette.choices.len(),
+        );
         lines.extend(
-            argv_lines(palette, prepared, area.width)
-                .into_iter()
-                .chain(result_lines(palette))
-                .skip(palette.scroll)
-                .take(usize::from(height.saturating_sub(4))),
-        );
-    } else {
-        title = " Command palette | Tab insert | Enter run | Ctrl-F form | Esc close suggestions ";
-        // While an argument is still being typed and suggestions match it, an
-        // unresolved word is not an error yet.
-        let typing = !palette.suggestions_closed
-            && !palette.input.ends_with(char::is_whitespace)
-            && palette
+            palette
                 .choices
-                .get(palette.selected)
-                .is_some_and(|choice| !choice.argument.is_empty());
-        let preview = match preview(state) {
-            Ok(preview) => Line::from(Span::styled(doc::clean(&preview), theme.dim())),
-            Err(_) if typing => Line::from(Span::styled(
-                "Keep typing, or press Tab to insert the highlighted suggestion",
-                theme.dim(),
-            )),
-            Err(error) => Line::from(Span::styled(doc::clean(&error), theme.warning())),
-        };
-        lines.push(preview);
-        if let Some(target) = &target {
-            lines.push(Line::from(Span::styled(
-                doc::clean(target),
-                theme.warning(),
-            )));
-        }
-        let choice = (!palette.suggestions_closed)
-            .then(|| palette.choices.get(palette.selected))
-            .flatten();
-        let detail = choice.map_or_else(
-            || "Tab shows suggestions".into(),
-            |choice| {
-                if choice.argument.is_empty() {
-                    choice.help.clone()
-                } else {
-                    format!("Completing {}: {}", choice.argument, choice.help)
-                }
-            },
-        );
-        lines.push(Line::from(Span::styled(doc::clean(&detail), theme.dim())));
-        let start = palette.selected.saturating_sub(2);
-        let rows = Rect::new(
-            popup.x + 1,
-            popup.y + 4 + u16::from(target.is_some()),
-            popup.width.saturating_sub(2),
-            popup
-                .height
-                .saturating_sub(5 + u16::from(target.is_some()))
-                .min(5),
-        );
-        if !palette.suggestions_closed {
-            hits.rows(
-                rows,
-                super::mouse::Target::Palette,
-                start..palette.choices.len(),
-            );
-            lines.extend(
-                palette
-                    .choices
-                    .iter()
-                    .enumerate()
-                    .skip(start)
-                    .take(usize::from(rows.height))
-                    .map(|(i, choice)| {
-                        let unavailable = choice
-                            .action
-                            .as_ref()
-                            .is_some_and(|entry| entry.availability.is_err());
-                        let style = if unavailable {
-                            theme.dim()
-                        } else if i == palette.selected {
-                            theme.selection()
-                        } else {
-                            theme.text()
-                        };
-                        let mut spans = vec![Span::styled(
-                            format!(
-                                "{} ",
-                                if i == palette.selected {
-                                    theme.glyphs().folded
+                .iter()
+                .enumerate()
+                .skip(start)
+                .take(usize::from(rows.height))
+                .map(|(i, choice)| {
+                    let unavailable = choice
+                        .action
+                        .as_ref()
+                        .is_some_and(|entry| entry.availability.is_err());
+                    let style = if unavailable {
+                        theme.dim()
+                    } else if i == palette.selected {
+                        theme.selection()
+                    } else {
+                        theme.text()
+                    };
+                    let mut spans = vec![Span::styled(
+                        format!(
+                            "{} ",
+                            if i == palette.selected {
+                                theme.glyphs().folded
+                            } else {
+                                " "
+                            }
+                        ),
+                        style,
+                    )];
+                    spans.extend(doc::clean(&choice.label).chars().enumerate().map(
+                        |(index, ch)| {
+                            Span::styled(
+                                ch.to_string(),
+                                if !unavailable && choice.indices.contains(&index) {
+                                    style
+                                        .patch(theme.accent())
+                                        .add_modifier(ratatui::style::Modifier::UNDERLINED)
                                 } else {
-                                    " "
-                                }
-                            ),
-                            style,
-                        )];
-                        spans.extend(doc::clean(&choice.label).chars().enumerate().map(
-                            |(index, ch)| {
-                                Span::styled(
-                                    ch.to_string(),
-                                    if !unavailable && choice.indices.contains(&index) {
-                                        style
-                                            .patch(theme.accent())
-                                            .add_modifier(ratatui::style::Modifier::UNDERLINED)
-                                    } else {
-                                        style
-                                    },
-                                )
-                            },
-                        ));
-                        Line::from(spans)
-                    }),
-            );
-        }
+                                    style
+                                },
+                            )
+                        },
+                    ));
+                    Line::from(spans)
+                }),
+        );
     }
     let title =
         if let Some(bindings) = bindings.filter(|bindings| !bindings.user.bindings.is_empty()) {
@@ -1674,7 +2023,10 @@ mod tests {
     use super::*;
     use crate::completions::support as completion_support;
     fn press(state: &mut State, code: KeyCode) -> Vec<Effect> {
-        key(state, KeyEvent::new(code, KeyModifiers::NONE)).unwrap()
+        super::super::state::update(
+            state,
+            super::super::state::Msg::Key(KeyEvent::new(code, KeyModifiers::NONE)),
+        )
     }
     #[test]
     fn real_clap_completion_includes_help_nested_options_and_aliases() {
@@ -1839,6 +2191,247 @@ mod tests {
         assert_eq!(split(r#""a\q""#).unwrap(), [r"a\q"]);
     }
     #[test]
+    fn fetched_root_assets_with_no_local_undo_require_exact_yes() {
+        struct Directory(std::path::PathBuf);
+        impl Drop for Directory {
+            fn drop(&mut self) {
+                let _ = std::fs::remove_dir_all(&self.0);
+            }
+        }
+        let mut random = [0; 16];
+        getrandom::fill(&mut random).unwrap();
+        let scratch = std::env::var_os("CARGO_TARGET_DIR")
+            .map(std::path::PathBuf::from)
+            .unwrap_or_else(std::env::temp_dir);
+        let root = scratch.join(format!("cpf-confirm-{:032x}", u128::from_le_bytes(random)));
+        std::fs::create_dir_all(root.join(".cpforge")).unwrap();
+        let root = crate::storage::paths::plain(&std::fs::canonicalize(root).unwrap());
+        let _directory = Directory(root.clone());
+        std::fs::write(root.join("cpforge.toml"), "schema=1\n").unwrap();
+        std::fs::write(
+            root.join(".cpforge/layout.toml"),
+            "schema=1\nlayout='site'\n",
+        )
+        .unwrap();
+        for (url, asset) in [
+            ("https://judge.yosupo.jp/problem/aplusb", "checker.cpp"),
+            ("https://oj.uz/problem/view/IOI18_doll", "attachments.zip"),
+        ] {
+            let crate::sites::Resolved::Problem(problem) = crate::sites::resolve(url).unwrap()
+            else {
+                panic!("problem URL");
+            };
+            let dir = crate::workspace::layout::problem_dir(
+                &root,
+                crate::workspace::layout::Layout::Site,
+                &crate::names::ProblemIdentity::parse(&problem.identity.to_string()).unwrap(),
+            );
+            std::fs::create_dir_all(&dir).unwrap();
+            std::fs::write(
+                dir.join("problem.toml"),
+                format!("schema=1\n[problem]\nid='{}'\n", problem.identity),
+            )
+            .unwrap();
+            let mut state = State::new(true);
+            state.palette.cwd = Some(root.clone());
+            let input = format!("fetch {url}");
+            execute(&mut state, prepare(&input).unwrap());
+            assert_eq!(
+                state.flows.archive.as_ref().unwrap().class,
+                super::super::confirmation::Class::Recoverable
+            );
+            super::super::confirmation::cancel(&mut state);
+            std::fs::write(dir.join(asset), b"previous download").unwrap();
+            execute(&mut state, prepare(&input).unwrap());
+            let review = state.flows.archive.as_ref().unwrap();
+            assert_eq!(
+                review.class,
+                super::super::confirmation::Class::Unrecoverable
+            );
+            assert!(!review.enabled());
+            assert!(review.lines.iter().any(|line| line.contains(asset)));
+            super::super::confirmation::cancel(&mut state);
+            assert_eq!(
+                std::fs::read(dir.join(asset)).unwrap(),
+                b"previous download"
+            );
+        }
+    }
+    #[test]
+    fn command_classification_covers_the_clap_registry_and_mutation_variants() {
+        use super::super::confirmation::Class::{
+            Instant as I, Recoverable as R, Unrecoverable as U,
+        };
+        let cases = [
+            ("fetch https://cses.fi/problemset/task/1", R),
+            ("fetch --history", I),
+            ("listen", I),
+            ("contests atcoder --json", I),
+            ("tabs", I),
+            ("tag . dp", I),
+            ("untag . dp", I),
+            ("mark . solved", I),
+            ("notes .", I),
+            ("ls", I),
+            ("search dp", I),
+            ("stress", I),
+            ("stress ls", I),
+            ("interactor-test", I),
+            ("submit-prep", I),
+            ("submit --source-copy", I),
+            ("archive .", I),
+            ("archive . --apply", R),
+            ("archive . --cleanup delete --apply", R),
+            ("quarantine ls", I),
+            ("quarantine purge", I),
+            ("quarantine purge --apply", U),
+            ("restore p-0123456789abcdef", R),
+            ("config paths", I),
+            ("cache clear", R),
+            ("prune", U),
+            ("completions bash", I),
+            ("doctor", I),
+            ("cmd custom", I),
+            ("build", I),
+            ("run", I),
+            ("test", I),
+            ("test add --input input", I),
+            ("test register tests/input", I),
+            ("test enable sample-1", I),
+            ("test disable sample-1", I),
+            ("test ls", I),
+            ("status", I),
+            ("adopt main.cpp", I),
+            ("ignore '*.tmp'", I),
+            ("fsck", I),
+            ("fsck --apply", U),
+            ("clean", I),
+            ("clean --apply", U),
+            ("gitignore", I),
+            ("gitignore --write", U),
+            ("current", I),
+            ("switch local:p", I),
+            ("edit", I),
+            ("add local", I),
+            ("layout", I),
+            ("layout flat", I),
+            ("layout site --apply", R),
+            ("init", I),
+        ];
+        let mut seen = std::collections::BTreeSet::new();
+        for (input, expected) in cases {
+            let prepared = prepare(input).unwrap_or_else(|error| panic!("{input}: {error}"));
+            assert_eq!(prepared.confirm, expected, "{input}");
+            let matches = tree()
+                .try_get_matches_from(
+                    std::iter::once("cpf".to_owned()).chain(split(input).unwrap()),
+                )
+                .unwrap();
+            seen.insert(matches.subcommand_name().unwrap().to_owned());
+            let mut state = State::new(true);
+            let effects = execute(&mut state, prepared);
+            assert_eq!(
+                state.flows.archive.is_some() || state.palette.pending.is_some(),
+                expected != I,
+                "{input}"
+            );
+            if expected != I {
+                assert!(
+                    effects
+                        .iter()
+                        .all(|e| matches!(e, Effect::Palette(Work { plan: true, .. }))),
+                    "{input}"
+                );
+            }
+        }
+        for command in tree()
+            .get_subcommands()
+            .filter(|command| !matches!(command.get_name(), "ui" | "help"))
+        {
+            assert!(
+                seen.contains(command.get_name()),
+                "{} needs classification coverage",
+                command.get_name()
+            );
+        }
+    }
+    #[test]
+    fn archive_review_binds_targets_after_options_and_preserves_output_mode() {
+        let fixtures: serde_json::Value = serde_json::from_slice(include_bytes!(
+            "../report/wire/fixtures/archive_plan_documents.json"
+        ))
+        .unwrap();
+        for json in [false, true] {
+            let mut state = State::new(true);
+            let input = format!(
+                "archive --cleanup keep local:p --apply{}",
+                if json { " --json" } else { "" }
+            );
+            execute(&mut state, prepare(&input).unwrap());
+            let epoch = state.palette.epoch;
+            loaded(
+                &mut state,
+                Loaded {
+                    epoch,
+                    plan: true,
+                    result: Ok(Box::new(Captured {
+                        code: Some(0),
+                        stdout: serde_json::to_vec(&fixtures[0]).unwrap(),
+                        ..Captured::default()
+                    })),
+                },
+            );
+            let super::super::confirmation::Pending::Palette(prepared) =
+                &state.flows.archive.as_ref().unwrap().pending
+            else {
+                panic!("palette review");
+            };
+            assert_eq!(prepared.argv.iter().any(|arg| arg == "--json"), json);
+            assert_eq!(
+                target(&prepared.argv).unwrap(),
+                Some(Some("local:p".into()))
+            );
+            assert!(prepared.argv.iter().any(|arg| arg == "--plan"));
+        }
+    }
+    #[test]
+    fn malformed_or_explicitly_stale_archive_plans_never_enable_apply() {
+        for input in [
+            "archive local:p --apply".to_owned(),
+            format!("archive local:p --apply --plan {}", "a".repeat(64)),
+        ] {
+            let mut state = State::new(true);
+            execute(&mut state, prepare(&input).unwrap());
+            let epoch = state.palette.epoch;
+            let stdout = if input.contains("--plan") {
+                let fixtures: serde_json::Value = serde_json::from_slice(include_bytes!(
+                    "../report/wire/fixtures/archive_plan_documents.json"
+                ))
+                .unwrap();
+                serde_json::to_vec(&fixtures[0]).unwrap()
+            } else {
+                b"invalid plan".to_vec()
+            };
+            assert!(
+                loaded(
+                    &mut state,
+                    Loaded {
+                        epoch,
+                        plan: true,
+                        result: Ok(Box::new(Captured {
+                            stdout,
+                            code: Some(0),
+                            ..Captured::default()
+                        }))
+                    }
+                )
+                .is_empty()
+            );
+            assert!(state.flows.archive.is_none());
+            assert!(state.note.contains("Plan again"));
+        }
+    }
+    #[test]
     fn jobs_modes_recursive_ui_and_destructive_plans() {
         assert!(prepare("ui").is_err());
         let console = prepare("run --color always").unwrap();
@@ -1859,7 +2452,7 @@ mod tests {
         let prepared = prepare("test --").unwrap();
         assert_eq!(prepared.argv, ["test", "--events", "--"]);
         let prepared = prepare(&format!("archive . --apply --plan {}", "a".repeat(64))).unwrap();
-        assert_eq!(prepared.plan.unwrap(), ["archive", "."]);
+        assert_eq!(prepared.plan.unwrap(), ["archive", ".", "--json"]);
         assert!(!prepare("archive .").unwrap().destructive);
         assert!(!prepare("clean").unwrap().destructive);
         for input in ["prune", "cache clear"] {
@@ -1904,17 +2497,55 @@ mod tests {
         }
     }
     #[test]
-    fn confirmation_waits_for_successful_plan_and_explicit_y() {
+    fn confirmation_waits_for_plan_and_exact_yes_then_checks_again() {
         let mut state = State::new(true);
         open(&mut state);
         state.palette.input = "clean --apply".into();
-        let effects = press(&mut state, KeyCode::Enter);
         assert!(matches!(
-            effects.as_slice(),
+            press(&mut state, KeyCode::Enter).as_slice(),
             [Effect::Palette(Work { plan: true, .. })]
         ));
-        assert!(press(&mut state, KeyCode::Char('y')).is_empty());
-        assert!(press(&mut state, KeyCode::Enter).is_empty());
+        assert!(state.flows.archive.is_none());
+        let complete = |state: &mut State, bytes: &[u8]| {
+            let epoch = state.palette.epoch;
+            loaded(
+                state,
+                Loaded {
+                    epoch,
+                    plan: true,
+                    result: Ok(Box::new(Captured {
+                        code: Some(0),
+                        stdout: bytes.into(),
+                        ..Captured::default()
+                    })),
+                },
+            )
+        };
+        complete(&mut state, b"remove .cpforge/runs/job\n");
+        assert!(state.flows.archive.is_some());
+        for c in "YES".chars() {
+            press(&mut state, KeyCode::Char(c));
+        }
+        assert!(!state.flows.archive.as_ref().unwrap().enabled());
+        for _ in 0..3 {
+            press(&mut state, KeyCode::Backspace);
+        }
+        for c in "yes".chars() {
+            press(&mut state, KeyCode::Char(c));
+        }
+        assert!(matches!(
+            press(&mut state, KeyCode::Enter).as_slice(),
+            [Effect::Palette(Work { plan: true, .. })]
+        ));
+        assert!(matches!(
+            complete(&mut state, b"remove .cpforge/runs/job\n").as_slice(),
+            [Effect::Palette(Work { plan: false, .. })]
+        ));
+    }
+    #[test]
+    fn changed_plan_refuses_apply() {
+        let mut state = State::new(true);
+        execute(&mut state, prepare("clean --apply").unwrap());
         let epoch = state.palette.epoch;
         loaded(
             &mut state,
@@ -1923,23 +2554,33 @@ mod tests {
                 plan: true,
                 result: Ok(Box::new(Captured {
                     code: Some(0),
+                    stdout: b"old plan".into(),
                     ..Captured::default()
                 })),
             },
         );
-        assert!(press(&mut state, KeyCode::Enter).is_empty());
-        press(&mut state, KeyCode::Char('y'));
-        assert!(matches!(
-            press(&mut state, KeyCode::Enter).as_slice(),
-            [Effect::Palette(Work { plan: false, .. })]
-        ));
-        state.palette.running = false;
-        open(&mut state);
-        state.palette.input = "prune".into();
-        assert!(press(&mut state, KeyCode::Enter).is_empty());
-        assert!(state.palette.ready);
-        press(&mut state, KeyCode::Esc);
-        assert!(state.palette.pending.is_none());
+        for c in "yes".chars() {
+            press(&mut state, KeyCode::Char(c));
+        }
+        press(&mut state, KeyCode::Enter);
+        let epoch = state.palette.epoch;
+        assert!(
+            loaded(
+                &mut state,
+                Loaded {
+                    epoch,
+                    plan: true,
+                    result: Ok(Box::new(Captured {
+                        code: Some(0),
+                        stdout: b"new plan".into(),
+                        ..Captured::default()
+                    }))
+                }
+            )
+            .is_empty()
+        );
+        assert!(state.note.contains("Plan changed"));
+        assert!(!state.palette.running);
     }
     #[test]
     fn finished_commands_reload_the_workspace_and_plans_do_not() {
@@ -1968,12 +2609,9 @@ mod tests {
         }
     }
     #[test]
-    fn failed_plan_cannot_be_confirmed_and_confirmation_is_exact() {
+    fn failed_plan_cannot_be_confirmed_and_cache_clear_is_recoverable() {
         let mut state = State::new(true);
-        state.workspace_selection = Some("local:p".into());
-        open(&mut state);
-        state.palette.input = "archive . --apply".into();
-        press(&mut state, KeyCode::Enter);
+        execute(&mut state, prepare("clean --apply").unwrap());
         let epoch = state.palette.epoch;
         loaded(
             &mut state,
@@ -1982,22 +2620,15 @@ mod tests {
                 plan: true,
                 result: Ok(Box::new(Captured {
                     code: Some(8),
-                    stderr: b"refused".to_vec(),
                     ..Captured::default()
                 })),
             },
         );
-        press(&mut state, KeyCode::Char('y'));
-        assert!(press(&mut state, KeyCode::Enter).is_empty());
-        assert!(state.palette.pending.is_some());
-        press(&mut state, KeyCode::Esc);
-        open(&mut state);
-        state.palette.input = "cache clear".into();
-        press(&mut state, KeyCode::Enter);
-        press(&mut state, KeyCode::Char('y'));
-        press(&mut state, KeyCode::Char('n'));
-        assert!(press(&mut state, KeyCode::Enter).is_empty());
-        press(&mut state, KeyCode::Backspace);
+        assert!(state.flows.archive.is_none());
+        assert!(state.palette.pending.is_none());
+        assert!(state.note.contains("Plan failed"));
+        execute(&mut state, prepare("cache clear").unwrap());
+        assert!(state.flows.archive.as_ref().unwrap().enabled());
         assert!(matches!(
             press(&mut state, KeyCode::Enter).as_slice(),
             [Effect::Palette(Work { plan: false, .. })]

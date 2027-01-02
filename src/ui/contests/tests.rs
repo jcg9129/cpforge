@@ -93,6 +93,11 @@ fn tasks(picker: &mut Picker) {
         result: Ok(members),
     });
 }
+fn fetch(picker: &mut Picker) -> Effect {
+    assert_eq!(key(picker, "enter"), Effect::None);
+    assert!(picker.confirmation.is_some());
+    key(picker, "enter")
+}
 fn argv(effect: Effect) -> (Vec<String>, String) {
     let Effect::Fetch { args, first } = effect else {
         panic!("expected fetch: {effect:?}");
@@ -178,7 +183,7 @@ fn all_tasks_default_toggle_filtered_row_select_all_none_and_fetch_request() {
             .iter()
             .all(|row| row.selected)
     );
-    let (all, first) = argv(key(&mut p, "enter"));
+    let (all, first) = argv(fetch(&mut p));
     assert!(!all.iter().any(|arg| arg == "--only"));
     assert_eq!(first, "atcoder:live_a");
     type_query(&mut p, "travel");
@@ -186,7 +191,7 @@ fn all_tasks_default_toggle_filtered_row_select_all_none_and_fetch_request() {
     key(&mut p, "tab");
     key(&mut p, "space");
     assert!(!p.tasks.as_ref().unwrap().rows[1].selected);
-    let (some, _) = argv(key(&mut p, "enter"));
+    let (some, _) = argv(fetch(&mut p));
     assert_eq!(&some[some.len() - 4..], ["--only", "A", "--only", "C"]);
     key(&mut p, "n");
     assert_eq!(key(&mut p, "enter"), Effect::None);
@@ -200,7 +205,7 @@ fn all_tasks_default_toggle_filtered_row_select_all_none_and_fetch_request() {
             .iter()
             .all(|row| row.selected)
     );
-    let (all, _) = argv(key(&mut p, "enter"));
+    let (all, _) = argv(fetch(&mut p));
     assert!(!all.iter().any(|arg| arg == "--only"));
 }
 #[test]
@@ -248,7 +253,7 @@ fn outside_workspace_and_offline_fetch_arguments() {
     assert_eq!(p.note, "open a workspace to fetch (cpf init)");
     p.session.workspace = Some("workspace".into());
     p.session.offline = true;
-    let (args, _) = argv(key(&mut p, "enter"));
+    let (args, _) = argv(fetch(&mut p));
     assert!(args.iter().any(|arg| arg == "--offline"));
     assert!(!p.can_load());
     assert_eq!(p.age(), "offline");
@@ -551,4 +556,20 @@ fn menu_availability_refreshes_for_its_captured_contest() {
         picker.menu.as_ref().unwrap().entries[open].availability,
         Err("The captured contest is no longer available".into())
     );
+}
+
+#[test]
+fn fetch_review_cancels_without_fetch_and_refuses_replaced_tasks() {
+    let mut p = picker(&[]);
+    tasks(&mut p);
+    assert_eq!(key(&mut p, "enter"), Effect::None);
+    assert!(p.confirmation.is_some());
+    assert_eq!(key(&mut p, "esc"), Effect::None);
+    assert_eq!(p.note, "Cancelled; nothing changed");
+    assert!(p.confirmation.is_none());
+    assert_eq!(key(&mut p, "enter"), Effect::None);
+    p.tasks.as_mut().unwrap().rows[0].identity = "local:replacement".into();
+    assert_eq!(key(&mut p, "enter"), Effect::None);
+    assert!(p.note.contains("Selected tasks changed"));
+    assert!(p.confirmation.is_none());
 }

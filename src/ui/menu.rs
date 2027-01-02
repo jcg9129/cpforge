@@ -91,9 +91,7 @@ impl Captured {
         } else {
             None
         };
-        let failure = if state.screen == Screen::Stress && state.stress.confirm.is_some() {
-            state.stress.confirm.clone()
-        } else if state.screen == Screen::Stress {
+        let failure = if state.screen == Screen::Stress {
             state
                 .stress
                 .listing
@@ -403,10 +401,9 @@ pub fn availability(state: &State, target: &Captured, action: Action) -> Result<
             }
             require(session.dir.is_some(), "Retained transcript unavailable")
         }
-        Action::Accept if target.context == Context::StressConfirm => require(
-            state.stress.confirm.is_some(),
-            "No promotion awaiting review",
-        ),
+        Action::Accept if target.context == Context::StressConfirm => {
+            require(false, "Promotion is applied directly")
+        }
         Action::Accept
             if target.context == Context::FormReview && state.flows.archive.is_some() =>
         {
@@ -415,15 +412,15 @@ pub fn availability(state: &State, target: &Captured, action: Action) -> Result<
                     .flows
                     .archive
                     .as_ref()
-                    .is_some_and(|review| review.typed == "yes"),
-                "Type exactly yes in the review first",
+                    .is_some_and(|review| review.enabled()),
+                "Apply is disabled until the review is complete",
             )
         }
         Action::Palette => require(!state.palette.running, "Palette command is still running"),
         Action::Complete => require(!state.palette.choices.is_empty(), "No completion selected"),
         Action::Recall { .. } => require(!state.palette.history.is_empty(), "No command history"),
         Action::Accept if target.context == Context::PaletteConfirm => {
-            require(state.palette.ready, "No successful plan is ready")
+            require(state.flows.archive.is_some(), "No successful plan is ready")
         }
         Action::RunTests { failed: true } => require(
             report.is_some_and(|r| r.tests.iter().any(|t| t.failed())),

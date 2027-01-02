@@ -645,16 +645,17 @@ fn filter_palette_and_guided_fields_receive_q_j_slash_as_text() {
     assert_eq!(form.fields[form.selected].value, "qj/");
     assert!(!guided.quit && !guided.palette.open);
 
-    palette.palette.pending = Some(super::palette::Prepared {
-        argv: Vec::new(),
-        job: false,
-        console: false,
-        destructive: true,
-        plan: None,
-    });
-    palette.palette.ready = true;
+    palette.palette.open = false;
+    palette.flows.archive = Some(super::confirmation::Confirmation::new(
+        &palette,
+        "Delete history".into(),
+        vec![],
+        "Cannot be undone".into(),
+        super::confirmation::Class::Unrecoverable,
+        super::confirmation::Pending::Shell,
+    ));
     type_text(&mut palette, "qj/");
-    assert_eq!(palette.palette.confirmation, "qj/");
+    assert_eq!(palette.flows.archive.as_ref().unwrap().typed, "qj/");
     assert!(!palette.quit);
 }
 
@@ -684,8 +685,10 @@ fn cancellation_and_overlays_keep_input_precedence() {
     state.help = true;
     press(&mut state, KeyCode::Esc);
     assert!(!state.help && !state.quit);
+    assert!(press(&mut state, KeyCode::Char('x')).is_empty());
+    assert!(state.flows.archive.is_some());
     assert!(matches!(
-        press(&mut state, KeyCode::Char('x')).as_slice(),
+        press(&mut state, KeyCode::Enter).as_slice(),
         [Effect::Cancel]
     ));
 }

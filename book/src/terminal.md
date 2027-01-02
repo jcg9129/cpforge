@@ -327,8 +327,54 @@ Workspace screen (or `a`) for the archive form:
 
 ![Archive form](images/generated/ui-archive.svg)
 
-It shows the plan first: what will be copied, where, and what happens to the
-originals. Type `yes` and Enter to apply it.
+Review the form, then press Enter to prepare the archive plan. The popup
+names the captured problem or contest, shows what is copied and what happens
+to the originals, and explains how to restore the snapshot. Click **Apply**
+or press Enter to apply it; **Cancel** or Esc changes nothing.
+
+![Archive Apply/Cancel confirmation](images/generated/ui-archive-confirm.svg)
+
+## Apply and Cancel
+
+Significant changes use the same popup in guided forms, the command palette
+and task selection. The title names the action and captured target; the body
+shows the CLI plan when available, affected paths relative to the workspace,
+and an undo instruction. **Apply** starts focused for recoverable actions.
+Click either button, use Left/Right/Tab to move focus and Enter to press it,
+or use `a` for Apply and `c` or Esc for Cancel. PageUp/PageDown or the mouse
+wheel scroll long plans. Cancel reports “Cancelled; nothing changed”.
+
+An unrecoverable action says **Cannot be undone** in the warning style.
+Type exactly `yes` to enable Apply (`YES` does not work); Cancel remains
+clickable throughout. Alt-a and Alt-c are its direct button shortcuts so
+ordinary letters remain available to the text field. No typed command flag
+bypasses the UI review. If the captured workspace, target or plan changes,
+Apply refuses and asks you to open the action again to plan again.
+
+| Action / palette command | Confirmation | Undo / reason |
+|---|---|---|
+| Archive (`archive --apply`, including resume/close) | Apply/Cancel; exact `yes` if delete cleanup discards files outside the snapshot | `cpf restore <snapshot>`; omitted deleted bytes cannot be restored |
+| Restore | Apply/Cancel | Archive the restored copy; existing destinations are refused |
+| Fetch, including selected contest tasks | Apply/Cancel; exact `yes` if an existing Library Checker `checker.cpp` or oj.uz `attachments.zip` may be replaced | Earlier sample revisions and edited samples remain; register/enable them again. Old downloaded root-asset bytes have no local undo |
+| Force-kill (repeat Cancel), quit or close a work tab with a running/queued job | Apply/Cancel | Open the tab and rerun the job; partial output may remain |
+| `layout <layout> --apply` | Apply/Cancel, CLI move plan | Apply the previous layout again |
+| `cache clear` | Apply/Cancel | Build-cache entries rebuild automatically |
+| `prune` | Exact `yes` | Deletes inactive job history and evicts cache; does **not** prune archive snapshots |
+| `clean --apply` | Exact `yes`, CLI plan | Deletes inactive job reports, transcripts and inputs, plus disposable cache |
+| `quarantine purge --apply` | Exact `yes`, CLI plan | May delete user files omitted from the snapshot |
+| `fsck --apply` | Exact `yes`, CLI inspection | Repairs/removes records, including orphan facts and malformed fetch journals, without a snapshot |
+| `gitignore --write` | Exact `yes`, generated patterns | Replaces the managed block, which may contain user edits; outside bytes are preserved |
+| Switch, mark/status, tag/untag, watch/cancel-on-change toggles | Immediate, note line | Switch or set the previous value again; untag/tag reverses tag edits |
+| Tab navigation/reordering; close idle tab | Immediate | Reopen or move the tab again |
+| Promote stress input; `test add/register/enable/disable` | Immediate, note line | Promotion creates a new test; `cpf test disable <id>` disables it. No CLI test-removal command exists |
+| Open/view/edit/browser/notes, navigation, pickers, selection, comparisons, refresh | Immediate | Opening notes creates its template only if absent; editors keep their own save/undo behavior |
+| Build/run/test/stress/replay, configured `cmd`, submit/source copy | Normal job admission; first Cancel is immediate | New jobs/versions use exclusive destinations; configured programs have their configured behavior |
+| Add/init/adopt, listen, metadata queries, doctor/config/completions, read-only archive/clean/fsck/layout/quarantine/fetch-history/gitignore | Immediate | Additions refuse existing destinations; inspection does not apply its plan. `archive`, `clean` and `fsck` previews skip recovery |
+
+Every UI action descriptor has an explicit confirmation class. The current
+CLI has no snapshot-pruning command and no command that removes test files or
+a tag database; untag edits reversible tag membership. Automatically rebuilt
+cache contents are recoverable; historical job outputs are not.
 
 ## Fetch problems
 
@@ -383,7 +429,8 @@ selection. It freezes the target when you submit, so later switches cannot
 redirect a queued command. An explicit target also works:
 `--problem 1-c test --case sample-1`.
 
-Destructive commands keep their existing review and confirmation.
+Commands that need confirmation show `Enter shows what will change` in the
+preview, including when you explicitly type a CLI prompt-skipping flag.
 The palette parses quotes like a shell but never runs one. Output stays on a
 result screen you can scroll with PageUp / PageDown; Esc returns.
 

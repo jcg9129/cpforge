@@ -5,7 +5,7 @@ use std::{io::Read, sync::atomic::AtomicBool};
 use clap::Parser;
 use ratatui::{
     Frame,
-    crossterm::event::{KeyCode, KeyEvent, KeyModifiers},
+    crossterm::event::{KeyCode, KeyEvent},
     layout::Rect,
     text::Line,
     widgets::{Block, Borders, Paragraph},
@@ -37,26 +37,7 @@ pub struct Model {
     pub terminal: Vec<String>,
     pub archive: Option<Confirmation>,
 }
-#[derive(Debug)]
-pub struct Confirmation {
-    // Bind approval to this guided screen, even if stale state is retained.
-    pub epoch: u64,
-    pub argv: Vec<String>,
-    pub hash: String,
-    pub typed: String,
-}
-impl Confirmation {
-    fn apply(&self) -> doc::Result<Vec<String>> {
-        if self.typed != "yes" {
-            return Err("Type exactly yes to apply the reviewed plan".into());
-        }
-        let mut argv = self.argv.clone();
-        argv.extend(["--apply".into(), "--plan".into(), self.hash.clone()]);
-        // A confirmation can never bypass the same parser used by the palette.
-        palette::prepare(&forms::command_line(&argv))?;
-        Ok(argv)
-    }
-}
+pub use super::confirmation::Confirmation;
 #[derive(Debug)]
 pub enum Work {
     Capture {
@@ -81,6 +62,7 @@ pub struct Loaded {
 }
 #[derive(Debug)]
 pub struct Output {
+    pub irreversible: bool,
     pub lines: Vec<String>,
     pub hash: Option<String>,
     pub submit_url: Option<String>,
@@ -177,12 +159,14 @@ pub fn inspect(state: &mut State) -> Vec<Effect> {
         epoch: state.flows.epoch,
     }))]
 }
-fn capture(state: &mut State, argv: Vec<String>, plan: bool) -> Vec<Effect> {
+pub(super) fn capture(state: &mut State, argv: Vec<String>, plan: bool) -> Vec<Effect> {
     state.flows.archive = None;
     if plan {
         state.flows.title = "Archive plan".into();
     } else if argv.first().is_some_and(|command| command == "fetch") {
         state.flows.title = "Fetch result".into();
+    } else if argv.first().is_some_and(|command| command == "archive") {
+        state.flows.title = "Archive result".into();
     }
     state.flows.running = true;
     state.busy = true;
@@ -252,14 +236,7 @@ pub fn submit(state: &mut State) -> Vec<Effect> {
 }
 
 pub(super) fn confirmation_shown(state: &State) -> bool {
-    state.screen == Screen::Guided
-        && state.flows.form.is_none()
-        && !state.flows.stage
-        && state
-            .flows
-            .archive
-            .as_ref()
-            .is_some_and(|confirm| confirm.epoch == state.flows.epoch)
+    super::confirmation::shown(state)
 }
 pub fn text_focused(state: &State) -> bool {
     state.screen == Screen::Guided
@@ -302,22 +279,6 @@ pub fn key(state: &mut State, key: KeyEvent) -> Option<Vec<Effect>> {
             form.validate_focused();
         }
         return Some(action.map_or_else(Vec::new, |action| super::state::apply(state, action)));
-    }
-    let confirming = confirmation_shown(state);
-    if let Some(confirm) = state.flows.archive.as_mut().filter(|_| confirming) {
-        match key.code {
-            KeyCode::Char(c)
-                if !key.modifiers.contains(KeyModifiers::CONTROL) && confirm.typed.len() < 64 =>
-            {
-                confirm.typed.push(c);
-                return Some(Vec::new());
-            }
-            KeyCode::Backspace => {
-                confirm.typed.pop();
-                return Some(Vec::new());
-            }
-            _ => {}
-        }
     }
     Some(
         KeyMap::defaults()
@@ -386,9 +347,6 @@ pub fn apply(state: &mut State, action: Action) -> Option<Vec<Effect>> {
                     };
                     // Fetch needs its interpreted result and workspace refresh;
                     // all other commands use precisely the palette execution path.
-                    if form.command == "fetch" {
-                        return Some(capture(state, argv, false));
-                    }
                     let previous = state.flows.previous;
                     state.flows.form = None;
                     state.screen = previous;
@@ -400,22 +358,6 @@ pub fn apply(state: &mut State, action: Action) -> Option<Vec<Effect>> {
         }
         return Some(Vec::new());
     }
-    let running = state.flows.running;
-    let confirming = confirmation_shown(state);
-    if action == Action::Accept
-        && !running
-        && let Some(confirm) = state.flows.archive.as_mut().filter(|_| confirming)
-    {
-        match confirm.apply() {
-            Ok(argv) => {
-                state.flows.archive = None;
-                state.flows.title = "Archive result".into();
-                return Some(capture(state, argv, false));
-            }
-            Err(error) => state.note = error,
-        }
-    }
-
     if action == Action::Quit && state.flows.archive.is_none() {
         state.quit = true;
     }
@@ -489,7 +431,19 @@ pub fn plan(bytes: &[u8]) -> doc::Result<Output> {
     {
         return Err("Invalid archive plan hash".into());
     }
-    let mut lines = vec![format!("Plan: {hash}")];
+    let mut lines = vec!["Archive plan".into()];
+    if let Some(identity) = value["target"]["identity"].as_str() {
+        lines.push(format!("Target identity: {}", doc::clean(identity)));
+    }
+    if value["target"]["kind"] == "contest" {
+        lines.push(format!(
+            "Target argument: contest:{}",
+            string(&value["target"], "dir")?
+        ));
+    }
+    if let Some(dir) = value["target"]["dir"].as_str() {
+        lines.push(format!("Workspace target: {}/", doc::clean(dir)));
+    }
     for problem in doc::array(doc::member(&value, "problems")?)? {
         lines.push(format!(
             "{} | {} | cleanup {}",
@@ -501,8 +455,17 @@ pub fn plan(bytes: &[u8]) -> doc::Result<Output> {
             lines.push(doc::clean(reason));
         }
         lines.push(format!(
-            "Destination: {}",
-            doc::clean(&problem["destination"].to_string())
+            "Create snapshot: {}/{}",
+            doc::clean(
+                problem["destination"]["root"]["utf8"]
+                    .as_str()
+                    .unwrap_or("<archive root>")
+            ),
+            doc::clean(
+                problem["destination"]["path"]
+                    .as_str()
+                    .unwrap_or("<snapshot>")
+            )
         ));
         for class in doc::array(doc::member(problem, "classes")?)? {
             let files = crate::report::wire::read::read_u32(doc::member(class, "files")?)
@@ -519,19 +482,49 @@ pub fn plan(bytes: &[u8]) -> doc::Result<Output> {
                 if kept { "keep" } else { "discard" }
             ));
         }
-        for key in ["other_files", "omissions", "externals", "contests"] {
-            for entry in doc::array(doc::member(problem, key)?)? {
-                lines.push(format!("{key}: {}", doc::clean(&entry.to_string())));
-            }
+        for entry in doc::array(doc::member(problem, "other_files")?)? {
+            lines.push(format!("Other file: {}", doc::clean(doc::text(entry)?)));
+        }
+        for entry in doc::array(doc::member(problem, "omissions")?)? {
+            lines.push(format!(
+                "Not in snapshot: {} {} files",
+                entry["count"],
+                string(entry, "what")?
+            ));
+        }
+        for entry in doc::array(doc::member(problem, "externals")?)? {
+            lines.push(format!(
+                "External {}: {}",
+                string(entry, "kind")?,
+                doc::summary_head(&entry["value"])
+            ));
+        }
+        for entry in doc::array(doc::member(problem, "contests")?)? {
+            lines.push(format!(
+                "Update contest membership: {}",
+                doc::clean(doc::text(entry)?)
+            ));
         }
         if let Some(warning) = problem["delete_warning"].as_str() {
             lines.push(doc::clean(warning));
         }
     }
     for warning in doc::array(doc::member(&value, "warnings")?)? {
-        lines.push(format!("Warning: {}", doc::clean(&warning.to_string())));
+        lines.push(format!(
+            "Warning: {}",
+            doc::clean(warning.as_str().unwrap_or("Archive warning"))
+        ));
     }
+    let irreversible = value["problems"].as_array().is_some_and(|problems| {
+        problems.iter().any(|p| {
+            p["cleanup"] == "delete"
+                && p["omissions"]
+                    .as_array()
+                    .is_some_and(|omissions| !omissions.is_empty())
+        })
+    });
     Ok(Output {
+        irreversible,
         lines,
         hash: Some(hash),
         submit_url: None,
@@ -580,6 +573,7 @@ pub fn fetch(bytes: &[u8]) -> doc::Result<Output> {
         lines.push("Fetch cancelled; committed changes are retained".into());
     }
     Ok(Output {
+        irreversible: false,
         lines,
         hash: None,
         submit_url: None,
@@ -627,6 +621,7 @@ pub fn archive(bytes: &[u8]) -> doc::Result<Output> {
         }
     }
     Ok(Output {
+        irreversible: false,
         lines,
         hash: None,
         submit_url: None,
@@ -635,6 +630,7 @@ pub fn archive(bytes: &[u8]) -> doc::Result<Output> {
 pub fn stage(value: &Value) -> doc::Result<Output> {
     if let Some(message) = refusal(value)? {
         return Ok(Output {
+            irreversible: false,
             lines: vec![message],
             hash: None,
             submit_url: None,
@@ -710,6 +706,7 @@ pub fn stage(value: &Value) -> doc::Result<Output> {
         lines.push(doc::summary_head(summary));
     }
     Ok(Output {
+        irreversible: false,
         lines: lines.into_iter().map(|s| doc::clean(&s)).collect(),
         hash: None,
         submit_url,
@@ -759,6 +756,7 @@ fn capture_output(output: &Captured, argv: &[String], is_plan: bool) -> Output {
         fetch(&output.stdout)
     } else {
         return Output {
+            irreversible: false,
             lines: captured_lines(output),
             hash: None,
             submit_url: None,
@@ -774,8 +772,12 @@ fn capture_output(output: &Captured, argv: &[String], is_plan: bool) -> Output {
         }
         Err(error) => {
             let mut lines = vec![doc::clean(&error)];
+            if argv.first().is_some_and(|arg| arg == "archive") && !is_plan {
+                lines.push("Open Archive again to plan again after reviewing this refusal".into());
+            }
             lines.extend(captured_lines(output));
             Output {
+                irreversible: false,
                 lines,
                 hash: None,
                 submit_url: None,
@@ -816,6 +818,7 @@ pub fn work(runner: &ProcessRunner, work: Work, stop: &AtomicBool) -> Loaded {
             stage: false,
             plan: None,
             result: Ok(Output {
+                irreversible: false,
                 lines: doctor::load(runner, stop),
                 hash: None,
                 submit_url: None,
@@ -856,21 +859,63 @@ pub fn loaded(state: &mut State, loaded: Loaded) -> Vec<Effect> {
                 state.flows.submit_url = output.submit_url;
                 state.flows.stage_summary = true;
             }
-            if let Some(argv) = loaded.plan {
+            if let Some(mut argv) = loaded.plan {
+                if let Some(identity) = output
+                    .lines
+                    .iter()
+                    .find_map(|line| line.strip_prefix("Target argument: "))
+                    .or_else(|| {
+                        output
+                            .lines
+                            .iter()
+                            .find_map(|line| line.strip_prefix("Target identity: "))
+                    })
+                    && let Some(target) = argv.get_mut(1)
+                {
+                    *target = identity.into();
+                }
                 if let Some(hash) = output.hash {
-                    let mut apply = argv.clone();
-                    apply.extend(["--apply".into(), "--plan".into(), hash.clone()]);
-                    state.flows.lines = vec![format!(
-                        "Apply argv: {}",
-                        forms::preview(&apply, state.palette.config.as_deref())
-                    )];
-                    state.flows.lines.extend(output.lines);
-                    state.flows.archive = Some(Confirmation {
-                        epoch: loaded.epoch,
-                        argv,
-                        hash,
-                        typed: String::new(),
-                    });
+                    state.flows.lines = output.lines;
+                    if let Some(identity) = state
+                        .flows
+                        .lines
+                        .iter()
+                        .find_map(|line| line.strip_prefix("Target identity: "))
+                        && let Some(path) = super::confirmation::problem_path(state, identity)
+                        && let Some(line) = state
+                            .flows
+                            .lines
+                            .iter_mut()
+                            .find(|line| line.starts_with("Workspace target: "))
+                    {
+                        *line = format!("Workspace target: {path}/");
+                    }
+                    let target = argv.get(1).cloned().unwrap_or_else(|| "workspace".into());
+                    let mut confirm = Confirmation::new(
+                        state,
+                        if let Some(contest) = target.strip_prefix("contest:") {
+                            format!("Archive contest {contest}")
+                        } else {
+                            format!("Archive problem {}", super::format::name(&target))
+                        },
+                        state.flows.lines.clone(),
+                        if output.irreversible {
+                            "Cannot be undone: omitted files will be deleted"
+                        } else {
+                            "Undo: cpf restore <snapshot> (snapshot ID is shown after Apply)"
+                        }
+                        .into(),
+                        if output.irreversible {
+                            super::confirmation::Class::Unrecoverable
+                        } else {
+                            super::confirmation::Class::Recoverable
+                        },
+                        super::confirmation::Pending::Archive,
+                    );
+                    confirm.epoch = loaded.epoch;
+                    confirm.argv = argv;
+                    confirm.hash = hash;
+                    state.flows.archive = Some(confirm);
                 } else {
                     state.flows.lines = output.lines;
                 }
@@ -979,17 +1024,6 @@ pub fn view(state: &State, frame: &mut Frame<'_>, area: Rect, theme: Theme) {
     if state.flows.running {
         text.push("Running...".into());
     }
-    if let Some(confirm) = state
-        .flows
-        .archive
-        .as_ref()
-        .filter(|_| confirmation_shown(state))
-    {
-        text.push(format!(
-            "Type exactly yes then Enter to apply: {}",
-            doc::clean(&confirm.typed)
-        ));
-    }
     text.extend(state.flows.lines.iter().map(|line| doc::clean(line)));
     let wrapped: Vec<_> = text
         .into_iter()
@@ -1043,7 +1077,7 @@ pub fn view(state: &State, frame: &mut Frame<'_>, area: Rect, theme: Theme) {
 mod tests {
     use super::super::state::{self, Msg};
     use super::*;
-    use ratatui::{Terminal, backend::TestBackend, style::Color};
+    use ratatui::{Terminal, backend::TestBackend, crossterm::event::KeyModifiers, style::Color};
 
     const STAGE: &[u8] = include_bytes!("../../tests/fixtures/submit/submit_stage.json");
     fn press(state: &mut State, code: KeyCode) -> Vec<Effect> {
@@ -1099,7 +1133,51 @@ mod tests {
     }
 
     #[test]
-    fn archive_requires_exact_yes_and_applies_the_reviewed_hash() {
+    fn delete_cleanup_requires_yes_only_when_snapshot_omits_files() {
+        let fixtures: serde_json::Value = serde_json::from_slice(include_bytes!(
+            "../report/wire/fixtures/archive_plan_documents.json"
+        ))
+        .unwrap();
+        let mut state = State::new(true);
+        open(&mut state, "archive");
+        state.flows.form = None;
+        let output = plan(&serde_json::to_vec(&fixtures[1]).unwrap()).unwrap();
+        assert!(output.irreversible);
+        let epoch = state.flows.epoch;
+        loaded(
+            &mut state,
+            Loaded {
+                epoch,
+                stage: false,
+                plan: Some(vec!["archive".into(), "local:p".into(), "--json".into()]),
+                result: Ok(output),
+            },
+        );
+        let review = state.flows.archive.as_ref().unwrap();
+        assert_eq!(
+            review.class,
+            super::super::confirmation::Class::Unrecoverable
+        );
+        assert!(!review.enabled());
+        assert!(review.undo.contains("Cannot be undone"));
+        assert!(
+            review
+                .lines
+                .iter()
+                .any(|line| line.contains("Not in snapshot: 1 notes files"))
+        );
+        super::super::confirmation::answer(&mut state, true);
+        assert!(!state.flows.running);
+        for c in "yes".chars() {
+            press(&mut state, KeyCode::Char(c));
+        }
+        assert!(matches!(
+            press(&mut state, KeyCode::Enter).as_slice(),
+            [Effect::Flows(_)]
+        ));
+    }
+    #[test]
+    fn archive_apply_button_applies_the_reviewed_hash() {
         let mut state = State::new(true);
         planned(&mut state);
         assert!(
@@ -1109,23 +1187,8 @@ mod tests {
                 .iter()
                 .any(|line| line.contains("2") || line.contains("files"))
         );
-        assert!(press(&mut state, KeyCode::Enter).is_empty());
-        for c in "y".chars() {
-            press(&mut state, KeyCode::Char(c));
-        }
-        assert!(press(&mut state, KeyCode::Enter).is_empty());
-        assert!(state.flows.archive.is_some());
-        press(&mut state, KeyCode::Backspace);
-        for c in "YES".chars() {
-            press(&mut state, KeyCode::Char(c));
-        }
-        assert!(press(&mut state, KeyCode::Enter).is_empty());
-        for _ in 0..3 {
-            press(&mut state, KeyCode::Backspace);
-        }
-        for c in "yes".chars() {
-            press(&mut state, KeyCode::Char(c));
-        }
+        assert!(state.flows.archive.as_ref().unwrap().enabled());
+        assert!(!state.flows.archive.as_ref().unwrap().cancel);
         let effects = press(&mut state, KeyCode::Enter);
         let [Effect::Flows(work)] = effects.as_slice() else {
             panic!("expected archive apply")
@@ -1167,6 +1230,7 @@ mod tests {
                 stage: false,
                 plan: Some(Vec::new()),
                 result: Ok(Output {
+                    irreversible: false,
                     lines: vec!["Refused: busy".into()],
                     hash: None,
                     submit_url: None,
@@ -1225,7 +1289,7 @@ mod tests {
                 "stale" => state.flows.epoch = state.flows.epoch.wrapping_add(1),
                 _ => state.flows.stage = true,
             }
-            assert!(!text_focused(&state), "{other}");
+
             assert!(press(&mut state, KeyCode::Enter).is_empty(), "{other}");
             assert!(!state.busy && !state.flows.running, "{other}");
         }
@@ -1411,7 +1475,7 @@ mod tests {
         for c in "yes".chars() {
             press(&mut state, KeyCode::Char(c));
         }
-        assert_eq!(state.flows.archive.as_ref().unwrap().typed, "yes");
+        assert!(state.flows.archive.as_ref().unwrap().enabled());
         press(&mut state, KeyCode::Esc);
         assert_eq!(state.screen, Screen::Problem);
         assert!(state.flows.archive.is_none());
@@ -1603,6 +1667,7 @@ mod tests {
                             stage(&crate::report::wire::read::read_json(STAGE).unwrap()).unwrap()
                         }
                         _ => Output {
+                            irreversible: false,
                             lines: vec![
                                 "[Capabilities]".into(),
                                 "[Toolchains]".into(),

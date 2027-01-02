@@ -321,7 +321,7 @@ fn status_is_read_only_even_while_the_lock_is_held() {
 }
 
 #[test]
-fn clean_plan_takes_the_lock_and_recovers_but_removes_nothing() {
+fn clean_plan_takes_the_lock_without_recovery_or_removal() {
     let workspace = Workspace::new();
     let runs = workspace.path(&[".cpforge", "runs"]);
     let finished = runs.join("20261120230104123-0000000000000001");
@@ -348,9 +348,8 @@ fn clean_plan_takes_the_lock_and_recovers_but_removes_nothing() {
         1,
         "{stdout}"
     );
-    // The plan performs the universal leftover recovery of the lock...
-    assert!(!leftover.exists());
-    // ...but selects and renames nothing.
+    // Reviewing and cancelling a plan must leave even recovery leftovers alone.
+    assert!(leftover.exists());
     let before = workspace.snapshot();
     workspace.ok(&["clean"]);
     assert_eq!(workspace.snapshot(), before);
@@ -1222,7 +1221,7 @@ fn fsck_never_follows_or_removes_links_in_reserved_trees() {
 }
 
 #[test]
-fn fsck_both_modes_perform_the_shared_leftover_recovery() {
+fn fsck_preview_preserves_leftovers_and_apply_recovers_them() {
     for apply in [false, true] {
         let workspace = Workspace::new();
         let temporary = ".cpf-tmp-00000000000000000000000000000000";
@@ -1237,13 +1236,17 @@ fn fsck_both_modes_perform_the_shared_leftover_recovery() {
         } else {
             workspace.ok(&["fsck"]);
         }
-        assert!(!workspace.path(&[".cpforge", temporary]).exists());
-        assert!(
-            !workspace
+        assert_eq!(workspace.path(&[".cpforge", temporary]).exists(), !apply);
+        assert_eq!(
+            workspace
                 .path(&[".cpforge", "facts", "A", temporary])
-                .exists()
+                .exists(),
+            !apply
         );
-        assert!(!workspace.path(&[".cpforge", "staging", "old"]).exists());
+        assert_eq!(
+            workspace.path(&[".cpforge", "staging", "old"]).exists(),
+            !apply
+        );
         assert!(workspace.path(&["problems", "A", "main.py"]).is_file());
     }
 }

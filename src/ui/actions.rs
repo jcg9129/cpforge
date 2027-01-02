@@ -325,6 +325,7 @@ pub struct Descriptor {
     pub scope: Scope,
     pub target: TargetKind,
     pub section: Section,
+    pub confirm: super::confirmation::Class,
 }
 impl Descriptor {
     pub fn applies(self, context: Context) -> bool {
@@ -505,6 +506,11 @@ fn build_descriptors() -> Vec<Descriptor> {
                 scope: row.scope,
                 target,
                 section,
+                confirm: if *action == Action::Open && row.scope == Scope::Context(Context::Tasks) {
+                    super::confirmation::Class::FetchOverwrite
+                } else {
+                    confirm_class(*action)
+                },
             });
         }
     }
@@ -522,4 +528,86 @@ pub fn pure_navigation(action: Action) -> bool {
             | Action::LeftEdge
             | Action::Page { .. }
     )
+}
+
+/// Exhaustive on purpose: adding an action requires an explicit safety decision.
+pub fn confirm_class(action: Action) -> super::confirmation::Class {
+    use super::confirmation::Class;
+    match action {
+        Action::Archive => Class::Recoverable,
+        Action::Fetch => Class::FetchOverwrite,
+        Action::Quit | Action::TabClose => Class::WhenRunning,
+        Action::CancelJob => Class::WhenRunning,
+        Action::Interrupt => Class::WhenRunning,
+        Action::Actions
+        | Action::Unfold
+        | Action::Add
+        | Action::Contests
+        | Action::SetStatus
+        | Action::Tags
+        | Action::Notes
+        | Action::GoProblem
+        | Action::FindTest
+        | Action::FindFailure
+        | Action::ChooseTests
+        | Action::TabNext
+        | Action::TabPrev
+        | Action::TabGo { .. }
+        | Action::TabAdd
+        | Action::TabMoveLeft
+        | Action::TabMoveRight
+        | Action::Palette
+        | Action::GuidedForm
+        | Action::Move { .. }
+        | Action::SelectTest { .. }
+        | Action::Workspace
+        | Action::LastStderr
+        | Action::Help
+        | Action::Complete
+        | Action::Recall { .. }
+        | Action::Accept
+        | Action::Back
+        | Action::Watch
+        | Action::CancelOnChange
+        | Action::Doctor
+        | Action::History
+        | Action::Open
+        | Action::OpenUrl
+        | Action::Switch
+        | Action::Fold
+        | Action::RunTests { .. }
+        | Action::DebugTests
+        | Action::Filter
+        | Action::Edit
+        | Action::Refresh
+        | Action::StageSubmit
+        | Action::Stress
+        | Action::Timeline
+        | Action::RunSelectedTest
+        | Action::Rerun
+        | Action::CopySource
+        | Action::Focus
+        | Action::DetailTab { .. }
+        | Action::Horizontal { .. }
+        | Action::LeftEdge
+        | Action::Diff
+        | Action::Whitespace
+        | Action::Page { .. }
+        | Action::Mark
+        | Action::Compare
+        | Action::NewSearch
+        | Action::Replay { .. }
+        | Action::Promote
+        | Action::OpenInput
+        | Action::Field { .. }
+        | Action::ToggleValue
+        | Action::SelectAll
+        | Action::SelectNone
+        | Action::ChooseValue { .. }
+        | Action::Direction
+        | Action::Boundary { .. }
+        | Action::Marker { .. }
+        | Action::Playback { .. }
+        | Action::Divergence => Class::Instant,
+    }
 }

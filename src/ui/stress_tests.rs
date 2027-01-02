@@ -329,19 +329,15 @@ fn shrink_events_and_report_extract_only_improving_steps() {
     assert!(shrink.incomplete);
 }
 #[test]
-fn key_dispatch_confirmation_refresh_and_previous_screen() {
+fn key_dispatch_promotes_without_confirmation_and_refreshes() {
     let mut state = State::new(false);
     state.problem = Some("local:p".into());
     state.screen = Screen::Problem;
     assert!(!press(&mut state, KeyCode::Char('S')).is_empty());
     assert_eq!(state.screen, Screen::Stress);
     state.stress.listing = listing();
-    press(&mut state, KeyCode::Char('p'));
-    assert_eq!(state.stress.confirm.as_deref(), Some(ID));
-    press(&mut state, KeyCode::Esc);
-    assert!(!state.busy);
-    press(&mut state, KeyCode::Char('p'));
-    let effects = press(&mut state, KeyCode::Enter);
+    let effects = press(&mut state, KeyCode::Char('p'));
+    assert!(state.flows.archive.is_none());
     assert!(state.busy);
     assert!(
         matches!(effects.as_slice(), [Effect::Stress(work)] if matches!(work.as_ref(), Work::Promote { id, .. } if id == ID))

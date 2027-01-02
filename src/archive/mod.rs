@@ -305,7 +305,11 @@ fn plan(
     let cwd = std::env::current_dir().map_err(|e| Error::Workspace(e.to_string()))?;
     let root = crate::workspace::find_root(&cwd)?;
     let lock = storage::WorkspaceLock::new(&root)?;
-    let guard = lock.acquire("archive plan")?;
+    let guard = if args.apply {
+        lock.acquire("archive plan")?
+    } else {
+        lock.inspect("archive plan")?
+    };
     crate::workspace_commands::recovery_warnings(&guard);
     let root = guard.root().to_path_buf();
     let selected = selection::resolve_argument(

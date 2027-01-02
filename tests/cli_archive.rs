@@ -2032,3 +2032,13 @@ mod readers;
 #[cfg(feature = "storage-test-hooks")]
 #[path = "cli_archive/refetch.rs"]
 mod refetch;
+
+#[test]
+fn reviewing_an_archive_plan_preserves_recovery_leftovers() {
+    let f = Fixture::new();
+    let leftover = ".cpforge/.cpf-tmp-00000000000000000000000000000000";
+    f.write(leftover, "pending recovery");
+    let plan = f.plan(&[]);
+    assert_eq!(plan["target"]["identity"], "local:p");
+    assert_eq!(fs::read(f.path(leftover)).unwrap(), b"pending recovery");
+}

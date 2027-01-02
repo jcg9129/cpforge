@@ -426,6 +426,14 @@ def run(cpf, env, cwd, *args, expected=0):
 
 def setup(recipe, root, cpf, env):
     """Each capture gets a fresh workspace; only public synthetic pages are read."""
+    if recipe == "ui-archive-confirm":
+        work = setup("ui", root, cpf, env)
+        archive = root / "archive"
+        archive.mkdir()
+        config = Path(env["XDG_CONFIG_HOME"]) / "cpforge/config.toml"
+        with config.open("a") as file:
+            file.write("\n[archive]\nroots = [" + json.dumps(str(archive)) + "]\ncleanup = \"quarantine\"\n")
+        return work
     if recipe == "ui-light":
         work = setup("ui", root, cpf, env)
         write(work, "light-user.toml", 'schema = 1\ndefault_language = "cpp"\n[ui.theme]\npreset = "light"\n')

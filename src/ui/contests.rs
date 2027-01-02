@@ -184,6 +184,10 @@ impl Picker {
         if let Some(menu) = &self.menu {
             super::menu::draw_menu(menu, &self.hits, frame, frame.area(), theme);
         }
+        if let Some(state) = &self.confirmation {
+            state.mouse.hits.clear();
+            super::confirmation::view(state, frame, frame.area(), theme);
+        }
         let url = self
             .tasks
             .as_ref()

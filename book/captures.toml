@@ -314,6 +314,27 @@ keys = "a"
 wait = "Guided form"
 
 [[capture]]
+id = "ui-archive-confirm"
+columns = 100
+lines = 32
+setup = "ui-archive-confirm"
+cwd = "."
+command = "cpf ui"
+[[capture.steps]]
+wait = "Problems"
+absent = ["Loading"]
+[[capture.steps]]
+keys = "a"
+wait = "Guided form"
+[[capture.steps]]
+keys = "\r"
+wait = "Enter review/run"
+[[capture.steps]]
+keys = "\r"
+wait = "[ Apply ]"
+contains = ["Archive problem", "Undo: cpf restore", "[ Cancel ]"]
+
+[[capture]]
 id = "ui-result"
 columns = 100
 lines = 32

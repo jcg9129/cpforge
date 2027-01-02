@@ -666,7 +666,11 @@ pub(in crate::archive) fn run(txn: &str, apply: bool) -> Result<ExitCode, Error>
         return Err(invalid("transaction missing"));
     }
     let lock = storage::WorkspaceLock::new(&workspace)?;
-    let guard = lock.acquire("archive close")?;
+    let guard = if apply {
+        lock.acquire("archive close")?
+    } else {
+        lock.inspect("archive close plan")?
+    };
     crate::workspace_commands::recovery_warnings(&guard);
     // Rule R may have completed an interrupted teardown on acquisition.
     if !exists(&path)? {

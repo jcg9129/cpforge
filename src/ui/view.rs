@@ -502,6 +502,7 @@ pub(super) fn view_in(state: &mut State, frame: &mut Frame<'_>, area: Rect) {
     );
     super::menu::draw(state, frame, area, theme);
     super::picker::choices::draw(state, frame, area, theme);
+    super::confirmation::view(state, frame, body, theme);
     let url = if let Some(submission) = &state.submission {
         submission.url.as_deref()
     } else if super::browser::stage_result(state) {

@@ -128,12 +128,16 @@ fn ignore_block(bytes: &[u8], patterns: &[u8]) -> Result<Vec<u8>, &'static str> 
 
 /// `cpf clean [--apply]`: storage §6.3 pruning with a zero retention budget,
 /// plus `.cpforge/cache/`. Both modes take the workspace lock (and so perform
-/// the universal leftover recovery); the plan selects and renames nothing.
+/// recovery only on Apply); the plan selects and renames nothing.
 pub(crate) fn clean(apply: bool) -> Result<ExitCode, Error> {
     use std::fmt::Write as _;
     let root = root()?;
     let lock = WorkspaceLock::new(&root)?;
-    let guard = lock.acquire("clean")?;
+    let guard = if apply {
+        lock.acquire("clean")?
+    } else {
+        lock.inspect("clean plan")?
+    };
     if let Some(warning) = guard.recovery_warning() {
         for (path, error) in warning.paths.iter().zip(&warning.errors) {
             crate::stderrln!(

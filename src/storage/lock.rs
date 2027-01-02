@@ -100,6 +100,23 @@ impl WorkspaceLock {
         op: impl Into<String>,
         options: LockOptions,
     ) -> Result<WorkspaceGuard<'_>, StorageError> {
+        self.acquire_inner(op, options, true)
+    }
+
+    /// Serialize a preview without recovering or reclaiming user content.
+    pub(crate) fn inspect(
+        &self,
+        op: impl Into<String>,
+    ) -> Result<WorkspaceGuard<'_>, StorageError> {
+        self.acquire_inner(op, LockOptions::default(), false)
+    }
+
+    fn acquire_inner(
+        &self,
+        op: impl Into<String>,
+        options: LockOptions,
+        recover: bool,
+    ) -> Result<WorkspaceGuard<'_>, StorageError> {
         if !self.archive {
             ROOT_LOCKS_HELD.with(|count| {
                 assert_eq!(
@@ -243,10 +260,14 @@ impl WorkspaceLock {
         if self.archive {
             super::archive_root::validate_marker(guard.root(), true)?;
             super::crash::point("archive.root_locked");
-            guard.recovery = recovery::recover_root(&guard);
+            if recover {
+                guard.recovery = recovery::recover_root(&guard);
+            }
         } else {
             super::crash::point("lock.acquired");
-            guard.recovery = recovery::recover(&guard);
+            if recover {
+                guard.recovery = recovery::recover(&guard);
+            }
             super::crash::point("lock.recovered");
         }
         Ok(guard)

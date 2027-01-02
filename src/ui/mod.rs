@@ -7,6 +7,7 @@ mod binding_tests;
 pub(crate) mod bindings;
 mod browser;
 mod compare;
+mod confirmation;
 pub(crate) mod contests;
 mod default_keys;
 mod details;

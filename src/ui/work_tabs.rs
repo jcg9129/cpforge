@@ -1,15 +1,17 @@
 //! The work-tab shell owns lifetimes and routing; each tab retains the ordinary
 //! state machine, child boundary and metadata workers.
+#[cfg(test)]
+use ratatui::crossterm::event::KeyCode;
 use std::collections::VecDeque;
 use std::path::PathBuf;
 use std::sync::mpsc::{self, Receiver, Sender};
 
 use ratatui::{
     Frame,
-    crossterm::event::{KeyCode, KeyEventKind, MouseButton, MouseEventKind},
+    crossterm::event::{KeyEventKind, MouseButton, MouseEventKind},
     layout::Rect,
-    text::{Line, Span},
-    widgets::{Block, Clear, Paragraph},
+    text::Span,
+    widgets::{Clear, Paragraph},
 };
 
 use super::actions::Action;
@@ -190,6 +192,7 @@ pub(super) struct Shell {
     pub notice: Option<String>,
     notice_owner: Option<TabId>,
     confirm: Option<Confirmation>,
+    confirm_jobs: String,
     pub quit: bool,
     pub root: Option<PathBuf>,
     recorded: bool,
@@ -225,6 +228,7 @@ impl Shell {
             notice: None,
             notice_owner: None,
             confirm: None,
+            confirm_jobs: String::new(),
             quit: false,
             root,
             recorded,
@@ -530,7 +534,7 @@ impl Shell {
             }
             Action::TabClose => {
                 if self.tabs[index].occupied() {
-                    self.confirm = Some(Confirmation::Close(self.current));
+                    self.show_confirmation(Confirmation::Close(self.current));
                 } else {
                     self.close(self.current);
                 }
@@ -624,12 +628,97 @@ impl Shell {
     }
     fn ask_quit(&mut self) {
         if self.tabs.iter().any(Tab::occupied) {
-            self.confirm = Some(Confirmation::Quit);
+            self.show_confirmation(Confirmation::Quit);
         } else {
             self.quit = true;
         }
     }
+    fn jobs_signature(&self) -> String {
+        self.tabs
+            .iter()
+            .filter(|t| t.occupied())
+            .map(|t| {
+                format!(
+                    "{:?}:{:?}:{:?}:{:?}:{}:{}",
+                    t.id,
+                    t.state.live.job,
+                    t.state.live.started,
+                    t.state.stress.live.started,
+                    t.queued,
+                    t.state.active
+                )
+            })
+            .collect::<Vec<_>>()
+            .join("|")
+    }
+    fn show_confirmation(&mut self, confirm: Confirmation) {
+        use super::confirmation::{Class, Pending};
+        let lines = self
+            .tabs
+            .iter()
+            .enumerate()
+            .filter(|(_, t)| match confirm {
+                Confirmation::Close(id) => t.id == id,
+                Confirmation::Quit => t.occupied(),
+            })
+            .map(|(i, t)| {
+                format!(
+                    "Cancel job in tab {} {} ({}) and retain partial .cpforge/runs/ output",
+                    i + 1,
+                    t.name(),
+                    t.state.live.job
+                )
+            })
+            .collect();
+        let title = match confirm {
+            Confirmation::Close(_) => "Close running work tab",
+            Confirmation::Quit => "Quit UI with running jobs",
+        };
+        self.confirm_jobs = self.jobs_signature();
+        self.confirm = Some(confirm);
+        let state = self.current_state();
+        state.flows.archive = Some(super::confirmation::Confirmation::new(
+            state,
+            title.into(),
+            lines,
+            "Undo: open the tab and run the job again".into(),
+            Class::Recoverable,
+            Pending::Shell,
+        ));
+        state.dirty = true;
+    }
     pub fn input(&mut self, msg: Msg) {
+        if let Some(confirm) = self.confirm
+            && matches!(msg, Msg::Key(_) | Msg::Mouse(_))
+        {
+            if self.confirm_jobs != self.jobs_signature() {
+                super::confirmation::cancel(self.current_state());
+                self.current_state().note =
+                    "Running jobs changed; nothing changed. Open the action again".into();
+                self.confirm = None;
+                return;
+            }
+            let state = self.current_state();
+            let _ = state::update(state, msg);
+            if state.flows.archive.is_none() {
+                let approved = std::mem::take(&mut state.confirmation_answered);
+                self.confirm = None;
+                if approved {
+                    match confirm {
+                        Confirmation::Close(id) => self.close(id),
+                        Confirmation::Quit => {
+                            let ids: Vec<_> = self.tabs.iter().map(|t| t.id).collect();
+                            for id in ids {
+                                self.cancel(id);
+                            }
+                            self.effects.clear();
+                            self.quit = true;
+                        }
+                    }
+                }
+            }
+            return;
+        }
         if let Msg::Key(key) = &msg {
             if key.kind == KeyEventKind::Release {
                 return;
@@ -638,32 +727,9 @@ impl Shell {
             if self.notice.take().is_some() && !self.tabs.is_empty() {
                 self.current_state().dirty = true;
             }
-            if let Some(confirm) = self.confirm {
-                match key.code {
-                    KeyCode::Enter => {
-                        self.confirm = None;
-                        match confirm {
-                            Confirmation::Close(id) => self.close(id),
-                            Confirmation::Quit => {
-                                let ids: Vec<_> = self.tabs.iter().map(|tab| tab.id).collect();
-                                for id in ids {
-                                    self.cancel(id);
-                                }
-                                self.effects.clear();
-                                self.quit = true;
-                            }
-                        }
-                    }
-                    KeyCode::Esc => self.confirm = None,
-                    _ => {}
-                }
-                if !self.tabs.is_empty() {
-                    self.current_state().dirty = true;
-                }
-                return;
-            }
         }
-        if self.confirm.is_some() && matches!(msg, Msg::Mouse(_)) {
+        if self.current_state().flows.archive.is_some() && matches!(msg, Msg::Mouse(_)) {
+            self.deliver(Some(self.current), msg);
             return;
         }
         if let Msg::Mouse(event) = &msg
@@ -1101,40 +1167,6 @@ impl Shell {
             frame.render_widget(Clear, rect);
             frame.render_widget(
                 Paragraph::new(documents::clean(notice)).style(theme.warning()),
-                rect,
-            );
-        }
-        if let Some(confirm) = self.confirm {
-            let title = match confirm {
-                Confirmation::Close(_) => " Close work tab ",
-                Confirmation::Quit => " Quit UI ",
-            };
-            let names = self
-                .tabs
-                .iter()
-                .enumerate()
-                .filter(|(_, tab)| match confirm {
-                    Confirmation::Close(id) => tab.id == id,
-                    Confirmation::Quit => tab.occupied(),
-                })
-                .map(|(i, tab)| format!("{} {}", i + 1, tab.name()))
-                .collect::<Vec<_>>()
-                .join(", ");
-            let height = area.height.min(5);
-            let rect = Rect::new(
-                area.x,
-                area.y + area.height.saturating_sub(height) / 2,
-                area.width,
-                height,
-            );
-            frame.render_widget(Clear, rect);
-            frame.render_widget(
-                Paragraph::new(vec![
-                    Line::from(format!("Cancel jobs in tabs: {}", documents::clean(&names))),
-                    Line::from("Enter confirms | Esc cancels"),
-                ])
-                .style(theme.warning())
-                .block(Block::bordered().border_set(theme.borders()).title(title)),
                 rect,
             );
         }

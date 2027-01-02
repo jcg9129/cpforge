@@ -668,7 +668,7 @@ fn stress_menu_shows_control_bindings_from_the_effective_resolver() {
 }
 
 #[test]
-fn promotion_review_menu_names_the_pending_failure_and_the_apply_action() {
+fn promotion_menu_applies_the_captured_failure_without_confirmation() {
     let mut state = fixture(Screen::Stress);
     state.stress.problem = "local:a".into();
     state.stress.listing.failures = ["failure-a", "failure-b"]
@@ -678,50 +678,45 @@ fn promotion_review_menu_names_the_pending_failure_and_the_apply_action() {
             ..Default::default()
         })
         .collect();
-    state.stress.confirm = Some("failure-a".into());
-    state.stress.selected = 1;
     menu::open(&mut state, false);
-    let menu = state.menu.as_ref().unwrap();
-    assert_eq!(menu.target.context, Context::StressConfirm);
-    assert_eq!(menu.target.failure.as_deref(), Some("failure-a"));
+    let index = entry(&state, Action::Promote);
+    state.stress.selected = 1;
     assert!(
-        !menu
-            .entries
-            .iter()
-            .any(|entry| matches!(entry.descriptor.action, Action::Replay { .. }))
+        matches!(menu::run(&mut state, index).as_slice(), [Effect::Stress(work)] if matches!(work.as_ref(), super::stress::Work::Promote { id, .. } if id == "failure-a"))
     );
-    let index = entry(&state, Action::Accept);
-    assert_eq!(
-        state.menu.as_ref().unwrap().entries[index].descriptor.label,
-        "Apply promotion to test"
-    );
-    assert!(matches!(
-        menu::run(&mut state, index).as_slice(),
-        [Effect::Stress(_)]
-    ));
+    assert!(state.flows.archive.is_none());
 }
 
 #[test]
-fn archive_review_menu_exposes_accept_without_bypassing_the_existing_review() {
+fn confirmation_popup_blocks_the_underlying_context_menu() {
     let mut state = fixture(Screen::Guided);
-    state.flows.archive = Some(super::flows::Confirmation {
-        epoch: state.flows.epoch,
-        argv: vec!["archive".into(), "local:a".into()],
-        hash: "reviewed".into(),
-        typed: String::new(),
-    });
+    state.flows.archive = Some(super::confirmation::Confirmation::new(
+        &state,
+        "Archive problem a".into(),
+        vec![],
+        "Undo: cpf restore <snapshot>".into(),
+        super::confirmation::Class::Recoverable,
+        super::confirmation::Pending::Archive,
+    ));
     draw(&mut state, 120, 40);
-    click(&mut state, Target::Guided, None, MouseButton::Right);
-    assert_eq!(
-        state.menu.as_ref().unwrap().target.context,
-        Context::FormReview
+    let rect = state
+        .mouse
+        .hits
+        .snapshot()
+        .into_iter()
+        .find(|hit| hit.target == Target::Confirmation)
+        .unwrap()
+        .area;
+    state::update(
+        &mut state,
+        Msg::Mouse(MouseEvent {
+            kind: MouseEventKind::Down(MouseButton::Right),
+            column: rect.x,
+            row: rect.y,
+            modifiers: KeyModifiers::NONE,
+        }),
     );
-    let index = entry(&state, Action::Accept);
-    assert_eq!(
-        state.menu.as_ref().unwrap().entries[index].availability,
-        Err("Type exactly yes in the review first".into())
-    );
-    assert!(menu::run(&mut state, index).is_empty());
+    assert!(state.menu.is_none());
     assert!(state.flows.archive.is_some());
 }
 

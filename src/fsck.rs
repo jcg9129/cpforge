@@ -19,7 +19,11 @@ pub(crate) fn run(apply: bool, config_path: Option<PathBuf>) -> Result<ExitCode,
     // Capture purge leftovers before the lock's recovery can remove them.
     let purge_leftovers = crate::archive::maintenance::purge_leftovers(&root);
     let lock = WorkspaceLock::new(&root)?;
-    let guard = lock.acquire("fsck")?;
+    let guard = if apply {
+        lock.acquire("fsck")?
+    } else {
+        lock.inspect("fsck plan")?
+    };
     crate::workspace_commands::recovery_warnings(&guard);
     let mut inspection = Inspection {
         guard: &guard,

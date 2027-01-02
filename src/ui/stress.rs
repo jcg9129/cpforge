@@ -339,7 +339,6 @@ pub struct Model {
     pub listing: Listing,
     pub selected: usize,
     pub form: Option<Form>,
-    pub confirm: Option<String>,
     pub live: Box<Live>,
     pub running: bool,
     pub loading: bool,
@@ -550,24 +549,6 @@ pub fn apply(state: &mut State, action: Action) -> Option<Vec<Effect>> {
         }
         return Some(Vec::new());
     }
-    if let Some(id) = state.stress.confirm.clone() {
-        match action {
-            Action::Accept | Action::Replay { preserved: false }
-                if !state.active && !state.busy =>
-            {
-                state.stress.confirm = None;
-                state.busy = true;
-                state.note = "Promoting failure...".into();
-                return Some(vec![effect(Work::Promote {
-                    problem: state.stress.problem.clone(),
-                    id,
-                })]);
-            }
-            Action::Back => state.stress.confirm = None,
-            _ => {}
-        }
-        return Some(Vec::new());
-    }
     match action {
         Action::Back => {
             state.stress.detail_pending = None;
@@ -648,7 +629,12 @@ pub fn apply(state: &mut State, action: Action) -> Option<Vec<Effect>> {
                 && let Some(id) = failure.id.clone()
             {
                 if action == Action::Promote {
-                    state.stress.confirm = Some(id);
+                    state.busy = true;
+                    state.note = "Promoting failure to a new test...".into();
+                    return Some(vec![effect(Work::Promote {
+                        problem: state.stress.problem.clone(),
+                        id,
+                    })]);
                 } else if action == (Action::Replay { preserved: true })
                     && failure.binaries != "all"
                 {
@@ -837,7 +823,7 @@ pub fn loaded(state: &mut State, loaded: Loaded) -> Vec<Effect> {
             state.busy = false;
             match result {
                 Ok(test) => {
-                    state.note = format!("Added test {test}");
+                    state.note = format!("Added test {test}; undo: cpf test disable {test}");
                     if problem == state.stress.problem {
                         state.stress.promoted.insert(id, test);
                     }
