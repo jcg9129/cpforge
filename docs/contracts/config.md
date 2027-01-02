@@ -72,6 +72,7 @@ and the problem record, not to configuration.
 | `languages.<l>` | language table | 1, 2 | below; `<l>` is a name (§1.1 names) |
 | `build`, `run` | stage table | 1, 2 | global tables, precedence row 2; build policy keys `cache`, `cache_salt`, `cache_bytes` are separate (§9.3) |
 | `commands.<c>` | command table | 1, 2 | §8.1 |
+| `debugger.argv`, `languages.<l>.debugger.argv`, `sites.<site>.languages.<l>.debugger.argv` | non-empty argv array | 1, 2 | §6.5.1; foreground debugger |
 | `ui.theme.preset` | `"dark"` (default), `"light"`, `"mono"` | 1 only (including `--config`) | §9.8; terminal UI palette |
 | `ui.theme.styles.<role>` | style string | 1 only (including `--config`) | §9.8; replaces a complete role style |
 | `ui.hyperlinks` | boolean, default `true` | 1 only (including `--config`) | §9.8; OSC 8 links, disabled by ASCII mode or `TERM=dumb` |
@@ -119,6 +120,7 @@ string), `artifacts` (§6.3; exactly one of `file = "<name>"` or `dir = true`
 with optional `required`), `template = { path }` (config-relative), `build`
 (stage table or `false`), `run` (stage table), `profiles.<p>` (table with
 optional `build`, a stage table or `false`, and `run`),
+`debugger = { argv = [...] }` (§6.5.1),
 `submit` (a submit table or `false`: stage fields plus `version = { argv, expect }`,
 `test`, `judge`, `profile`; submission contract §§3.2–3.3), platform overlays (§2).
 
@@ -854,6 +856,43 @@ omitted inherited fields. Judge roles never inherit the selected solution
 profile; their `simple` / `testlib` profile is a separate schema and remains
 unchanged. A judge `profile = "debug"` is currently invalid, not a request to
 select this solution policy.
+
+### 6.5.1 Foreground debugger
+
+`cpf debug` selects the built-in `debugger` solution profile. The C++ build is
+explicitly defined as `g++ -std=gnu++23 -O0 -g -Wall {sources} -o {artifact}`,
+with no sanitizers. This is independent of ordinary workspace build flags:
+override `[languages.cpp.profiles.debugger.build] argv` to match a workspace
+compiler, include paths and defines. Overrides require argv and a file artifact,
+and a GCC-compatible compiler supporting `-fdebug-prefix-map` and
+`-ffile-prefix-map`; CPF appends both maps from session sources to the original
+source directory (or the current prepared file's directory). The Python profile
+is build-free and uses pdb with the original source path. Other languages and
+interactive problems refuse.
+
+Debugger choice, in descending order: `--debugger lldb|gdb` selects a built-in
+template; the matching `sites.<site>.languages.<l>.debugger.argv`; the language's
+`debugger.argv`; global `[debugger] argv`; platform default. Defaults are lldb on
+macOS, gdb if found on Linux and otherwise lldb, and MinGW gdb on Windows.
+Python's default is `python3 -m pdb {artifact}` (`python` on Windows);
+file-input sessions use a pdb launcher with separate command and program stdin.
+The built-in native templates never run the target automatically.
+
+Debugger argv is replaced as an array. Its executable is a non-empty literal
+program operand, resolved with ordinary config-relative path / PATH rules;
+arguments accept only `{artifact}` and `{input}` placeholders, expanded once
+without a shell. `{artifact}` is the C++ executable or Python source;
+`{input}` is the selected session input copy and requires `--case`, `--input`
+or `--stress-failure`. No input option means terminal input. Custom templates
+own their debugger-specific quoting and input configuration.
+
+Each session owns a fresh build in `.cpforge/debugger/<random id>/`, outside
+job retention and build-cache eviction, and removes it on return. `--no-cache`
+is accepted; debugger sessions always rebuild. No stage deadline, stream cap,
+judge limit or local resource limit applies to the foreground debugger or its
+program. It inherits the terminal; Ctrl-C reaches the debugger without cancelling
+CPF. `cpf doctor` reports the effective debugger executable and whether it is
+installed. See `docs/commands.md` for command selection and exit semantics.
 
 ### 6.6 Per-site settings
 

@@ -735,3 +735,32 @@ fn final_stress_report_shows_judge_warnings_without_changing_verdict() {
         "{text}"
     );
 }
+
+#[test]
+fn selected_failure_debugger_loads_its_input_and_suspends() {
+    let mut state = State::new(true);
+    state.screen = Screen::Stress;
+    state.stress.problem = "local:a".into();
+    state.stress.listing.failures.push(Failure {
+        id: Some("selected-failure".into()),
+        ..Failure::default()
+    });
+    let effects = apply(&mut state, Action::DebuggerFailure).unwrap();
+    assert!(
+        matches!(effects.as_slice(), [Effect::Stress(work)] if matches!(work.as_ref(), Work::Debug { id, problem } if id == "selected-failure" && problem == "local:a"))
+    );
+    let request = Request {
+        problem: Some("local:a".into()),
+        args: vec!["debug".into(), "--input".into(), "/selected/input".into()],
+    };
+    let effects = loaded(
+        &mut state,
+        Loaded::Debug {
+            problem: "local:a".into(),
+            result: Ok(request),
+        },
+    );
+    assert!(
+        matches!(effects.as_slice(), [Effect::Suspend(super::super::runner::Foreground::Debugger(request))] if request.args == ["debug", "--input", "/selected/input"].map(std::ffi::OsString::from))
+    );
+}

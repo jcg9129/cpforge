@@ -376,6 +376,9 @@ pub fn availability(state: &State, target: &Captured, action: Action) -> Result<
             | Action::Tags
             | Action::Notes
             | Action::DebugTests
+            | Action::Debugger
+            | Action::DebuggerSubmission
+            | Action::DebuggerFailure
             | Action::Edit
             | Action::CopySource
             | Action::StageSubmit
@@ -400,7 +403,7 @@ pub fn availability(state: &State, target: &Captured, action: Action) -> Result<
         )?;
     }
     match action {
-        Action::OpenSubmission => require(
+        Action::OpenSubmission | Action::DebuggerSubmission => require(
             state
                 .problems
                 .iter()

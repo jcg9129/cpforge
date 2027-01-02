@@ -1471,6 +1471,7 @@ pub(crate) fn doctor(
     if !invalid {
         output.push_str(&tool_lines(&loaded, &request, selected.as_ref()));
         output.push_str(&crate::debug_doctor::check(&request, &loaded));
+        output.push_str(&crate::debugger::doctor(&loaded));
     }
     if let Some(root) = &request.workspace_root {
         let layout = crate::workspace::layout::Layout::read(root)?;

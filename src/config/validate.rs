@@ -34,6 +34,7 @@ enum Context {
     Env,
     Limits,
     JudgeLimits,
+    Debugger,
     Artifacts,
     Template,
     Io,
@@ -254,6 +255,7 @@ impl<'a> Validator<'a> {
                         active,
                         overlaid,
                     ),
+                    "debugger" if !problem => self.table(n, Context::Debugger, active, overlaid),
                     "default_language" if !problem => self.name(n, true),
                     "languages" if !problem => self.table(n, Context::Languages, active, overlaid),
                     "ui" => {
@@ -312,6 +314,7 @@ impl<'a> Validator<'a> {
                 self.table(n, next, active, overlaid);
             }
             Context::Language | Context::Profile | Context::SiteLanguage | Context::SiteProfile => match key {
+                "debugger" if matches!(ctx, Context::Language | Context::SiteLanguage) => self.table(n, Context::Debugger, active, overlaid),
                 "judge_limits" => self.table(n, Context::JudgeLimits, active, overlaid),
                 "build" if matches!(n.value, RawValue::Boolean(false)) => {}
                 "build" | "run" => self.table(
@@ -348,6 +351,10 @@ impl<'a> Validator<'a> {
                 "profiles" if matches!(ctx, Context::Language) => {
                     self.table(n, Context::Profiles, active, overlaid)
                 }
+                _ => self.unknown(n),
+            },
+            Context::Debugger => match key {
+                "argv" => self.strings(n, StringRule::Debugger, lexical, active),
                 _ => self.unknown(n),
             },
             Context::JudgeLimits => match key {
@@ -567,6 +574,19 @@ impl<'a> Validator<'a> {
                 continue;
             };
             match rule {
+                StringRule::Debugger => {
+                    let remainder = s.replace("{artifact}", "").replace("{input}", "");
+                    if s.contains('\0') || remainder.contains(['{', '}']) {
+                        self.error(value, "debugger argv accepts only {artifact} and {input} placeholders and no NUL");
+                    }
+                    if i == 0 {
+                        if s.contains(['{', '}']) {
+                            self.error(value, "the debugger executable must be literal");
+                        } else {
+                            self.text(value, TextKind::Program, platform, active);
+                        }
+                    }
+                }
                 StringRule::Argv => self.text(
                     value,
                     if i == 0 {
@@ -640,7 +660,7 @@ impl<'a> Validator<'a> {
                 }
             }
         }
-        if matches!(rule, StringRule::Argv) && empty {
+        if matches!(rule, StringRule::Argv | StringRule::Debugger) && empty {
             self.error(n, "argv must not be empty");
         }
         if matches!(rule, StringRule::Interpreter) {
@@ -867,6 +887,7 @@ impl<'a> Validator<'a> {
 
 #[derive(Clone, Copy)]
 enum StringRule {
+    Debugger,
     Argv,
     Args,
     Interpreter,

@@ -197,6 +197,18 @@ pub const ACTIONS: &[Spec] = &[
         parameter: None,
     },
     Spec {
+        action: Action::Debugger,
+        parameter: None,
+    },
+    Spec {
+        action: Action::DebuggerSubmission,
+        parameter: None,
+    },
+    Spec {
+        action: Action::DebuggerFailure,
+        parameter: None,
+    },
+    Spec {
         action: Action::DebugTests,
         parameter: None,
     },

@@ -1221,6 +1221,21 @@ pub(super) fn apply(state: &mut State, action: Action) -> Vec<Effect> {
         Action::SubmitForm if state.screen == Screen::Problem => {
             return super::flows::open(state, "submit-prep");
         }
+        Action::Debugger | Action::DebuggerSubmission
+            if state.screen == Screen::Problem && !state.active && !state.busy =>
+        {
+            if let Some(problem) = state.problem.clone() {
+                let case = state
+                    .report()
+                    .and_then(|r| r.tests.get(state.test_selected))
+                    .map(|t| t.id.clone());
+                return vec![Effect::Suspend(Foreground::Debugger(Request::debugger(
+                    problem,
+                    case,
+                    action == Action::DebuggerSubmission,
+                )))];
+            }
+        }
         Action::DebugSubmission if state.screen == Screen::Problem => {
             return super::flows::debug_submission(state);
         }
@@ -1537,6 +1552,35 @@ mod tests {
                 .collect::<Vec<_>>()
         );
         assert_eq!(request.problem.as_deref(), Some("local:p"));
+    }
+
+    #[test]
+    fn debugger_actions_select_input_and_suspend_without_machine_flags() {
+        for (action, submission) in [
+            (Action::Debugger, false),
+            (Action::DebuggerSubmission, true),
+        ] {
+            let mut state = scored_problem();
+            let effects = apply(&mut state, action);
+            let [Effect::Suspend(Foreground::Debugger(request))] = effects.as_slice() else {
+                panic!("expected foreground debugger: {effects:?}")
+            };
+            let mut expected = vec!["debug", "--case", "a"];
+            if submission {
+                expected.push("--submission");
+            }
+            assert_eq!(
+                request.args,
+                expected
+                    .iter()
+                    .map(std::ffi::OsString::from)
+                    .collect::<Vec<_>>()
+            );
+            assert_eq!(request.problem.as_deref(), Some("local:p"));
+        }
+        let mut state = scored_problem();
+        state.active = true;
+        assert!(apply(&mut state, Action::Debugger).is_empty());
     }
 
     #[test]

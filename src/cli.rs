@@ -220,6 +220,8 @@ pub enum Command {
         #[command(flatten)]
         machine: MachineArgs,
     },
+    /// Step through the selected solution in a foreground debugger.
+    Debug(DebugArgs),
     /// Build and run the selected problem once with console I/O.
     Run {
         #[command(flatten)]
@@ -1255,6 +1257,29 @@ pub struct ListenArgs {
     /// Stream one event per received problem and a final report
     #[arg(long, conflicts_with = "json")]
     pub events: bool,
+}
+
+/// Foreground debugger options; deliberately no judge or resource policy.
+#[derive(Debug, Args)]
+pub struct DebugArgs {
+    /// Use this registered test's input
+    #[arg(long = "case", value_name = "ID", conflicts_with_all = ["input", "stress_failure"])]
+    pub case: Option<String>,
+    /// Use a file as the program's input
+    #[arg(long, value_name = "FILE", conflicts_with = "stress_failure")]
+    pub input: Option<PathBuf>,
+    /// Use the latest saved stress counterexample
+    #[arg(long)]
+    pub stress_failure: bool,
+    /// Choose a debugger's default template
+    #[arg(long, value_parser = ["lldb", "gdb"], value_name = "NAME")]
+    pub debugger: Option<String>,
+    /// Debug the current prepared submission file
+    #[arg(long)]
+    pub submission: bool,
+    /// Build afresh (debugger sessions always own a fresh build)
+    #[arg(long)]
+    pub no_cache: bool,
 }
 
 #[cfg(test)]

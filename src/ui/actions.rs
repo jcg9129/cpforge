@@ -404,13 +404,16 @@ fn build_descriptors() -> Vec<Descriptor> {
                 Action::Fold | Action::Unfold => TargetKind::Contest,
                 Action::RunSelectedTest | Action::Timeline => TargetKind::Test,
                 Action::Mark | Action::Compare | Action::CancelJob => TargetKind::Job,
-                Action::Replay { .. } | Action::Promote | Action::OpenInput => {
-                    TargetKind::StressFailure
-                }
+                Action::Replay { .. }
+                | Action::Promote
+                | Action::OpenInput
+                | Action::DebuggerFailure => TargetKind::StressFailure,
                 Action::Switch
                 | Action::Edit
                 | Action::RunTests { .. }
                 | Action::DebugTests
+                | Action::Debugger
+                | Action::DebuggerSubmission
                 | Action::Watch
                 | Action::CancelOnChange
                 | Action::StageSubmit
@@ -587,6 +590,9 @@ pub fn confirm_class(action: Action) -> super::confirmation::Class {
         | Action::Fold
         | Action::RunTests { .. }
         | Action::DebugTests
+        | Action::Debugger
+        | Action::DebuggerSubmission
+        | Action::DebuggerFailure
         | Action::Filter
         | Action::Edit
         | Action::Refresh

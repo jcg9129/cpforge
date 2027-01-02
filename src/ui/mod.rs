@@ -365,7 +365,9 @@ fn app(
                 Effect::Start(request) => shell.request(id, request, &runner),
                 Effect::Cancel => shell.cancel_effect(id),
                 Effect::Suspend(foreground) => {
-                    if let runner::Foreground::Console(request) = &foreground {
+                    if let runner::Foreground::Console(request)
+                    | runner::Foreground::Debugger(request) = &foreground
+                    {
                         if !shell.console_ready(id, request.clone()) {
                             continue;
                         }
@@ -385,6 +387,10 @@ fn app(
                                     }
                                 }),
                             "Editor returned; reloading status...",
+                        ),
+                        runner::Foreground::Debugger(request) => (
+                            runner.debugger(request).map_err(|e| e.to_string()),
+                            "Debugger returned; reloading status...",
                         ),
                         runner::Foreground::Console(request) => (
                             runner.console(request).map_err(|e| e.to_string()),

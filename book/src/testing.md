@@ -82,6 +82,70 @@ Set `[config.run] deadline_s = "2s"` in `problem.toml` for a local wall
 deadline, or override it once with `cpf test --deadline 2s`.
 Parallel runs can inflate wall time; use one job for timing work.
 
+## Step through with a debugger
+
+Use `cpf debug` when you want to pause on a line, step through your solution,
+and inspect variables:
+
+```sh
+cpf debug --case small
+```
+
+cpf builds C++ with `-O0 -g`, opens gdb on Linux (lldb if gdb is missing),
+lldb on macOS, or MinGW gdb on Windows, and waits for your commands. It does
+not run the solution yet. For example, type `b main.cpp:7`, then `r`.
+The selected test supplies the program's input; your terminal supplies debugger
+commands. Ctrl-C pauses a running program. There is no deadline or CPF time,
+memory or output limit; quit the debugger when finished.
+
+| Task | gdb | lldb |
+|---|---|---|
+| Break at a line or function | `b main.cpp:7`, `b main` | `b main.cpp:7`, `b main` |
+| Run / continue | `r` / `c` | `r` / `c` |
+| Next line / step into / finish function | `n` / `s` / `finish` | `n` / `s` / `finish` |
+| Print an expression | `p value`, `p values[0]` | `p value`, `p values[0]` |
+| Show local variables | `info locals` | `frame variable` (or `v`) |
+| Stop when a variable changes | `watch value` | `watchpoint set variable value` |
+| Show the call stack | `bt` | `bt` |
+| Quit | `q` | `q` |
+
+`std::vector`, `std::map` and `std::string` display readably with the GCC
+libstdc++ formatters available in current gdb and lldb installations.
+Set a watchpoint after the variable comes into scope.
+
+Use `--input path/to/input.txt` for a file, `--stress-failure` for the latest
+saved counterexample, or omit all input options to let the program read your
+terminal. These options are mutually exclusive. `--submission` selects the
+current prepared, inlined file; prepare it first with `cpf submit-prep`.
+Breakpoints then refer to that prepared file. Interactive problems are not
+supported yet.
+
+Choose a debugger explicitly with `--debugger gdb` or `--debugger lldb`.
+`cpf doctor` prints which debugger would be used. If missing, install the
+`gdb` or `lldb` package on Linux, run `xcode-select --install` on macOS,
+or install MinGW gdb on Windows.
+
+Python solutions open `python3 -m pdb` (`python` on Windows), without a build.
+Use `b 7`, `c`, `n`, `s`, `r` (return from a function), `p value`, `where`,
+and `q`. With selected input, cpf keeps pdb commands on the terminal and
+connects only the program's input to the file.
+
+The built-in `debugger` profile is explicitly defined, independently of your
+usual C++ build: `g++ -std=gnu++23 -O0 -g -Wall …`. To match a workspace
+compiler, defines or include paths, override its complete argv:
+
+```toml
+[languages.cpp.profiles.debugger.build]
+argv = ["g++", "-std=gnu++23", "-O0", "-g", "-I/absolute/path/to/headers", "{sources}", "-o", "{artifact}"]
+```
+
+cpf adds source prefix maps so file and line breakpoints refer to your real
+source files, even though compilation uses a session copy. Each session builds
+afresh (`--no-cache` is accepted), keeps its artifact until the debugger exits,
+and then removes the session. Custom debugger argv templates can be set with `[debugger] argv = [...]`
+or `[languages.cpp.debugger] argv = [...]`; they accept `{artifact}` and
+`{input}` placeholders. A template using `{input}` needs selected input.
+
 ## Judge limits
 
 Fetched problems keep the site’s published time and memory limits in

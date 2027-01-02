@@ -557,7 +557,10 @@ impl Shell {
                 *owner != id
                     || !matches!(
                         effect,
-                        Effect::Suspend(super::runner::Foreground::Console(_))
+                        Effect::Suspend(
+                            super::runner::Foreground::Console(_)
+                                | super::runner::Foreground::Debugger(_)
+                        )
                     )
             });
         }
@@ -1043,7 +1046,7 @@ impl Shell {
                         tab.state.note.clear();
                         self.effects.push_front((
                             id,
-                            Effect::Suspend(super::runner::Foreground::Console(request)),
+                            Effect::Suspend(super::runner::Foreground::command(request)),
                         ));
                     }
                     // A console run suspends the whole UI. Admit nothing behind

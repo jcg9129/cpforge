@@ -380,6 +380,15 @@ pub fn execute(runner: &ProcessRunner, work: Work, stop: &AtomicBool) -> Loaded 
                 result,
             }
         }
+        Work::Debug { problem, id } => {
+            let result = crate::debugger::failure_input(&runner.cwd, &problem, &id)
+                .map(|path| Request {
+                    problem: Some(problem.clone()),
+                    args: vec!["debug".into(), "--input".into(), path.into_os_string()],
+                })
+                .map_err(|e| e.to_string());
+            Loaded::Debug { problem, result }
+        }
         Work::Input { problem, id } => {
             let result = input(runner, &problem, &id);
             Loaded::Input {

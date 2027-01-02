@@ -158,6 +158,14 @@ with `[` and `]`, and the focused pane with Tab.
 | `R` | Rerun failed interactive sessions with their recorded seeds. |
 | `L` | Show the last job's stderr, for example a compile error. |
 
+To pause and inspect variables, choose **Actions → Debug in debugger**. It opens
+gdb or lldb with the selected test's input and waits for your breakpoints.
+**Debug the prepared file in debugger** opens the current inlined file instead.
+On the Stress screen, **Debug this failure in debugger** selects the highlighted
+saved counterexample. All three actions suspend the UI and redraw on return;
+none has a default key. See [Step through with a debugger](testing.md#step-through-with-a-debugger)
+for commands to run, step and print values.
+
 **6. Prepare a submission.** Press `u` (or choose **Actions → Prepare submission**)
 to prepare at once with your configured defaults. To choose a profile, testing
 and clipboard options first, choose **Actions → Prepare submission with options…**

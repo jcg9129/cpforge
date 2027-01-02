@@ -473,7 +473,8 @@ pub fn prepare_argv(mut argv: Vec<String>) -> Result<Prepared> {
     if name == "ui" {
         return Err("The palette cannot start ui recursively".into());
     }
-    let console = name == "run" || (name == "contests" && !command.get_flag("json"));
+    let console =
+        matches!(name, "run" | "debug") || (name == "contests" && !command.get_flag("json"));
     let stage = name == "submit-prep" && !command.get_flag("source_copy");
     let job =
         (matches!(name, "test" | "build" | "stress") || stage) && command.subcommand().is_none();
@@ -630,6 +631,7 @@ fn command_class(command: &crate::cli::Command) -> super::confirmation::Class {
         | C::Cmd { .. }
         | C::Build { .. }
         | C::Run { .. }
+        | C::Debug(_)
         | C::Test { command: None, .. }
         | C::Status { .. }
         | C::Adopt { .. }
@@ -656,6 +658,7 @@ fn target(argv: &[String]) -> Result<Option<Option<String>>> {
         Some(
             Command::Build { .. }
             | Command::Run { .. }
+            | Command::Debug(_)
             | Command::Test { .. }
             | Command::Cmd { .. }
             | Command::InteractorTest { .. }
@@ -1459,9 +1462,8 @@ pub(super) fn execute_unchecked(state: &mut State, prepared: Prepared) -> Vec<Ef
         state.history.shown = None;
         if prepared.console {
             state.busy = true;
-            return vec![Effect::Suspend(Foreground::Console(request(
-                &prepared.argv,
-            )))];
+            let request = request(&prepared.argv);
+            return vec![Effect::Suspend(Foreground::command(request))];
         }
         let problem = crate::cli::Cli::try_parse_from(
             std::iter::once("cpf").chain(prepared.argv.iter().map(String::as_str)),
@@ -2495,6 +2497,7 @@ mod tests {
             ("cmd custom", I),
             ("build", I),
             ("run", I),
+            ("debug", I),
             ("test", I),
             ("test add --input input", I),
             ("test register tests/input", I),

@@ -23,12 +23,40 @@ pub struct Request {
 pub enum Foreground {
     Editor(PathBuf),
     Console(Request),
+    Debugger(Request),
+}
+impl Foreground {
+    pub fn command(request: Request) -> Self {
+        use clap::Parser;
+        let debug = crate::cli::Cli::try_parse_from(
+            std::iter::once(OsString::from("cpf")).chain(request.args.iter().cloned()),
+        )
+        .is_ok_and(|cli| matches!(cli.command, Some(crate::cli::Command::Debug(_))));
+        if debug {
+            Self::Debugger(request)
+        } else {
+            Self::Console(request)
+        }
+    }
 }
 impl Request {
     pub fn document(command: &str, problem: Option<String>) -> Self {
         Self {
             problem,
             args: vec![command.into(), "--json".into()],
+        }
+    }
+    pub fn debugger(problem: String, case: Option<String>, submission: bool) -> Self {
+        let mut args = vec!["debug".into()];
+        if let Some(case) = case {
+            args.extend(["--case".into(), case.into()]);
+        }
+        if submission {
+            args.push("--submission".into());
+        }
+        Self {
+            problem: Some(problem),
+            args,
         }
     }
     pub fn rerun(problem: String, job: String) -> Self {
@@ -144,7 +172,8 @@ impl ProcessRunner {
         Ok(command)
     }
 }
-// Policy overrides belong only to invocations that run the selected solution.
+// Judge policy overrides belong only to judged solution invocations. Foreground
+// debugger sessions intentionally have no judge or CPF resource limits.
 // Parse subcommands rather than guessing from tokens that could be option values.
 fn runs_solution(args: &[OsString]) -> bool {
     use crate::cli::{Cli, Command};
@@ -663,6 +692,19 @@ pub fn capture_until(
 impl ProcessRunner {
     /// Keep the UI's foreground process group so terminal SIGINT reaches cpf.
     /// Unlike captured jobs, console runs retain the user's color arguments.
+    pub fn debugger(&self, request: Request) -> io::Result<()> {
+        let status = self
+            .command(request, false)?
+            .stdin(Stdio::inherit())
+            .stdout(Stdio::inherit())
+            .stderr(Stdio::inherit())
+            .status()?;
+        if status.success() {
+            Ok(())
+        } else {
+            Err(io::Error::other(format!("Debugger exited {status}")))
+        }
+    }
     pub fn console(&self, request: Request) -> io::Result<()> {
         let status = self
             .command(request, false)?
@@ -707,6 +749,23 @@ mod editor_tests {
     use super::*;
     use std::ffi::OsStr;
     use std::path::Path;
+    #[test]
+    fn foreground_debugger_classification_handles_global_arguments() {
+        for args in [
+            vec!["debug"],
+            vec!["--problem", "local:p", "debug", "--submission"],
+        ] {
+            let request = Request {
+                problem: None,
+                args: args.into_iter().map(OsString::from).collect(),
+            };
+            assert!(matches!(
+                Foreground::command(request),
+                Foreground::Debugger(_)
+            ));
+        }
+    }
+
     #[test]
     fn console_arguments_keep_color_and_pause_after_nonzero_exit() {
         let runner = ProcessRunner {
@@ -826,6 +885,7 @@ mod editor_tests {
             vec!["test", "disable", "a"],
             vec!["stress", "ls", "--json"],
             vec!["submit-prep", "--path"],
+            vec!["debug", "--case", "sample-1"],
             vec!["doctor", "--json"],
         ] {
             let args: Vec<_> = args.into_iter().map(OsString::from).collect();

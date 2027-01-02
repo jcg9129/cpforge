@@ -52,3 +52,9 @@ argv = ["python", "-X", "dev", "-B", "{source}"]
 
 [languages.java.profiles.debug.run]
 argv = ["java", "-ea", "-cp", "{artifact_dir}", "{entry}"]
+
+# Stepping profile: independent of the sanitizer-oriented debug profile.
+[languages.cpp.profiles.debugger.build]
+argv = ["g++", "-std=gnu++23", "-O0", "-g", "-Wall", "{sources}", "-o", "{artifact}"]
+[languages.python.profiles.debugger]
+build = false

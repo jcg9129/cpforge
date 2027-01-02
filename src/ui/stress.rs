@@ -391,6 +391,10 @@ pub struct Input {
 }
 #[derive(Debug)]
 pub enum Work {
+    Debug {
+        problem: String,
+        id: String,
+    },
     List {
         problem: String,
         generation: u64,
@@ -415,6 +419,10 @@ pub enum Work {
 }
 #[derive(Debug)]
 pub enum Loaded {
+    Debug {
+        problem: String,
+        result: Result<Request>,
+    },
     List {
         problem: String,
         generation: u64,
@@ -656,6 +664,22 @@ pub fn apply(state: &mut State, action: Action) -> Option<Vec<Effect>> {
                 return Some(vec![effect(work)]);
             }
         }
+        Action::DebuggerFailure if !state.active && !state.busy => {
+            if let Some(id) = state
+                .stress
+                .listing
+                .failures
+                .get(state.stress.selected)
+                .and_then(|f| f.id.clone())
+            {
+                state.busy = true;
+                state.note = "Loading debugger input...".into();
+                return Some(vec![effect(Work::Debug {
+                    problem: state.stress.problem.clone(),
+                    id,
+                })]);
+            }
+        }
         Action::Replay { .. } | Action::Promote if !state.active && !state.busy => {
             if let Some(failure) = state.stress.listing.failures.get(state.stress.selected)
                 && let Some(id) = failure.id.clone()
@@ -803,6 +827,19 @@ pub fn loaded(state: &mut State, loaded: Loaded) -> Vec<Effect> {
             if state.stress.list_again {
                 state.stress.list_again = false;
                 return vec![refresh(state)];
+            }
+        }
+        Loaded::Debug { problem, result } => {
+            state.busy = false;
+            if problem == state.stress.problem && state.screen == Screen::Stress {
+                match result {
+                    Ok(request) => {
+                        return vec![Effect::Suspend(super::runner::Foreground::Debugger(
+                            request,
+                        ))];
+                    }
+                    Err(error) => state.note = error,
+                }
             }
         }
         Loaded::Input {

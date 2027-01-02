@@ -27,7 +27,7 @@ fn main() -> std::process::ExitCode {
     // escaped-panic diagnostics. Avoid an independent, interleaved panic writer.
     std::panic::set_hook(Box::new(|_| {}));
     match std::panic::catch_unwind(command) {
-        Ok(code) => code.into(),
+        Ok(code) => code,
         Err(payload) => {
             cpforge::process::escaped_panic();
             let reason = payload
@@ -40,7 +40,7 @@ fn main() -> std::process::ExitCode {
         }
     }
 }
-fn command() -> ExitCode {
+fn command() -> std::process::ExitCode {
     let parsed = cpforge::color::parse().map_err(Error::from);
     if let Ok(cli) = &parsed {
         let filters = match &cli.command {
@@ -61,13 +61,33 @@ fn command() -> ExitCode {
     }
     #[cfg(feature = "ui")]
     if matches!(&parsed, Ok(cli) if matches!(cli.command, Some(Command::Ui { .. }))) {
-        return report_result(parsed.and_then(cpforge::run));
+        return report_result(parsed.and_then(cpforge::run)).into();
+    }
+    if matches!(&parsed, Ok(cli) if matches!(cli.command, Some(Command::Debug(_)))) {
+        let cli = parsed.expect("parsed debugger command");
+        let Some(Command::Debug(args)) = cli.command else {
+            unreachable!()
+        };
+        return match cpforge::debugger::run(args, cli.problem.as_deref(), cli.config) {
+            Ok(code) => {
+                #[cfg(windows)]
+                {
+                    use std::os::windows::process::ExitCodeExt;
+                    std::process::ExitCode::from_raw(code as u32)
+                }
+                #[cfg(not(windows))]
+                {
+                    std::process::ExitCode::from(code as u8)
+                }
+            }
+            Err(error) => report_result(Err(error)).into(),
+        };
     }
     if let Err(error) = cpforge::supervisor::init_process() {
         cpforge::stderrln!("cpf: error: cannot initialize process supervisor: {error}");
-        return ExitCode::Internal;
+        return ExitCode::Internal.into();
     }
-    report_result(parsed.and_then(cpforge::run))
+    report_result(parsed.and_then(cpforge::run)).into()
 }
 
 fn report_result(result: Result<ExitCode, Error>) -> ExitCode {

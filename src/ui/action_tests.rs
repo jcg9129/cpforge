@@ -820,3 +820,24 @@ fn submission_panel_renders_clipboard_failure_without_wire_or_debug_words() {
         assert!(!text.contains(token), "{text}");
     }
 }
+
+#[test]
+fn debugger_actions_are_in_menus_without_default_keys() {
+    for (action, context) in [
+        (Action::Debugger, Context::Screen(Screen::Problem)),
+        (Action::DebuggerSubmission, Context::Screen(Screen::Problem)),
+        (Action::DebuggerFailure, Context::StressControl),
+    ] {
+        assert!(
+            super::actions::descriptors()
+                .iter()
+                .any(|d| d.action == action && d.bound_in(context))
+        );
+        assert!(
+            default_keys::rows()
+                .iter()
+                .flat_map(|r| r.bindings)
+                .all(|(_, bound)| *bound != action)
+        );
+    }
+}

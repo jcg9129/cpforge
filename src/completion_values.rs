@@ -43,7 +43,7 @@ pub(crate) fn kind(path: &str, id: &str) -> Option<Kind> {
     match (path, id) {
         (_, "problem") => Some(Kind::Problems),
         (_, "profile") => Some(Kind::Profiles),
-        (_, "cases") => Some(Kind::Cases),
+        (_, "cases") | ("debug", "case") => Some(Kind::Cases),
         (_, "tag" | "tags") => Some(Kind::Tags),
         (_, "contest") if path != "tabs add" => Some(Kind::Contests),
         ("switch" | "ui" | "notes" | "edit", "reference") => Some(Kind::Problems),
@@ -681,6 +681,7 @@ mod tests {
             ("add", "contest", Kind::Contests),
             ("test", "profile", Kind::Profiles),
             ("test", "cases", Kind::Cases),
+            ("debug", "case", Kind::Cases),
             ("test enable", "id", Kind::Cases),
             ("cmd", "name", Kind::Commands),
             ("add", "language", Kind::Languages),

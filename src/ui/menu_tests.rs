@@ -93,6 +93,8 @@ fn submission_actions_are_instant_and_only_prepare_has_a_default_key() {
         Action::SubmitForm,
         Action::DebugSubmission,
         Action::OpenSubmission,
+        Action::Debugger,
+        Action::DebuggerSubmission,
     ] {
         let entry = &state.menu.as_ref().unwrap().entries[entry(&state, action)];
         assert_eq!(

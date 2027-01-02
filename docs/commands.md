@@ -447,6 +447,61 @@ end the watch. `--watch` conflicts with `--json`, `--events`, `--rerun`,
 `--replay-transcript` and catalog subcommands (2). Windows uses the ordinary
 pre-admission execution refusal (10).
 
+## Step through in a debugger
+
+```text
+cpf [--problem <ref>] debug [--case <id> | --input <file> | --stress-failure]
+    [--debugger lldb|gdb] [--submission] [--no-cache]
+```
+
+Build C++ with the built-in `debugger` profile and open a foreground debugger.
+It loads the executable without starting it: set a breakpoint (`b main.cpp:14`)
+and type `r`. Input options select a registered test (including a disabled test),
+a file relative to the invocation directory, or the latest saved stress input.
+With none, the program reads the terminal. lldb uses `target.input-path`; gdb
+saves a shell input redirection with `set args` for the user's later `run`.
+CPF snapshots selected input for the session. The debugger inherits the terminal;
+Ctrl-C pauses the program, and there are no judge limits, CPF resource limits,
+stream caps or deadlines. The CLI returns the debugger's own exit status;
+configuration, workspace and build failures use CPF's usual exit table.
+
+`--submission` uses the current prepared file; it refuses if none exists or the
+prepared output is a directory. Breakpoints point to that prepared file.
+Interactive and output-only problems refuse. Supported languages are C++ (`cpp`)
+and Python (`python`); Python opens pdb without compiling. With file input, a
+small pdb launcher preserves the terminal for debugger commands. Use `c` to
+continue in pdb (`r` returns from a function).
+
+The default is lldb on macOS, gdb on Linux when installed (otherwise lldb),
+and MinGW gdb on Windows. `--debugger` selects a built-in template regardless
+of configured templates. Missing tools produce installation guidance.
+`cpf doctor` prints a `debugger:` line for the effective selection.
+
+Configure `[debugger] argv = [...]`, or a language-specific
+`[languages.cpp.debugger] argv = [...]` (also `languages.python.debugger`).
+A matching site language override wins over the language and global settings.
+Templates accept `{artifact}` and `{input}`; an input placeholder requires an
+input selector. Arguments are literal argv, with no implicit shell; include the
+debugger's own input-setting options and omit run commands to keep the initial
+stop. The program operand follows the usual config-relative path rules.
+
+The built-in C++ build is explicitly `g++ -std=gnu++23 -O0 -g -Wall …`,
+independent of ordinary workspace compiler flags. To match include paths,
+defines or another GCC-compatible compiler, override the full
+`[languages.cpp.profiles.debugger.build] argv`. CPF appends
+`-fdebug-prefix-map=<session sources>=<user source directory>` and
+`-ffile-prefix-map` (GCC/Clang). Prepared builds map to the prepared file's
+directory. Each debugger session builds afresh, outside job/cache retention;
+`--no-cache` is accepted. Sources, input and artifact remain until the debugger
+exits and are then removed. Build and launch preparation is reusable separately
+from the terminal UI.
+
+On the Problem screen choose **Actions → Debug in debugger** for the selected
+test, or **Debug the prepared file in debugger**. On the Stress screen choose
+**Debug this failure in debugger** for the selected saved failure. These actions
+suspend the UI and redraw on return, and have no default keys. See the guide's
+“Step through with a debugger” section for a gdb/lldb cheat sheet.
+
 ## Debug runs
 
 Use `cpf test --debug` to look for crashes, out-of-bounds access and undefined
@@ -1109,6 +1164,9 @@ the palette remains available for every command.
 <!-- ui-keys:start -->
 | Screen | Keys | Action |
 |---|---|---|
+| Problem | `` | Debug in debugger |
+| Problem | `` | Debug the prepared file in debugger |
+| Stress | `` | Debug this failure in debugger |
 | Problem | `a` | Add test… |
 | Problem | `` | Run tests with options… |
 | Workspace, Problem, Stress | `` | Run tests… |
@@ -1397,6 +1455,9 @@ The table is checked against the Rust catalogue by unit tests and
 | `open_url` | — | `"open_url"` | Open page in browser |
 | `open` | — | `"open"` | Open problem / fold contest |
 | `fold` | — | `"fold"` | Fold contest |
+| `debugger` | — | `"debugger"` | Debug in debugger |
+| `debugger_submission` | — | `"debugger_submission"` | Debug the prepared file in debugger |
+| `debugger_failure` | — | `"debugger_failure"` | Debug this failure in debugger |
 | `debug_tests` | — | `"debug_tests"` | Run tests in debug mode |
 | `run_tests` | failed: bool | `{ action = "run_tests", failed = false }` | Run all tests |
 | `filter` | — | `"filter"` | Filter (query: words, tag:dp, -status:solved, OR) |

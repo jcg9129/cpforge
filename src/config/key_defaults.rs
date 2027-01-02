@@ -24,6 +24,18 @@ pub fn rows() -> &'static [Row] {
 const DEFAULTS: &[Row] = &[
     Row {
         scope: Scope::Context(Context::Screen(Screen::Problem)),
+        description: None,
+        menu_actions: &[Action::Debugger, Action::DebuggerSubmission],
+        bindings: &[],
+    },
+    Row {
+        scope: Scope::Context(Context::StressControl),
+        description: None,
+        menu_actions: &[Action::DebuggerFailure],
+        bindings: &[],
+    },
+    Row {
+        scope: Scope::Context(Context::Screen(Screen::Problem)),
         description: Some("Add test…"),
         menu_actions: &[],
         bindings: &[("a", Action::AddTest)],

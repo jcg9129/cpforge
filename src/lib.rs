@@ -29,6 +29,7 @@ pub mod config;
 mod config_commands;
 pub mod contests;
 mod debug_doctor;
+pub mod debugger;
 mod edit;
 mod editor;
 pub mod error;
@@ -174,6 +175,15 @@ pub fn run(mut cli: Cli) -> Result<exit::ExitCode, Error> {
             return cache_commands::clear(json, cli.config);
         }
         Some(Command::Prune) => return cache_commands::prune(cli.config),
+        Some(Command::Debug(args)) => {
+            return debugger::run(args, cli.problem.as_deref(), cli.config).map(|status| {
+                if status == 0 {
+                    exit::ExitCode::Success
+                } else {
+                    exit::ExitCode::Failed
+                }
+            });
+        }
         Some(Command::Doctor) => {
             return config_commands::doctor(cli.problem.as_deref(), cli.config);
         }
