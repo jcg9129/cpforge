@@ -350,6 +350,10 @@ pub fn availability(state: &State, target: &Captured, action: Action) -> Result<
     if matches!(
         action,
         Action::RunTests { .. }
+            | Action::ChooseTests
+            | Action::SetStatus
+            | Action::Tags
+            | Action::Notes
             | Action::DebugTests
             | Action::Edit
             | Action::CopySource
@@ -673,27 +677,22 @@ pub fn dispatch(state: &mut State, action: Action) -> Vec<Effect> {
             effects
         }
         Action::Contests => super::flows::open(state, "contests"),
-        Action::SetStatus | Action::Tags | Action::Notes => {
-            let command = match action {
-                Action::SetStatus => vec!["mark".into(), captured_problem(state)],
-                Action::Tags => vec!["tag".into(), captured_problem(state)],
-                _ => vec!["notes".into(), captured_problem(state)],
-            };
-            super::palette::open(state);
-            state.palette.input = format!("{} ", super::forms::command_line(&command));
-            Vec::new()
+        Action::SetStatus => {
+            super::picker::choices::open(state, super::picker::choices::Kind::Status)
+        }
+        Action::Tags => super::picker::choices::open(state, super::picker::choices::Kind::Tags),
+        Action::Notes => super::picker::choices::notes(state),
+        Action::GoProblem => {
+            super::picker::choices::open(state, super::picker::choices::Kind::Problem)
+        }
+        Action::FindTest => super::picker::choices::open(state, super::picker::choices::Kind::Test),
+        Action::FindFailure => {
+            super::picker::choices::open(state, super::picker::choices::Kind::Failure)
+        }
+        Action::ChooseTests => {
+            super::picker::choices::open(state, super::picker::choices::Kind::RunTests)
         }
         _ => super::state::apply(state, action),
-    }
-}
-fn captured_problem(state: &State) -> String {
-    if state.screen == Screen::Workspace {
-        state
-            .selected_problem()
-            .map(|p| p.id.clone())
-            .unwrap_or_default()
-    } else {
-        state.problem.clone().unwrap_or_default()
     }
 }
 pub enum Input {

@@ -23,6 +23,30 @@ pub fn rows() -> &'static [Row] {
 }
 const DEFAULTS: &[Row] = &[
     Row {
+        scope: Scope::Screens(&[Screen::Workspace, Screen::Problem, Screen::Stress]),
+        description: Some("Run tests…"),
+        menu_actions: &[Action::ChooseTests],
+        bindings: &[],
+    },
+    Row {
+        scope: Scope::Global,
+        description: Some("Go to problem…"),
+        menu_actions: &[Action::GoProblem],
+        bindings: &[],
+    },
+    Row {
+        scope: Scope::Context(Context::Screen(Screen::Problem)),
+        description: Some("Go to test…"),
+        menu_actions: &[Action::FindTest],
+        bindings: &[],
+    },
+    Row {
+        scope: Scope::Context(Context::Screen(Screen::Stress)),
+        description: Some("Go to stress failure…"),
+        menu_actions: &[Action::FindFailure],
+        bindings: &[],
+    },
+    Row {
         scope: Scope::Context(Context::StressConfirm),
         description: Some("Apply the reviewed promotion to a test"),
         menu_actions: &[],

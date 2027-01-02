@@ -728,11 +728,15 @@ fn running_a_menu_action_accepts_the_workspace_filter_focus() {
     let mut state = fixture(Screen::Workspace);
     state.filtering = true;
     menu::open(&mut state, false);
-    let index = entry(&state, Action::RunTests { failed: false });
+    let index = entry(&state, Action::ChooseTests);
     let effects = menu::run(&mut state, index);
     assert!(!state.filtering);
-    assert!(effects.iter().any(|effect| matches!(effect,
-        Effect::Start(request) if request.problem.as_deref() == Some("local:a"))));
+    assert!(effects.iter().any(|effect| matches!(effect, Effect::Picker(work)
+        if matches!(work.as_ref(), super::picker::choices::Work::Load { problem, .. } if problem == "local:a"))));
+    assert_eq!(
+        state.picker.as_ref().unwrap().kind,
+        super::picker::choices::Kind::RunTests
+    );
 }
 
 #[test]

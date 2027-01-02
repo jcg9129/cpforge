@@ -72,6 +72,8 @@ pub struct State {
     accepted_filter: String,
     pub help: bool,
     pub menu: Option<Box<super::menu::Menu>>,
+    pub picker: Option<Box<super::picker::choices::Model>>,
+    pub picker_epoch: u64,
     pub work_tab_count: usize,
     pub work_tab_index: usize,
     pub live: Box<Live>,
@@ -104,6 +106,7 @@ pub struct State {
     pub submission: Option<doc::Submission>,
     pub busy: bool,
     pub editor_pending: bool,
+    pub editor_note: Option<String>,
     pub history: Box<super::history::History>,
     pub palette: Box<super::palette::Palette>,
     pub flows: Box<super::flows::Model>,
@@ -150,6 +153,8 @@ impl State {
             accepted_filter: String::new(),
             help: false,
             menu: None,
+            picker: None,
+            picker_epoch: 0,
             work_tab_count: 1,
             work_tab_index: 0,
             live: Box::default(),
@@ -179,6 +184,7 @@ impl State {
             submission: None,
             busy: false,
             editor_pending: false,
+            editor_note: None,
             history: Box::default(),
             palette: Box::default(),
             flows: Box::default(),
@@ -407,6 +413,7 @@ impl State {
 
 #[derive(Debug)]
 pub enum Loaded {
+    Picker(Box<super::picker::choices::Loaded>),
     Browser(String),
     History(Box<super::history::Loaded>),
     Palette(Box<super::palette::Loaded>),
@@ -447,6 +454,7 @@ pub enum Msg {
 }
 #[derive(Debug)]
 pub enum Effect {
+    Picker(Box<super::picker::choices::Work>),
     OpenUrl(String),
     Switch(String),
     Tab(Action),
@@ -509,7 +517,10 @@ fn update_inner(state: &mut State, msg: Msg) -> Vec<Effect> {
         Msg::Returned { result, note } => {
             state.busy = false;
             state.dirty = true;
-            state.note = result.err().unwrap_or_else(|| note.into());
+            let editor_note = state.editor_note.take();
+            state.note = result
+                .err()
+                .unwrap_or_else(|| editor_note.unwrap_or_else(|| note.into()));
             let mut effects = vec![Effect::LoadWorkspace];
             if let Some(problem) = state.problem.clone() {
                 effects.push(state.reload_report(problem, None));
@@ -538,6 +549,7 @@ fn update_inner(state: &mut State, msg: Msg) -> Vec<Effect> {
         Msg::DocumentLoaded(loaded) => {
             state.dirty = true;
             match *loaded {
+                Loaded::Picker(loaded) => super::picker::choices::loaded(state, *loaded),
                 Loaded::History(loaded) => super::history::loaded(state, *loaded),
                 Loaded::Palette(loaded) => super::palette::loaded(state, *loaded),
                 Loaded::Flows(loaded) => super::flows::loaded(state, *loaded),
@@ -772,6 +784,9 @@ pub(super) fn apply_event(state: &mut State, event: Event) -> Vec<Effect> {
 }
 
 pub(super) fn binding_context(state: &State) -> Context {
+    if state.picker.is_some() {
+        return Context::Picker;
+    }
     if let Some(menu) = &state.menu {
         return menu.target.context;
     }
@@ -848,6 +863,9 @@ pub(super) fn apply_targets(
 }
 pub(super) fn key_update(state: &mut State, key: KeyEvent) -> Vec<Effect> {
     state.bindings.screen = state.screen;
+    if state.picker.is_some() {
+        return super::picker::choices::key(state, key);
+    }
     if state.menu.is_some() {
         return super::menu::key(state, key);
     }
@@ -989,7 +1007,15 @@ pub(super) fn apply(state: &mut State, action: Action) -> Vec<Effect> {
     }
     if matches!(
         action,
-        Action::Add | Action::Contests | Action::SetStatus | Action::Tags | Action::Notes
+        Action::Add
+            | Action::Contests
+            | Action::SetStatus
+            | Action::Tags
+            | Action::Notes
+            | Action::GoProblem
+            | Action::FindTest
+            | Action::FindFailure
+            | Action::ChooseTests
     ) {
         return super::menu::dispatch(state, action);
     }

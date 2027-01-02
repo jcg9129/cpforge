@@ -67,6 +67,18 @@ Move with `j` / `k` or the arrow keys. Press `/` to filter, for example
 and **Open page in browser** for
 the selected problem (see [Open pages](#open-pages-in-the-browser)).
 
+Choose **Actions → Go to problem…** to search every workspace problem by
+id, title, contest or status, including problems outside the current filter
+or contest tab. Enter or a row click opens its Problem screen for viewing.
+The picker help states that this leaves the workspace selection unchanged.
+To switch instead, click **s switch** in its footer, or press Tab to focus
+the list and then `s`. Typing in the filter accepts `s` as ordinary text.
+
+On a Problem screen, **Actions → Go to test…** finds a test by id, label or
+verdict and jumps to it. On the Stress screen, **Actions → Go to stress
+failure…** finds a saved failing iteration by seed or verdict. Moving in
+these pickers only highlights rows; Enter or a click makes the jump.
+
 **2. Open it and edit.** Press Enter to open the problem, then choose
 **Actions → Edit solution** (or `e`) to edit in your editor (`$VISUAL`,
 `$EDITOR` or the configured one).
@@ -79,7 +91,10 @@ switch explicitly to the highlighted or viewed problem, or use `cpf switch`. The
 `Viewing 2-a · Selection 1-c`. A matching selection has a compact marker; no
 selection is shown as `Selection none`.
 
-**3. Test.** Choose **Actions → Run tests** (or `t`) to run every enabled test.
+**3. Test.** Choose **Actions → Run tests…** to choose tests in a picker.
+Every enabled test starts checked; click a row or press Space to toggle it,
+then choose **Enter apply** to run the checked tests. The optional `t`
+shortcut runs every enabled test directly.
 
 ![Live test screen](images/generated/ui-live.svg)
 
@@ -127,9 +142,11 @@ plain copy of your source instead. See [Submit an inlined solution](submitting.m
 Press `v` on the result to open the judge's submit page; with the clipboard
 enabled, paste the file there.
 
-**7. Mark it solved.** Choose **Actions → Set problem status…**. For now,
-this opens the palette with `mark` and the captured problem already filled
-in; append `solved` and press Enter. The Workspace row shows the new status.
+**7. Mark it solved.** Choose **Actions → Set problem status…**, then choose
+**solved** in the picker. The current status is marked and each choice has a
+short explanation. The Workspace list reloads after applying the change.
+
+![Status picker](images/generated/ui-status-picker.svg)
 
 ## Open pages in the browser
 
@@ -281,19 +298,25 @@ The same query language works in `cpf ls -q` and `cpf search`; see the
 ## Organise your problems
 
 Choose **Actions → Set problem status…** or **Edit problem tags…** on a
-problem. These entries open the palette with the command and explicit target
-filled in; append the status or tags. **Locate problem notes…** fills in
-`notes` and the target to locate or create its notes document. Dedicated
-status and tag pickers are coming in the next step.
+problem. The title names the captured target, such as **Set status of 1-c**.
+Type to filter with fuzzy matching: contiguous matches and word starts rank
+first, and matching characters are highlighted. Move with arrows, PgUp/PgDn,
+Home/End or the mouse. Enter or a click chooses a single value; Esc cancels
+without changing anything.
 
-The palette also accepts complete commands, including tag removal:
+The tags picker shows workspace tags and their problem counts. Current tags
+are checked. Click rows or press Space to stage toggles; typing a new name
+offers **Add tag "name"**. The change line previews additions and removals,
+such as `+dp -greedy`. Choose **Enter apply** to apply them together, or Esc
+to discard them.
 
-```text
-tag 1-c geometry
-untag 1-c geometry
-mark 1-c in-progress
-mark 1-c solved
-```
+![Tags picker with staged changes](images/generated/ui-tags-picker.svg)
+
+**Actions → Locate problem notes…** opens the notes file in your configured
+editor, just like **Edit solution**. If the file is absent, cpf creates it
+from the normal notes template first; the note line explains this behavior.
+
+The command palette remains available for typing any command.
 
 Workflow statuses are `new`, `in-progress`, `solved` and `skipped`, plus any
 you add in `[status] values`. Tags and statuses appear on the Workspace rows

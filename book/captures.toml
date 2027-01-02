@@ -682,3 +682,37 @@ setup = "debug"
 cwd = "."
 command = "cpf test && cpf test --debug"
 exit = 1
+
+[[capture]]
+id = "ui-status-picker"
+columns = 100
+lines = 32
+setup = "ui"
+cwd = "."
+command = "cpf ui"
+[[capture.steps]]
+wait = "Problems"
+absent = ["Loading"]
+[[capture.steps]]
+keys = " /set problem status\r"
+wait = "Set status of sum"
+absent = ["Loading choices"]
+contains = ["Not started", "current", "Solved"]
+
+[[capture]]
+id = "ui-tags-picker"
+columns = 100
+lines = 32
+setup = "ui-tags"
+cwd = "."
+command = "cpf ui"
+[[capture.steps]]
+wait = "Problems"
+absent = ["Loading"]
+[[capture.steps]]
+keys = " /edit problem tags\r"
+wait = "Edit tags of sum"
+[[capture.steps]]
+keys = " \u001b[B "
+wait = "Changes: +dp -greedy"
+contains = ["[x]", "[ ]"]

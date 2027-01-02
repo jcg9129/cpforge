@@ -97,7 +97,7 @@ pub(super) fn listing(bytes: &[u8]) -> doc::Result<Listing> {
                 return Err("unknown failing class".into());
             }
             doc::text(&entry["role"])?;
-            doc::text(&entry["reason"])?;
+            failure.verdict = doc::text(&entry["reason"])?.into();
             number(&entry["iteration"])?;
             failure.seed = Some(number(&entry["seed"])?);
             if !matches!(

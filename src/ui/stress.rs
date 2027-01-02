@@ -44,6 +44,7 @@ pub struct Failure {
     pub id: Option<String>,
     pub name: String,
     pub class: String,
+    pub verdict: String,
     pub seed: Option<u64>,
     pub created: String,
     pub state: String,

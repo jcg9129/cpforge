@@ -11,7 +11,6 @@ use crate::error::Error;
 use crate::selection;
 use crate::storage::{self, EditError, WorkspaceLock, crash};
 use crate::workspace::find_root;
-use crate::workspace_commands::{publication_warnings, recovery_warnings};
 
 const MAX_INSTANT: &str = "9999-12-30T22:00:00.999Z";
 pub(crate) const BUILT_INS: [&str; 4] = ["new", "in-progress", "solved", "skipped"];
@@ -169,6 +168,11 @@ pub(crate) enum Operation<'a> {
     Tag(&'a [String]),
     Untag(&'a [String]),
     Mark(&'a str),
+    #[cfg(feature = "ui")]
+    TagChanges {
+        add: &'a [String],
+        remove: &'a [String],
+    },
 }
 
 pub(crate) fn vocabulary(
@@ -177,6 +181,23 @@ pub(crate) fn vocabulary(
     config_path: Option<PathBuf>,
     status: &str,
 ) -> Result<(), Error> {
+    let values = status_values(root, cwd, config_path, true)?;
+    if values.iter().any(|value| value == status) {
+        Ok(())
+    } else {
+        Err(Error::Query(format!(
+            "unknown status {status:?}; use one of: {}",
+            values.join(", ")
+        )))
+    }
+}
+
+pub(crate) fn status_values(
+    root: &Path,
+    cwd: PathBuf,
+    config_path: Option<PathBuf>,
+    emit_warnings: bool,
+) -> Result<Vec<String>, Error> {
     let loaded = load_config(&ConfigRequest {
         current_dir: cwd,
         workspace_root: Some(root.to_path_buf()),
@@ -205,7 +226,7 @@ pub(crate) fn vocabulary(
                 .join("\n")
         )));
     }
-    for diagnostic in loaded.diagnostics() {
+    for diagnostic in loaded.diagnostics().iter().filter(|_| emit_warnings) {
         // Unrelated configuration errors do not block metadata edits. Present
         // them as warnings while retaining their original severity in config.
         let mut warning = diagnostic.clone();
@@ -225,14 +246,7 @@ pub(crate) fn vocabulary(
                 .map(str::to_owned),
         );
     }
-    if values.iter().any(|value| value == status) {
-        Ok(())
-    } else {
-        Err(Error::Query(format!(
-            "unknown status {status:?}; use one of: {}",
-            values.join(", ")
-        )))
-    }
+    Ok(values)
 }
 
 fn require_valid(fields: &dyn TableLike, field: &str) -> Result<(), String> {
@@ -329,6 +343,15 @@ fn edit(
     problem: bool,
 ) -> Result<(bool, String), String> {
     let (changed, result) = match operation {
+        #[cfg(feature = "ui")]
+        Operation::TagChanges { add, remove } => {
+            for tag in add.iter().chain(remove) {
+                crate::cli::tag_name(tag)?;
+            }
+            let (removed, _) = edit(fields, Operation::Untag(remove), now, problem)?;
+            let (added, message) = edit(fields, Operation::Tag(add), now, problem)?;
+            (removed || added, message)
+        }
         Operation::Tag(arguments) | Operation::Untag(arguments) => {
             let old = tags(fields.get("tags")).map_err(|reason| format!("tags: {reason}"))?;
             let mut seen = BTreeSet::new();
@@ -430,15 +453,53 @@ pub(crate) fn run(
     operation: Operation<'_>,
     config_path: Option<PathBuf>,
 ) -> Result<(), Error> {
-    let now = now()?;
     let cwd = std::env::current_dir().map_err(|error| Error::Workspace(error.to_string()))?;
+    run_with(cwd, target, operation, config_path, |line| {
+        crate::stderrln!("{line}")
+    })
+}
+
+#[cfg(feature = "ui")]
+pub(crate) fn run_at(
+    cwd: PathBuf,
+    target: &str,
+    operation: Operation<'_>,
+    config_path: Option<PathBuf>,
+) -> Result<Vec<String>, Error> {
+    let lines = RefCell::new(Vec::new());
+    let result = run_with(cwd, target, operation, config_path, |line| {
+        lines.borrow_mut().push(line.to_owned())
+    });
+    let lines = lines.into_inner();
+    match result {
+        Ok(()) => Ok(lines),
+        Err(error) if lines.is_empty() => Err(error),
+        Err(error) => Err(Error::Workspace(format!("{}\n{error}", lines.join("\n")))),
+    }
+}
+
+fn run_with(
+    cwd: PathBuf,
+    target: &str,
+    operation: Operation<'_>,
+    config_path: Option<PathBuf>,
+    output: impl Fn(&str),
+) -> Result<(), Error> {
+    let now = now()?;
     let root = find_root(&cwd)?;
     if let Operation::Mark(status) = operation {
         vocabulary(&root, cwd.clone(), config_path, status)?;
     }
     let lock = WorkspaceLock::new(&root)?;
     let guard = lock.acquire("organisation")?;
-    recovery_warnings(&guard);
+    if let Some(warning) = guard.recovery_warning() {
+        for (path, error) in warning.paths.iter().zip(&warning.errors) {
+            output(&format!(
+                "cpf: warning: leftover recovery incomplete at {}: {error}",
+                crate::human::path(path)
+            ));
+        }
+    }
     let url_contest = if matches!(operation, Operation::Mark(_)) {
         None
     } else {
@@ -544,7 +605,11 @@ pub(crate) fn run(
         },
     )
     .map_err(edit_error)?;
-    publication_warnings(&path, &published);
-    crate::stderrln!("{}", result.borrow());
+    let mut report = crate::workspace::Report::default();
+    crate::workspace::publication_warnings(&mut report, &path, &published);
+    for warning in report.warnings {
+        output(&format!("cpf: warning: {warning}"));
+    }
+    output(&result.into_inner());
     Ok(())
 }

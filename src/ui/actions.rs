@@ -419,6 +419,9 @@ fn build_descriptors() -> Vec<Descriptor> {
                 | Action::SetStatus
                 | Action::Tags
                 | Action::Notes
+                | Action::FindTest
+                | Action::FindFailure
+                | Action::ChooseTests
                 | Action::OpenUrl => TargetKind::Problem,
                 _ => TargetKind::Workspace,
             };
@@ -432,7 +435,8 @@ fn build_descriptors() -> Vec<Descriptor> {
                 | Action::Quit
                 | Action::Palette
                 | Action::Workspace
-                | Action::Actions => Section::Workspace,
+                | Action::Actions
+                | Action::GoProblem => Section::Workspace,
                 Action::Archive => Section::Item,
                 Action::CancelJob | Action::Interrupt => Section::Screen,
                 _ if action.is_tab() => Section::Screen,

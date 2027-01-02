@@ -11,6 +11,11 @@ use super::state::{Effect, Screen, State};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Target {
+    Picker,
+    PickerFilter,
+    PickerAccept,
+    PickerCancel,
+    PickerSwitch,
     Menu,
     ContestRow,
     Footer(super::actions::Action),
@@ -156,6 +161,9 @@ pub fn update(state: &mut State, event: MouseEvent) -> Vec<Effect> {
     }
     if state.mouse.screen != Some(state.screen) {
         return Vec::new();
+    }
+    if state.picker.is_some() {
+        return super::picker::choices::mouse(state, event);
     }
     if state.menu.is_some() {
         if let Some(hit) = state.mouse.hits.at(event.column, event.row)

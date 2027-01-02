@@ -341,7 +341,7 @@ class SubstitutionTests(unittest.TestCase):
 class DeterminismTests(unittest.TestCase):
     def test_two_generations_for_all_ids_then_committed_check(self):
         items = images.captures()
-        self.assertEqual(len(items), 60)
+        self.assertEqual(len(items), 62)
         with tempfile.TemporaryDirectory(dir=images.ROOT) as temp:
             committed = Path(temp)
             calls = []
@@ -459,7 +459,7 @@ class BookTests(unittest.TestCase):
                    'interactive', 'interactive-good', 'interactive-register', 'stress',
                    'interactive-adaptive-good', 'interactive-adaptive-bad',
                    'stress-samples', 'stress-config', 'stress-details', 'stress-promote',
-                   'stress-fixed', 'stress-clean', 'ui', 'ui-light', 'ui-live', 'ui-stress', 'ui-transcript', 'ui-work-tabs'}
+                   'stress-fixed', 'stress-clean', 'ui', 'ui-light', 'ui-live', 'ui-stress', 'ui-transcript', 'ui-work-tabs', 'ui-tags'}
         for item in images.captures():
             self.assertIn(item['setup'], recipes)
             self.assertGreaterEqual(item['columns'], 80)

@@ -466,6 +466,9 @@ fn app(
 
 fn load_effect(runner: &ProcessRunner, effect: Effect, stop: &AtomicBool) -> Loaded {
     match effect {
+        Effect::Picker(work) => {
+            Loaded::Picker(Box::new(picker::choices::work(runner, *work, stop)))
+        }
         Effect::OpenUrl(url) => Loaded::Browser(browser::open(&runner.cwd, &url, stop)),
         Effect::History(work) => Loaded::History(Box::new(history::load(runner, work, stop))),
         Effect::Palette(work) => Loaded::Palette(Box::new(palette::work(runner, work, stop))),

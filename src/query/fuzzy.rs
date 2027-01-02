@@ -18,6 +18,35 @@ impl Pattern {
             score_word(word, &candidate.0).map(|score| sum + score)
         })
     }
+    /// Character positions of the same best matches used by the scorer.
+    pub fn indices(&self, text: &str) -> Vec<usize> {
+        let lower = text.to_lowercase();
+        let original = text
+            .chars()
+            .enumerate()
+            .flat_map(|(index, ch)| ch.to_lowercase().map(move |_| index))
+            .collect::<Vec<_>>();
+        let mut indices = Vec::new();
+        for word in &self.0 {
+            let Some((_, start)) = best_word(word, &lower) else {
+                continue;
+            };
+            let mut wanted = word.chars().peekable();
+            let first = lower[..start].chars().count();
+            for (offset, ch) in lower[start..].chars().enumerate() {
+                if wanted.peek() == Some(&ch) {
+                    indices.push(original[first + offset]);
+                    wanted.next();
+                    if wanted.peek().is_none() {
+                        break;
+                    }
+                }
+            }
+        }
+        indices.sort_unstable();
+        indices.dedup();
+        indices
+    }
 }
 
 fn boundary(previous: Option<char>, current: char) -> bool {
@@ -29,6 +58,10 @@ fn boundary(previous: Option<char>, current: char) -> bool {
 }
 
 fn score_word(word: &str, candidate: &str) -> Option<i64> {
+    best_word(word, candidate).map(|(score, _)| score)
+}
+
+fn best_word(word: &str, candidate: &str) -> Option<(i64, usize)> {
     let first = word.chars().next()?;
     let mut best = None;
     let mut previous = None;
@@ -55,16 +88,19 @@ fn score_word(word: &str, candidate: &str) -> Option<i64> {
                 }
                 prev = ch;
             }
-            if wanted.is_none() {
-                best = Some(best.map_or(score, |old: i64| old.max(score)));
+            if wanted.is_none() && best.is_none_or(|(old, _)| score > old) {
+                best = Some((score, offset));
             }
         }
         previous = Some(current);
     }
-    best.map(|score| {
-        score
-            + if candidate.contains(word) { 100 } else { 0 }
-            + if candidate == word { 100 } else { 0 }
+    best.map(|(score, start)| {
+        (
+            score
+                + if candidate.contains(word) { 100 } else { 0 }
+                + if candidate == word { 100 } else { 0 },
+            start,
+        )
     })
 }
 
@@ -96,6 +132,21 @@ mod tests {
                 > Pattern::new("4").score(&Candidate::new("1234"))
         );
     }
+    #[test]
+    fn highlights_best_contiguous_match_and_original_unicode_characters() {
+        assert_eq!(Pattern::new("dp").indices("deep dp"), [5, 6]);
+        assert_eq!(Pattern::new("ÉT").indices("Été"), [0, 1]);
+        // Unicode folding can expand one original character into two.
+        assert_eq!(Pattern::new("İ").indices("İnput"), [0]);
+        // String folding also handles the word-final Greek sigma.
+        assert_eq!(Pattern::new("ος").indices("ΟΣ"), [0, 1]);
+        assert_eq!(
+            Pattern::new("dp paths").indices("dp paths"),
+            [0, 1, 3, 4, 5, 6, 7]
+        );
+        assert!(Pattern::new("xyz").indices("abc").is_empty());
+    }
+
     #[test]
     fn ten_thousand_cached_candidates() {
         let candidates = (0..10_000)

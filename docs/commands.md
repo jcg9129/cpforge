@@ -1077,6 +1077,10 @@ the palette remains available for every command.
 <!-- ui-keys:start -->
 | Screen | Keys | Action |
 |---|---|---|
+| Workspace, Problem, Stress | `` | Run tests… |
+| All | `` | Go to problem… |
+| Problem | `` | Go to test… |
+| Stress | `` | Go to stress failure… |
 | Stress promotion review | `enter` | Apply promotion to test |
 | Stress promotion review | `esc` | Back to previous screen |
 | Contest picker | `space` | Actions |
@@ -1129,7 +1133,7 @@ the palette remains available for every command.
 | Workspace | `enter / l` | Open problem / fold contest |
 | Workspace | `right` | Unfold contest |
 | Workspace | `h / left` | Fold contest |
-| Workspace | `t` | Run tests |
+| Workspace | `t` | Run all tests |
 | Workspace | `/` | Filter (query: words, tag:dp, -status:solved, OR) |
 | Workspace | `e` | Edit solution |
 | Workspace | `r` | Refresh workspace |
@@ -1139,7 +1143,7 @@ the palette remains available for every command.
 | Problem | `H` | Open job History |
 | Problem | `S` | Open stress failures |
 | Problem | `I` | Open retained transcript timeline |
-| Problem | `t` | Run tests |
+| Problem | `t` | Run all tests |
 | Problem | `T` | Run failed tests |
 | Problem | `D` | Run tests in debug mode |
 | Problem | `enter` | Run selected test |
@@ -1227,7 +1231,7 @@ the palette remains available for every command.
 | All | `x` | Cancel; repeat to kill |
 | Workspace | `T` | Run failed tests |
 | Problem | `r` | Refresh workspace |
-| Live | `t` | Run tests |
+| Live | `t` | Run all tests |
 | Live | `T` | Run failed tests |
 | Live | `r` | Refresh workspace |
 | Form review | `down` | Move selection / scroll detail |
@@ -1246,7 +1250,7 @@ the palette remains available for every command.
 | Form review | `?` | Help |
 | Stress | `ctrl-e` | Edit solution |
 | Stress | `ctrl-r` | Refresh workspace |
-| Stress | `ctrl-t` | Run tests |
+| Stress | `ctrl-t` | Run all tests |
 | Stress | `ctrl-T` | Run failed tests |
 | Stress | `ctrl-esc` | Back to workspace |
 | Stress | `ctrl-j / ctrl-down` | Move test selection |
@@ -1308,6 +1312,10 @@ The table is checked against the Rust catalogue by unit tests and
 <!-- ui-actions:start -->
 | Action | Parameters | String shorthand | Description |
 |---|---|---|---|
+| `choose_tests` | — | `"choose_tests"` | Run tests… |
+| `go_problem` | — | `"go_problem"` | Go to problem… |
+| `find_test` | — | `"find_test"` | Go to test… |
+| `find_failure` | — | `"find_failure"` | Go to stress failure… |
 | `actions` | — | `"actions"` | Actions |
 | `unfold` | — | `"unfold"` | Unfold contest |
 | `add` | — | `"add"` | Add local problem… |
@@ -1348,7 +1356,7 @@ The table is checked against the Rust catalogue by unit tests and
 | `open` | — | `"open"` | Open problem / fold contest |
 | `fold` | — | `"fold"` | Fold contest |
 | `debug_tests` | — | `"debug_tests"` | Run tests in debug mode |
-| `run_tests` | failed: bool | `{ action = "run_tests", failed = false }` | Run tests |
+| `run_tests` | failed: bool | `{ action = "run_tests", failed = false }` | Run all tests |
 | `filter` | — | `"filter"` | Filter (query: words, tag:dp, -status:solved, OR) |
 | `edit` | — | `"edit"` | Edit solution |
 | `refresh` | — | `"refresh"` | Refresh workspace |

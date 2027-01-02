@@ -589,6 +589,10 @@ def setup(recipe, root, cpf, env):
             write(problem, "main.cpp", '#include <thread>\n#include <chrono>\n' +
                   SUM_GOOD.replace('    long long a, b;',
                                    '    std::this_thread::sleep_for(std::chrono::seconds(3));\n    long long a, b;'))
+    if recipe == "ui-tags":
+        run(cpf, env, work, "tag", ".", "greedy")
+        run(cpf, env, work, "add", "zz-tags")
+        run(cpf, env, work, "tag", "zz-tags", "dp")
     return work
 
 

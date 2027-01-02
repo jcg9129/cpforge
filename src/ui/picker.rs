@@ -1,11 +1,14 @@
-//! The switch picker shares the UI's terminal lifecycle, widgets and theme.
+//! Shared choice widgets and the standalone switch picker.
+#[path = "picker_choices.rs"]
+pub(super) mod choices;
+
 use std::path::Path;
 
 use ratatui::{
     Frame,
     crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers},
     layout::{Constraint, Layout},
-    widgets::{Block, Borders, List, ListItem, ListState, Paragraph},
+    widgets::{Block, Borders, Paragraph},
 };
 
 use super::actions::{Action as UiAction, Context, KeyMap};
@@ -135,6 +138,15 @@ impl Picker {
         match key.code {
             KeyCode::Esc => return self.apply(UiAction::Back),
             KeyCode::Enter => return self.apply(UiAction::Open),
+            KeyCode::PageUp => self.selected = self.selected.saturating_sub(10),
+            KeyCode::PageDown => {
+                self.selected = self
+                    .selected
+                    .saturating_add(10)
+                    .min(self.visible().len().saturating_sub(1))
+            }
+            KeyCode::Home => self.selected = 0,
+            KeyCode::End => self.selected = self.visible().len().saturating_sub(1),
             KeyCode::Backspace => {
                 self.filter.pop();
                 self.selected = 0;
@@ -393,6 +405,8 @@ impl Picker {
                     }
                     if event.kind == MouseEventKind::Down(MouseButton::Right) {
                         self.open_menu(false);
+                    } else {
+                        return self.apply(UiAction::Open);
                     }
                 }
                 _ => {}
@@ -425,33 +439,42 @@ impl Picker {
         let rows = self
             .visible()
             .iter()
-            .map(|row| {
-                ListItem::new(clean(&format!(
-                    "{}  {}  {}",
-                    row.identity, row.title, row.status
-                )))
+            .map(|row| choices::Choice {
+                id: row.identity.clone(),
+                label: format!("{}  {}", row.identity, row.title),
+                detail: row.status.clone(),
+                checked: false,
             })
             .collect::<Vec<_>>();
-        let mut state = ListState::default().with_selected(Some(self.selected));
-        frame.render_stateful_widget(
-            List::new(rows)
-                .highlight_style(theme.selection())
-                .highlight_symbol("> ")
-                .block(
-                    Block::default()
-                        .title("Problems · recent activity")
-                        .borders(Borders::ALL)
-                        .border_style(theme.border()),
-                ),
+        frame.render_widget(
+            Block::default()
+                .title("Problems · recent activity")
+                .borders(Borders::ALL)
+                .border_style(theme.border()),
             areas[1],
-            &mut state,
         );
         let row_area = super::mouse::inner(areas[1]);
-        self.hits.rows(
-            row_area,
-            super::mouse::Target::Workspace,
-            state.offset()..self.visible().len(),
-        );
+        if rows.is_empty() {
+            frame.render_widget(
+                Paragraph::new(format!("No problems match \"{}\"", clean(&self.filter)))
+                    .style(theme.dim()),
+                row_area,
+            );
+        } else {
+            choices::draw_rows(
+                frame,
+                row_area,
+                choices::Rows {
+                    rows: &rows,
+                    selected: self.selected,
+                    query: &self.filter,
+                    multi: false,
+                    target: super::mouse::Target::Workspace,
+                },
+                &self.hits,
+                theme,
+            );
+        }
         frame.render_widget(Paragraph::new(self.footer()).style(theme.dim()), areas[2]);
         super::menu::footer_entries(
             &self.menu_entries(),
@@ -793,7 +816,7 @@ mod tests {
                 .unwrap();
             let screen = super::super::test_support::buffer_text(terminal.backend().buffer());
             assert!(
-                screen.contains("cses:1068  Weird Algorithm  solved"),
+                screen.contains("cses:1068  Weird Algorithm") && screen.contains("solved"),
                 "{screen}"
             );
             assert!(!screen.contains("local:sum"), "{screen}");
